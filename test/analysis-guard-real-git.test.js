@@ -6,7 +6,7 @@ import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
-import { LABEL_FILE, analysisRefusal, hasAnalysisHistory } from '../src/datalad/analysis.js'
+import { LABEL_FILE, analysisInfo, analysisRefusal, findRawBranch, hasAnalysisHistory } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 
 const runner = new ProcessRunner()
@@ -346,13 +346,122 @@ test('history git cannot read counts as analysis history', async () => {
   assert.equal(refusal?.code, 'ANALYSIS_UNKNOWN')
 })
 
-// A "server" that is somebody's folder with an analysis checked out gives that analysis as its default branch.
-test('an analysis named as the raw data branch does not hide its own history', async () => {
+// 1. The raw branch's name is no free pass: what git-annex would copy from its adjusted form into it is judged.
+for (const from of ['other', 'analysis/a']) {
+  test(`an adjusted raw branch that holds analysis work is not switched to (from ${from})`, async () => {
+    const r = await withAnalysis()
+    r.git('branch', 'other')
+    r.git('checkout', '-q', '-b', 'adjusted/main(unlocked)', 'analysis/a')
+    r.git('checkout', '-q', from)
+    await refused(r, 'switchBranch', { branchName: 'adjusted/main(unlocked)' })
+    await allowed(r, 'switchBranch', { branchName: 'main' })
+  })
+}
+
+// 2. A "server" that is somebody's folder with an analysis checked out gives that analysis as its default branch.
+async function analysisAsDefault() {
   const r = await withAnalysis({ rawConfig: null })
   r.git('update-ref', 'refs/remotes/origin/analysis/a', 'analysis/a')
+  r.git('update-ref', 'refs/remotes/origin/main', 'main')
   r.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/analysis/a')
-  await refused(r, 'merge', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
-  await allowed(r, 'switchBranch', { branchName: 'analysis/a' }) // it is taken for the raw data branch
+  return r
+}
+
+test('a server default that is an analysis is never taken for the raw data; its label says which branch is', async () => {
+  const r = await analysisAsDefault()
+  assert.equal(await findRawBranch(runner, r.dir), 'main')
+  await refused(r, 'merge', { branchName: 'analysis/a' })
+  await refused(r, 'switchBranch', { branchName: 'analysis/a' })
+  r.git('checkout', '-q', 'analysis/a')
+  await allowed(r, 'switchBranch', { branchName: 'main' })
+})
+
+for (const [what, spoil] of [
+  ['is not here', (r) => r.git('branch', '-qm', 'main', 'elsewhere')],
+  ['is itself an analysis', async (r) => {
+    await r.commit(LABEL_FILE, label('main', 'trunk'))
+  }]
+]) {
+  test(`when the branch that label names ${what}, nothing can be told`, async () => {
+    const r = await analysisAsDefault()
+    r.git('branch', 'feature')
+    await spoil(r)
+    assert.equal(await findRawBranch(runner, r.dir), null)
+    const info = await analysisInfo(runner, r.dir)
+    assert.equal(info.kind, 'unknown', JSON.stringify(info))
+    await refused(r, 'merge', { branchName: 'feature' }, 'ANALYSIS_UNKNOWN')
+    await refused(r, 'switchBranch', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
+  })
+}
+
+// 3. A switch drops the open merge but keeps its files, which the next Save would put on the new branch.
+const SWITCHES = (r) => [
+  ['switchBranch', { branchName: 'main' }],
+  ['createBranch', { branchName: 'new' }],
+  ['createBranchAt', { branchName: 'new', startPoint: r.git('rev-parse', 'main') }]
+]
+
+for (const [what, rawConfig, start] of [
+  ['merge', 'main', (r) => r.git('merge', '-q', '--no-ff', '--no-commit', 'analysis/a')],
+  ['merge of work whose label was removed again', 'main', (r) => {
+    r.git('checkout', '-q', 'analysis/a')
+    r.git('rm', '-q', '--', LABEL_FILE)
+    r.git('commit', '-qm', 'unmark')
+    r.git('checkout', '-q', 'other')
+    const hash = r.git('rev-parse', 'analysis/a')
+    r.git('branch', '-qD', 'analysis/a') // only the open merge still holds it
+    r.git('merge', '-q', '--no-ff', '--no-commit', hash)
+  }],
+  ['cherry-pick', 'main', async (r) => {
+    r.git('cherry-pick', '-n', 'analysis/a')
+    await writeFile(join(r.dir, '.git', 'CHERRY_PICK_HEAD'), `${r.git('rev-parse', 'analysis/a')}\n`)
+  }],
+  ['revert', 'main', (r) => writeFile(join(r.dir, '.git', 'REVERT_HEAD'), `${r.git('rev-parse', 'analysis/a')}\n`)]
+]) {
+  test(`no branch is changed or started while a ${what} is open`, async () => {
+    const r = await withAnalysis({ rawConfig })
+    r.git('checkout', '-q', '-b', 'other')
+    await r.commit('other.txt', 'other\n')
+    await start(r)
+    for (const [commandName, request] of SWITCHES(r)) {
+      const result = await refused(r, commandName, request, 'ANALYSIS_UNKNOWN')
+      assert.match(result.userError.message, /merge, cherry-pick or revert is unfinished/)
+    }
+  })
+}
+
+test('an open merge whose history cannot be read blocks the switch', async () => {
+  const r = await makeRepo()
+  r.git('checkout', '-q', '-b', 'feature')
+  await r.commit('feature.txt', 'feature\n')
+  r.git('checkout', '-q', 'main')
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'feature')
+  const failing = { run: (command, args, options) => args.includes('--all') ? Promise.resolve({ failed: true, exitCode: 128, stdout: '', stderr: 'boom' }) : runner.run(command, args, options) }
+  const refusal = await analysisRefusal(failing, 'switchBranch', { projectPath: r.dir, branchName: 'feature' })
+  assert.equal(refusal?.code, 'ANALYSIS_UNKNOWN')
+})
+
+test('cancelling that merge opens the way again', async () => {
+  const r = await withAnalysis()
+  r.git('checkout', '-q', '-b', 'other')
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'analysis/a')
+  await allowed(r, 'abortMerge')
+  await allowed(r, 'switchBranch', { branchName: 'main' })
+  await allowed(r, 'createBranch', { branchName: 'new' })
+})
+
+test('an open merge in a project without any analysis is left to git, as is a new branch with nothing open', async () => {
+  const plain = await makeRepo()
+  plain.git('checkout', '-q', '-b', 'feature')
+  await plain.commit('feature.txt', 'feature\n')
+  plain.git('checkout', '-q', 'main')
+  plain.git('merge', '-q', '--no-ff', '--no-commit', 'feature')
+  for (const [commandName, request] of SWITCHES(plain)) {
+    assert.equal(await analysisRefusal(runner, commandName, { projectPath: plain.dir, ...request }), null, commandName)
+  }
+  const unclear = await withAnalysis()
+  unclear.git('checkout', '-q', '--detach')
+  await allowed(unclear, 'createBranch', { branchName: 'new' })
 })
 
 // Someone merged an analysis outside the app: leaving the raw branch's history out would now let everything through.
@@ -434,7 +543,7 @@ test('names given to git cannot be read as options', async () => {
 
 test('commands that bring nothing in are not asked about', async () => {
   const silent = { run: () => assert.fail('git was run') }
-  for (const commandName of ['abortMerge', 'get', 'createBranch', 'discardChanges', 'cloneInstall']) {
+  for (const commandName of ['abortMerge', 'get', 'discardChanges', 'cloneInstall']) {
     assert.equal(await analysisRefusal(silent, commandName, { projectPath: '/nowhere' }), null)
   }
 })
@@ -618,6 +727,17 @@ test('Get updates in an analysis brings that analysis', { skip: noDatalad }, asy
   await r.send('analysis/a', 'newer.txt')
   await allowed(r, 'update')
   assert.equal(await readFile(join(r.dir, 'newer.txt'), 'utf8'), 'newer.txt\n')
+})
+
+test('analysis work waiting on an adjusted raw branch does not reach the raw data or the server', { skip: noAnnex }, async () => {
+  const r = await withServer({ annex: true })
+  adjust(r)
+  r.git('cherry-pick', 'analysis/a~1', 'analysis/a')
+  r.git('checkout', '-qf', '-b', 'other', 'main')
+  const result = await r.run('switchBranch', { branchName: 'adjusted/main(unlocked)' })
+  assert.equal(result.userError?.code, 'ANALYSIS_INTO_RAW', result.stderr)
+  assert.equal(r.git('branch', '--show-current'), 'other')
+  assert.ok(!r.git('ls-tree', '--name-only', 'main').includes('result.txt'))
 })
 
 test('Get updates is refused when the folder is on no branch', { skip: noDatalad }, async () => {

@@ -46,8 +46,27 @@ export function parseLabel(text, branch) {
 
 const gitIn = (runner, repo) => (...args) => runner.run('git', ['-C', repo, ...args], { timeoutMs: GIT_TIMEOUT_MS })
 const baseBranch = (name) => ADJUSTED_BRANCH_PATTERN.exec(name)?.[1] ?? name
+const isLocalBranch = async (git, name) => !(await git('show-ref', '--verify', '-q', `refs/heads/${name}`)).failed
 
-// The server's default branch; without one, what was noted when the first analysis was made.
+// What a branch's own label says, here or on the server: {rawBranch} if it is an analysis, {} if that cannot be
+// told, null if it carries no label of its own.
+async function ownLabel(runner, repo, name) {
+  const refs = [`refs/heads/${name}`, `refs/remotes/origin/${name}`]
+  const listed = await gitIn(runner, repo)('for-each-ref', '--format=%(refname) %(tree)', ...refs)
+  if (listed.failed) {
+    return {}
+  }
+  const trees = listed.stdout.split(/\r?\n/).map((line) => line.split(' ')).filter(([ref]) => refs.includes(ref)).map(([, tree]) => tree)
+  const texts = [...(await readLabels(runner, repo, trees)).values()]
+  if (texts.includes(null)) {
+    return {}
+  }
+  return texts.map((text) => text === undefined ? null : parseLabel(text, name)).find(Boolean) ?? null
+}
+
+// The server's default branch; without one, what was noted when the first analysis was made. A default branch that
+// is an analysis (a server that is somebody's folder) is never the raw data: its label says which branch is, and
+// that one counts only if it is here and is no analysis itself.
 export async function findRawBranch(runner, repo) {
   const git = gitIn(runner, repo)
   const server = await git('symbolic-ref', '-q', 'refs/remotes/origin/HEAD')
@@ -58,6 +77,12 @@ export async function findRawBranch(runner, repo) {
   } else {
     const target = /^refs\/remotes\/origin\/(.+)$/.exec(server.stdout.trim())?.[1]
     name = target && baseBranch(target) // a copy of a Windows folder has an adjusted default
+    const claim = isAnalysisBranchName(name) ? await ownLabel(runner, repo, name) : null
+    if (claim) {
+      name = claim.rawBranch && await isLocalBranch(git, claim.rawBranch) && !(await ownLabel(runner, repo, claim.rawBranch))
+        ? claim.rawBranch
+        : null
+    }
   }
   return isAnalysisBranchName(name) ? name : null
 }
@@ -242,15 +267,17 @@ const cannotTell = (reason) => ({
 
 // Saving while a merge is open concludes it, so these are asked about then.
 const CONCLUDES_MERGE = new Set(['save', 'run', 'createSubdataset'])
-const GUARDED = new Set(['merge', 'finishMerge', 'update', 'switchBranch', 'createBranchAt', 'restoreFileFromCommit', ...CONCLUDES_MERGE])
+// A switch drops an open merge but keeps its files, which the next Save would put on the other branch.
+const LEAVES_BRANCH = new Set(['switchBranch', 'createBranch', 'createBranchAt'])
+const GUARDED = new Set(['merge', 'finishMerge', 'update', 'restoreFileFromCommit', ...LEAVES_BRANCH, ...CONCLUDES_MERGE])
 
-// What is unfinished here. heads: every commit an open merge brings in (several for an octopus), null: cannot
-// tell. picking: a cherry-pick or revert waits to be committed.
+// What is unfinished here. heads: every commit an open merge brings in (several for an octopus). picks: the commit
+// of a cherry-pick or revert that waits to be committed. null: cannot tell.
 async function unfinished(git, repo) {
   const names = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']
   const where = await git('rev-parse', ...names.flatMap((name) => ['--git-path', name]))
   if (where.failed) {
-    return { heads: null, picking: true }
+    return { heads: null, picks: null }
   }
   const [merge, ...picks] = await Promise.all(where.stdout.split(/\r?\n/).slice(0, names.length).map(async (path) => {
     try {
@@ -259,13 +286,25 @@ async function unfinished(git, repo) {
       return error.code === 'ENOENT' ? '' : null
     }
   }))
+  const commits = (text) => text.split(/\r?\n/).filter(Boolean)
   return {
-    heads: merge === null ? null : merge.split(/\r?\n/).filter(Boolean).map((ref) => ({ ref })),
-    picking: picks.some((text) => text !== '')
+    heads: merge === null ? null : commits(merge).map((ref) => ({ ref })),
+    picks: picks.includes(null) ? null : picks.flatMap(commits)
   }
 }
 
-const isLocalBranch = async (git, name) => !(await git('show-ref', '--verify', '-q', `refs/heads/${name}`)).failed
+// Whether what is open could carry analysis work along: there is an analysis, or a label anywhere in the history
+// of this folder or of what is being brought in.
+async function analysisInvolved(git, info, { heads, picks }) {
+  if (info.kind === 'unknown' || info.analyses.length > 0 || !heads || !picks) {
+    return true
+  }
+  if (await touchesLabel(git, ...heads.map(({ ref }) => ref), ...picks)) {
+    return true
+  }
+  const anywhere = await git('--no-literal-pathspecs', 'log', '--full-history', '--all', '-1', '--format=%H', '--', `:(top,literal)${LABEL_FILE}`)
+  return anywhere.failed || anywhere.stdout.trim() !== ''
+}
 
 // What git will act on for a name the app was given, as [{ref, name?}]; [] if git will find nothing, null: cannot tell.
 async function targets(git, name, { checkout }) {
@@ -295,9 +334,8 @@ async function targets(git, name, { checkout }) {
     : remotes.stdout.split(/\r?\n/).filter((ref) => ref.endsWith(`/${name}`)).map((ref) => ({ ref, name: ref }))
 }
 
-// Going back to the raw data adds nothing to it, so it stays possible when the rest cannot be told and when the
-// raw data already holds analysis work.
-async function leadsBackToRaw(git, branchName, rawBranch) {
+// The raw data branch itself, or git-annex's adjusted form of it.
+async function isRawData(git, branchName, rawBranch) {
   return Boolean(rawBranch) && baseBranch(branchName) === rawBranch && isLocalBranch(git, branchName)
 }
 
@@ -310,23 +348,32 @@ export async function analysisRefusal(runner, commandName, request) {
   const repo = request.projectPath
   const git = gitIn(runner, repo)
   const concludes = CONCLUDES_MERGE.has(commandName) || commandName === 'finishMerge'
-  let incoming
-  let picking = false
-  if (concludes) {
-    ({ heads: incoming, picking } = await unfinished(git, repo))
-    if (incoming?.length === 0 && !picking && commandName !== 'finishMerge') {
-      return null
-    }
+  const open = concludes || LEAVES_BRANCH.has(commandName) ? await unfinished(git, repo) : null
+  let incoming = concludes ? open.heads : undefined
+  const picking = open !== null && open.picks?.length !== 0
+  const anythingOpen = picking || (open !== null && open.heads?.length !== 0)
+  if ((CONCLUDES_MERGE.has(commandName) && !anythingOpen) || (commandName === 'createBranch' && !anythingOpen)) {
+    return null // nothing to conclude, and a new branch from here changes no file
   }
 
   const info = await analysisInfo(runner, repo)
-  if (commandName === 'switchBranch' && await leadsBackToRaw(git, request.branchName, info.rawBranch)) {
+  if (LEAVES_BRANCH.has(commandName) && anythingOpen && await analysisInvolved(git, info, open)) {
+    return cannotTell('A merge, cherry-pick or revert is unfinished in this folder. Finish or cancel it first.')
+  }
+  if (commandName === 'createBranch') {
     return null
+  }
+  // Going back to the raw data stays possible when the rest cannot be told and when it already holds analysis work:
+  // that adds nothing to it. Judged first, also from an analysis: an adjusted form of it can hold more, which
+  // git-annex would then copy into the raw data.
+  if (commandName === 'switchBranch' && await isRawData(git, request.branchName, info.rawBranch)) {
+    const more = await addsLabel(git, `refs/heads/${request.branchName}`, await rawRef(git, info.rawBranch))
+    return more ? INTO_RAW : null
   }
   if (info.kind === 'unknown') {
     return cannotTell(info.reason)
   }
-  if (picking && info.analyses.length > 0) {
+  if (concludes && picking && info.analyses.length > 0) {
     return cannotTell('A cherry-pick or revert is unfinished in this folder.')
   }
   if (info.kind === 'analysis' || (concludes && incoming?.length === 0)) {

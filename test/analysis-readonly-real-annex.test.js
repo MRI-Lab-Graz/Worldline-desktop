@@ -482,3 +482,47 @@ for (const adjusted of [false, true]) {
     assert.deepEqual(await r.violations(), ['participants.tsv'])
   })
 }
+
+// Windows: every installed subject is on an adjusted branch, so git calls every one of them modified.
+async function adjustedSubjects(count) {
+  const r = await init(await mkdtemp(join(tmpdir(), 'dlad-ro-many-')))
+  r.git('config', 'worldline.rawbranch', 'main')
+  const subjects = []
+  for (let i = 0; i < count; i += 1) {
+    const sub = await init(join(r.dir, `sub-é ${i}`))
+    await sub.commit('scan.txt')
+    subjects.push(sub)
+  }
+  r.git('-c', 'advice.addEmbeddedRepo=false', 'add', '--', '.')
+  r.git('commit', '-qm', 'raw')
+  assert.equal((await startAnalysis(runner, r.dir, { name: 'analysis/a' })).ok, true)
+  r.git('checkout', '-q', 'analysis/a')
+  for (const sub of subjects) {
+    sub.git('checkout', '-q', '-b', 'adjusted/main(unlocked)')
+    sub.git('commit', '-q', '--allow-empty', '-m', 'git-annex adjusted branch')
+  }
+  const processes = async () => {
+    let n = 0
+    const counting = { run: (...args) => { n += 1; return runner.run(...args) } }
+    assert.equal(await analysisRefusal(counting, 'save', { projectPath: r.dir }), null)
+    return n
+  }
+  return { ...r, subjects, processes, ...asks(r.dir) }
+}
+
+test('checking adjusted subjects does not start more git processes the more there are', async () => {
+  const few = await adjustedSubjects(2)
+  const many = await adjustedSubjects(12)
+  assert.match(many.git('status', '--porcelain'), /sub-/)
+  assert.equal(await many.processes(), await few.processes())
+  many.subjects[0].git('pack-refs', '--all')
+  assert.equal(await many.processes(), await few.processes())
+})
+
+test('adjusted subjects with something new are still found', async () => {
+  const r = await adjustedSubjects(3)
+  await put(r.subjects[0].dir, 'new.txt')
+  r.subjects[1].git('commit', '-q', '--allow-empty', '-m', 'by hand')
+  r.subjects[2].git('commit', '-q', '--amend', '--allow-empty', '-m', 'not the adjusted commit')
+  assert.deepEqual(await r.violations(), ['sub-é 0', 'sub-é 1', 'sub-é 2'])
+})

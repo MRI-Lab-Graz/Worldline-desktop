@@ -2,7 +2,7 @@
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
 import { lstat, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 import { isBidsProject, isPrismProject } from './prism-gate.js'
 
@@ -432,6 +432,7 @@ async function statusEntries(runner, repo, pathspec) {
     const plain = fields[0] === '1'
     return {
       path: fields.slice(plain ? 8 : 10).join(' '),
+      flags: fields[2], // of a nested dataset: S, then commit changed, content changed, untracked files
       mode: fields[plain ? 5 : 6],
       // A nested dataset that was there before and still is.
       nested: plain && fields[3] === '160000' && fields[5] === '160000',
@@ -693,13 +694,69 @@ export async function isAdjustedCommitOn(runner, folder, recorded) {
     return false
   }
   const commit = await git('cat-file', 'commit', 'HEAD')
-  if (commit.failed) {
-    return false
-  }
-  const [headers, ...message] = commit.stdout.split('\n\n')
+  return !commit.failed && isAdjustedCommit(commit.stdout, recorded)
+}
+
+// git-annex's own commit with `recorded` as its only parent.
+function isAdjustedCommit(text, recorded) {
+  const [headers, ...message] = text.split('\n\n')
   const parents = headers.split('\n').filter((line) => line.startsWith('parent '))
   return message.join('\n\n').trim() === 'git-annex adjusted branch' &&
     parents.length === 1 && parents[0] === `parent ${recorded}`
+}
+
+// The commit an adjusted branch is on, read from the nested folder's own files: {oid, objects}, else null.
+async function adjustedHead(dir) {
+  try {
+    let gitDir = join(dir, '.git')
+    if ((await lstat(gitDir)).isFile()) {
+      gitDir = resolve(dir, /^gitdir: (.+?)\r?\n?$/.exec(await readFile(gitDir, 'utf8'))[1])
+    }
+    const [, ref, branch] = /^ref: (refs\/heads\/(.+?))\r?\n?$/.exec(await readFile(join(gitDir, 'HEAD'), 'utf8'))
+    if (!ADJUSTED_BRANCH_PATTERN.test(branch) || ref.includes('..')) {
+      return null
+    }
+    const oid = await readFile(join(gitDir, ref), 'utf8').then((text) => text.trim(), async () =>
+      (await readFile(join(gitDir, 'packed-refs'), 'utf8')).split(/\r?\n/).find((line) => line.endsWith(` ${ref}`))?.split(' ')[0])
+    return /^[0-9a-f]{40,64}$/.test(oid) ? { oid, objects: join(gitDir, 'objects') } : null
+  } catch {
+    return null
+  }
+}
+
+const COMMITS_PER_CALL = 50 // Windows limits an environment variable to 32767 characters
+
+// Which of these nested folders ([{path, recorded}]) are on git-annex's adjusted commit of the recorded version, all
+// read in one git call per 50: Windows starts processes slowly. One missing here is checked on its own.
+async function adjustedOnly(runner, top, subjects) {
+  const heads = (await Promise.all(subjects.map(async (subject) => ({ ...subject, ...(await adjustedHead(join(top, subject.path))) }))))
+    .filter(({ oid }) => oid)
+  const found = new Set()
+  for (let start = 0; start < heads.length; start += COMMITS_PER_CALL) {
+    const some = heads.slice(start, start + COMMITS_PER_CALL)
+    const shown = await runner.run('git', ['-C', top, 'cat-file', '--batch'], {
+      timeoutMs: WRITE_TIMEOUT_MS,
+      encoding: 'latin1',
+      input: some.map(({ oid }) => `${oid}\n`).join(''),
+      env: { GIT_ALTERNATE_OBJECT_DIRECTORIES: some.map(({ objects }) => objects).join(delimiter) }
+    })
+    let at = 0
+    for (const { path, oid, recorded } of shown.failed ? [] : some) {
+      const end = shown.stdout.indexOf('\n', at)
+      const [name, type, size] = shown.stdout.slice(at, end).split(' ')
+      if (end < 0 || name !== oid) {
+        break
+      }
+      at = end + 1
+      if (size !== undefined) {
+        if (type === 'commit' && isAdjustedCommit(shown.stdout.slice(at, at + Number(size)), recorded)) {
+          found.add(path)
+        }
+        at += Number(size) + 1
+      }
+    }
+  }
+  return found
 }
 
 // Raw files that saving `selected` (null: everything) would add to, change or delete.
@@ -709,12 +766,14 @@ async function unsavedViolations(runner, top, files, selected) {
     throw new Error('The changed files could not be read.')
   }
   const found = []
-  for (const { path, nested, staged, recorded } of entries) {
-    const raw = rawAt(files, path)
-    if (!raw || !isSelected(selected, path) || (nested && !staged && await leftAlone(runner, join(top, path), recorded))) {
+  const touched = entries.filter(({ path }) => rawAt(files, path) && isSelected(selected, path))
+  // Only the version differs, nothing inside: usually just git-annex's adjusted commit.
+  const adjusted = await adjustedOnly(runner, top, touched.filter(({ nested, staged, flags }) => nested && !staged && flags === 'SC..'))
+  for (const { path, nested, staged, recorded } of touched) {
+    if (adjusted.has(path) || (nested && !staged && await leftAlone(runner, join(top, path), recorded))) {
       continue
     }
-    found.push(raw)
+    found.push(rawAt(files, path))
   }
   // git lists nothing for files lying in a nested folder that is not installed.
   for (const { path, nested } of files.values()) {

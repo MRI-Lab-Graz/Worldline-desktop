@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal, keepsDerivativesOut } from './analysis.js'
+import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -1434,28 +1434,14 @@ export class DataLadAdapter {
     return listed.filter(Boolean)
   }
 
-  // On Windows a nested dataset sits on an adjusted branch, one commit of git-annex's own above the version the
-  // project records, so git calls it modified although nothing is to be saved. Only exactly that case counts;
-  // anything unclear stays listed. Plumbing only: `git log` could run programs named in the dataset's settings.
+  // On Windows a nested dataset sits on an adjusted branch, so git calls it modified although nothing is to be saved
+  // (see isAdjustedCommitOn). Only exactly that case counts; anything unclear stays listed.
   async #isOnlyAdjusted(parentPath, file, nestedFiles) {
     if (file.statusCode !== ' M' || nestedFiles.length > 0) {
       return false
     }
-    const git = (...args) => this.runner.run('git', ['-C', ...args])
-    const folder = join(parentPath, file.path)
-    const branch = await git(folder, 'symbolic-ref', '-q', '--short', 'HEAD')
-    if (branch.failed || !ADJUSTED_BRANCH_PATTERN.test(branch.stdout.trim())) {
-      return false
-    }
-    const commit = await git(folder, 'cat-file', 'commit', 'HEAD')
-    const recorded = await git(parentPath, 'rev-parse', `:${file.path}`)
-    if (commit.failed || recorded.failed) {
-      return false
-    }
-    const [headers, ...message] = commit.stdout.split('\n\n')
-    const parents = headers.split('\n').filter((line) => line.startsWith('parent '))
-    return message.join('\n\n').trim() === 'git-annex adjusted branch' &&
-      parents.length === 1 && parents[0] === `parent ${recorded.stdout.trim()}`
+    const recorded = await this.runner.run('git', ['-C', parentPath, 'rev-parse', `:${file.path}`])
+    return !recorded.failed && isAdjustedCommitOn(this.runner, join(parentPath, file.path), recorded.stdout.trim())
   }
 
   async listRecentCommits(projectPath, options = {}) {

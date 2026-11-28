@@ -1,0 +1,484 @@
+// In an analysis folder the raw data is read-only: an analysis only adds files.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { LABEL_FILE, analysisRefusal, rawViolations, setAnalysisMark, startAnalysis } from '../src/datalad/analysis.js'
+import { ProcessRunner } from '../src/datalad/process-runner.js'
+
+const runner = new ProcessRunner()
+const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }
+const noDatalad = !(has('datalad', ['--version']) && has('git', ['annex', 'version'])) && 'git-annex and datalad are needed'
+const sh = (cwd) => (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+const readOnly = (...names) => ({
+  code: 'RAW_IS_READ_ONLY',
+  message: `The raw data is read-only here: ${names.join(', ')}. Change it in the raw data folder.`
+})
+
+async function put(dir, name, text = `${name}\n`) {
+  await mkdir(dirname(join(dir, name)), { recursive: true })
+  await writeFile(join(dir, name), text)
+}
+
+function configure(git) {
+  git('config', 'user.email', 'ana@example.org')
+  git('config', 'user.name', 'Ana')
+  git('config', 'commit.gpgsign', 'false')
+  git('config', 'core.autocrlf', 'false')
+}
+
+async function init(dir) {
+  await mkdir(dir, { recursive: true })
+  const git = sh(dir)
+  git('init', '-q', '-b', 'main')
+  configure(git)
+  const commit = async (name, text) => {
+    await put(dir, name, text)
+    git('add', '--', name)
+    git('commit', '-qm', name)
+  }
+  return { dir, git, commit }
+}
+
+function asks(dir) {
+  const ask = (commandName, request = {}, at = '') =>
+    analysisRefusal(runner, commandName, { projectPath: join(dir, at), message: 'x', command: 'echo x', ...request })
+  const passes = async (...args) => assert.equal(await ask(...args), null, JSON.stringify(args))
+  const kept = async (names, ...args) => assert.deepEqual(await ask(...args), readOnly(...names), JSON.stringify(args))
+  const code = async (expected, ...args) => assert.equal((await ask(...args))?.code, expected, JSON.stringify(args))
+  const violations = () => rawViolations(runner, dir, 'main')
+  return { ask, passes, kept, code, violations }
+}
+
+// Raw data on main (a table, a script folder, a nested subject folder), then the folder is on analysis/a.
+async function analysisFolder({ files = [], open = true } = {}) {
+  const r = await init(await mkdtemp(join(tmpdir(), 'dlad-ro-')))
+  r.git('config', 'worldline.rawbranch', 'main')
+  const sub = await init(join(r.dir, 'sub-01'))
+  await sub.commit('anat/t1.txt')
+  await put(r.dir, 'participants.tsv')
+  await put(r.dir, 'code/a.py')
+  await put(r.dir, '.gitattributes', '* -text\n')
+  await put(r.dir, '.datalad/config', 'x\n')
+  await put(r.dir, '.gitmodules', '[submodule "sub-01"]\n\tpath = sub-01\n\turl = ./sub-01\n')
+  for (const name of files) await put(r.dir, name)
+  r.git('-c', 'advice.addEmbeddedRepo=false', 'add', '--', '.')
+  r.git('commit', '-qm', 'raw')
+  assert.deepEqual(await startAnalysis(runner, r.dir, { name: 'analysis/a' }), { ok: true, branch: 'analysis/a' })
+  if (open) r.git('checkout', '-q', 'analysis/a')
+  return { ...r, sub, ...asks(r.dir) }
+}
+
+// A new raw save on main while the analysis is checked out afterwards.
+async function newRawData(r, change = () => r.commit('newer.txt')) {
+  r.git('checkout', '-q', 'main')
+  await change()
+  r.git('checkout', '-q', 'analysis/a')
+}
+
+test('new files are saved, outside the raw nested folders', async () => {
+  const r = await analysisFolder()
+  assert.deepEqual(await r.violations(), [])
+  await r.passes('save')
+  for (const name of ['results.txt', 'code/new.py', 'derivatives/out/r.txt']) await put(r.dir, name)
+  await r.passes('save')
+  await r.passes('run', { outputs: ['results', 'results/*.csv', 'code/new.py'], inputs: ['participants.tsv'] })
+  await r.passes('run')
+  r.git('add', '--', '.')
+  r.git('commit', '-qm', 'results')
+  await put(r.dir, 'results.txt', 'changed\n')
+  await r.passes('save')
+  await r.passes('unlock', { paths: ['results.txt', 'derivatives'] })
+  await r.passes('restoreFileFromCommit', { paths: ['results.txt'], commitHash: r.git('rev-parse', 'HEAD') })
+  assert.deepEqual(await r.violations(), [])
+})
+
+test('a new nested result dataset is saved, and so is what is added in it', async () => {
+  const r = await analysisFolder()
+  await r.passes('createSubdataset', { relativePath: 'derivatives/fs' })
+  const inner = await init(join(r.dir, 'derivatives', 'fs'))
+  await inner.commit('a.txt')
+  await put(r.dir, '.gitmodules', '[submodule "sub-01"]\n\tpath = sub-01\n\turl = ./sub-01\n[submodule "derivatives/fs"]\n\tpath = derivatives/fs\n\turl = ./derivatives/fs\n')
+  await r.passes('save')
+  r.git('-c', 'advice.addEmbeddedRepo=false', 'add', '--', '.')
+  r.git('commit', '-qm', 'results')
+  await put(inner.dir, 'b.txt')
+  await r.passes('save')
+  await r.passes('save', {}, 'derivatives/fs')
+  assert.deepEqual(await r.violations(), [])
+})
+
+test('a changed or deleted raw file is not saved, staged or not', async () => {
+  const r = await analysisFolder()
+  await put(r.dir, 'participants.tsv', 'changed\n')
+  await rm(join(r.dir, 'code', 'a.py'))
+  await r.kept(['code/a.py', 'participants.tsv'], 'save')
+  await r.kept(['participants.tsv'], 'save', { paths: ['participants.tsv'] })
+  await r.kept(['code/a.py'], 'save', { paths: ['code'] })
+  await put(r.dir, 'results.txt')
+  await r.passes('save', { paths: ['results.txt'] })
+  r.git('add', '-A', '--', 'participants.tsv', 'code')
+  await r.kept(['code/a.py', 'participants.tsv'], 'save')
+  assert.deepEqual(await r.violations(), ['code/a.py', 'participants.tsv'])
+})
+
+test('at most five raw files are named', async () => {
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `data/${name}.txt`)
+  const r = await analysisFolder({ files })
+  await rm(join(r.dir, 'data'), { recursive: true })
+  assert.equal((await r.ask('save')).message,
+    'The raw data is read-only here: data/a.txt, data/b.txt, data/c.txt, data/d.txt, data/e.txt and 2 more. Change it in the raw data folder.')
+})
+
+test('a raw change committed outside the app is still reported, and does not hold up other saves', async () => {
+  const r = await analysisFolder()
+  await r.commit('participants.tsv', 'changed\n')
+  r.git('rm', '-q', '--', 'code/a.py')
+  r.git('commit', '-qm', 'delete')
+  assert.deepEqual(await r.violations(), ['code/a.py', 'participants.tsv'])
+  await put(r.dir, 'results.txt')
+  await r.passes('save')
+})
+
+test('the bookkeeping files of DataLad are allowed', async () => {
+  const r = await analysisFolder()
+  for (const name of ['.gitattributes', '.gitmodules', '.datalad/config']) await appendFile(join(r.dir, name), '\n')
+  await r.passes('save')
+  r.git('commit', '-qam', 'bookkeeping')
+  assert.deepEqual(await r.violations(), [])
+})
+
+for (const [what, change] of [
+  ['a new file', (r) => put(r.sub.dir, 'result.txt')],
+  ['a changed file', (r) => put(r.sub.dir, 'anat/t1.txt', 'changed\n')],
+  ['a deleted file', (r) => rm(join(r.sub.dir, 'anat', 't1.txt'))],
+  ['a save made inside', (r) => r.sub.commit('result.txt')],
+  ['a recorded new version', async (r) => {
+    await r.sub.commit('result.txt')
+    r.git('add', '--', 'sub-01')
+  }],
+  ['the folder deleted', (r) => rm(r.sub.dir, { recursive: true, force: true })]
+]) {
+  test(`${what} inside a raw nested folder is not saved`, async () => {
+    const r = await analysisFolder()
+    await change(r)
+    await r.kept(['sub-01'], 'save')
+    await put(r.dir, 'results.txt')
+    await r.passes('save', { paths: ['results.txt'] })
+    assert.deepEqual(await r.violations(), ['sub-01'])
+  })
+}
+
+test('files in a raw nested folder that is not installed count too', async () => {
+  const r = await analysisFolder()
+  await rm(r.sub.dir, { recursive: true, force: true })
+  await mkdir(r.sub.dir)
+  await r.passes('save')
+  assert.deepEqual(await r.violations(), [])
+  await r.kept(['sub-01'], 'run', {}, 'sub-01')
+  await put(r.dir, 'sub-01/result.txt')
+  await r.kept(['sub-01'], 'save')
+  assert.deepEqual(await r.violations(), ['sub-01'])
+})
+
+test('nothing is done from a folder inside a raw nested folder', async () => {
+  const r = await analysisFolder()
+  await put(r.sub.dir, 'result.txt')
+  for (const [commandName, request] of [
+    ['save', {}], ['run', {}], ['createSubdataset', { relativePath: 'x' }], ['createBranch', { branchName: 'x' }],
+    ['switchBranch', { branchName: 'main' }], ['unlock', { paths: ['anat/t1.txt'] }], ['update', { incoming: [] }]
+  ]) {
+    await r.kept(['sub-01'], commandName, request, 'sub-01')
+    await r.kept(['sub-01'], commandName, request, 'sub-01/anat')
+  }
+})
+
+test('saves from a folder inside the project count too', async () => {
+  const r = await analysisFolder()
+  await put(r.dir, 'participants.tsv', 'changed\n')
+  await r.kept(['participants.tsv'], 'save', {}, 'code')
+  await r.kept(['participants.tsv'], 'save', { paths: ['../participants.tsv'] }, 'code')
+  await r.passes('save', { paths: ['a.py'] }, 'code')
+})
+
+test('the analysis stays on its branch and takes no merge', async () => {
+  const r = await analysisFolder()
+  const head = r.git('rev-parse', 'main')
+  await r.code('ANALYSIS_STAYS', 'switchBranch', { branchName: 'main' })
+  await r.code('ANALYSIS_STAYS', 'createBranch', { branchName: 'x' })
+  await r.code('ANALYSIS_STAYS', 'createBranchAt', { branchName: 'x', startPoint: head })
+  await r.code('ANALYSIS_NO_MERGE', 'merge', { branchName: 'main' })
+  const result = await new DataLadAdapter({ runner }).runCommand('switchBranch', { projectPath: r.dir, branchName: 'main' })
+  assert.equal(result.userError?.code, 'ANALYSIS_STAYS', result.stderr)
+  assert.ok(result.userError.title)
+  assert.equal(r.git('branch', '--show-current'), 'analysis/a')
+  for (const commandName of ['abortMerge', 'discardChanges', 'get', 'drop']) await r.passes(commandName, { paths: ['participants.tsv'] })
+})
+
+test('raw files are not unlocked or restored, raw folders do not become datasets, run may not write them', async () => {
+  const r = await analysisFolder()
+  const commitHash = r.git('rev-parse', 'HEAD')
+  for (const [name, path] of [['participants.tsv', 'participants.tsv'], ['participants.tsv', 'Participants.TSV'], ['code/a.py', 'code'], ['sub-01', 'sub-01/anat/t1.txt']]) {
+    await r.kept([name], 'unlock', { paths: [path] })
+    await r.kept([name], 'restoreFileFromCommit', { paths: ['new.txt', path], commitHash })
+    await r.kept([name], 'createSubdataset', { relativePath: path })
+    await r.kept([name], 'nestSubdataset', { relativePath: path })
+    await r.kept([name], 'nestSubdatasets', { relativePaths: ['derivatives', path] })
+    await r.kept([name], 'run', { outputs: ['new.txt', path] })
+  }
+  await r.kept(['code/a.py'], 'run', { outputs: ['a.py'] }, 'code')
+  await r.kept(['participants.tsv'], 'run', { outputs: ['*.tsv'] })
+  await r.kept(['sub-01'], 'run', { outputs: ['sub-*/result.txt'] })
+  await r.kept(['code/a.py'], 'run', { outputs: ['code/**/*.py'] })
+  for (const [commandName, request] of [['unlock', { paths: [join(r.dir, 'new')] }], ['run', { outputs: ['../x'] }]]) {
+    await r.code('ANALYSIS_UNKNOWN', commandName, request)
+  }
+})
+
+test('merging new raw data can be finished', async () => {
+  const r = await analysisFolder()
+  await r.commit('result.txt')
+  await newRawData(r, async () => {
+    await r.commit('participants.tsv', 'newer\n')
+    r.git('rm', '-q', '--', 'code/a.py')
+    r.git('commit', '-qm', 'delete')
+    await r.sub.commit('anat/t2.txt')
+    r.git('add', '--', 'sub-01')
+    r.git('commit', '-qm', 'subject')
+  })
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'main')
+  await r.passes('finishMerge')
+  await r.code('ANALYSIS_NO_MERGE', 'save')
+  await r.code('ANALYSIS_NO_MERGE', 'run')
+  r.git('commit', '-qm', 'merged')
+  assert.deepEqual(await r.violations(), [])
+  await r.passes('save')
+})
+
+test('a merge of new raw data that does not keep the raw version is not finished', async () => {
+  const r = await analysisFolder()
+  await r.commit('result.txt')
+  await newRawData(r, () => r.commit('participants.tsv', 'newer\n'))
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'main')
+  r.git('restore', '--source=HEAD', '--staged', '--worktree', '--', 'participants.tsv')
+  await r.kept(['participants.tsv'], 'finishMerge')
+  await put(r.dir, 'participants.tsv', 'edited\n')
+  r.git('add', '--', 'participants.tsv')
+  await r.kept(['participants.tsv'], 'finishMerge')
+})
+
+test('a raw file changed by hand during that merge is not committed with it', async () => {
+  const r = await analysisFolder()
+  await r.commit('result.txt')
+  await newRawData(r)
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'main')
+  await put(r.dir, 'code/a.py', 'edited\n')
+  await r.passes('finishMerge') // not staged, so not committed
+  r.git('add', '--', 'code/a.py')
+  await r.kept(['code/a.py'], 'finishMerge')
+})
+
+test('no other merge is finished in an analysis', async () => {
+  const r = await analysisFolder()
+  r.git('checkout', '-q', '-b', 'side', 'main')
+  await r.commit('side.txt')
+  r.git('checkout', '-q', 'analysis/a')
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'side')
+  for (const commandName of ['finishMerge', 'save', 'run']) await r.code('ANALYSIS_NO_MERGE', commandName)
+  await r.passes('abortMerge')
+})
+
+test('finishing with no merge open commits no raw change', async () => {
+  const r = await analysisFolder()
+  await put(r.dir, 'participants.tsv', 'changed\n')
+  await r.passes('finishMerge')
+  r.git('add', '--', 'participants.tsv')
+  await r.kept(['participants.tsv'], 'finishMerge')
+})
+
+// A branch beside the analysis, standing for what the server has of it.
+async function serverSide(r, change) {
+  r.git('checkout', '-q', '-b', 'theirs')
+  await change()
+  r.git('checkout', '-q', 'analysis/a')
+  return { incoming: [{ ref: r.git('rev-parse', 'theirs'), name: 'refs/remotes/origin/analysis/a' }] }
+}
+
+test('Get updates brings new results and new raw data, but no change to raw files', async () => {
+  const r = await analysisFolder()
+  await r.passes('update', { incoming: [] })
+  await r.passes('update', await serverSide(r, () => r.commit('theirs.txt')))
+  r.git('branch', '-qD', 'theirs')
+  await newRawData(r, () => r.commit('participants.tsv', 'newer\n'))
+  await r.passes('update', { incoming: [{ ref: r.git('rev-parse', 'main'), name: 'refs/heads/main' }] })
+  await r.passes('update', await serverSide(r, () => r.git('merge', '-q', '--no-edit', 'main')))
+  r.git('branch', '-qD', 'theirs')
+  await r.kept(['code/a.py'], 'update', await serverSide(r, () => r.commit('code/a.py', 'changed\n')))
+  await r.code('ANALYSIS_UNKNOWN', 'update', { incoming: null })
+})
+
+test('a branch that lost its mark refuses to save', async () => {
+  for (const unmark of [
+    async (r) => {
+      r.git('checkout', '-q', 'main')
+      assert.deepEqual(await setAnalysisMark(runner, r.dir, { branch: 'analysis/a', on: false }), { ok: true })
+      r.git('checkout', '-q', 'analysis/a')
+    },
+    (r) => {
+      r.git('rm', '-q', '--', LABEL_FILE)
+      r.git('commit', '-qm', 'unmark')
+    }
+  ]) {
+    const r = await analysisFolder()
+    await unmark(r)
+    await put(r.dir, 'results.txt')
+    for (const commandName of ['save', 'run', 'finishMerge']) {
+      const refusal = await r.ask(commandName)
+      assert.equal(refusal?.code, 'ANALYSIS_UNKNOWN', commandName)
+      assert.match(refusal.message, /no longer marked as an analysis|already holds|cannot tell/i)
+    }
+    await r.passes('switchBranch', { branchName: 'main' })
+  }
+})
+
+test('without the raw data branch nothing is saved, and violations cannot be told', async () => {
+  const r = await analysisFolder()
+  r.git('branch', '-qD', 'main')
+  await put(r.dir, 'results.txt')
+  await r.code('ANALYSIS_UNKNOWN', 'save')
+  await assert.rejects(r.violations(), /raw data branch/)
+})
+
+test('if git cannot compare, nothing is saved in an analysis', async () => {
+  const r = await analysisFolder()
+  await put(r.dir, 'results.txt')
+  for (const word of ['status', 'ls-tree', 'merge-base']) {
+    const failing = { run: (command, args, options) => args.includes(word) ? { failed: true, exitCode: 128, stdout: '', stderr: '' } : runner.run(command, args, options) }
+    assert.equal((await analysisRefusal(failing, 'save', { projectPath: r.dir }))?.code, 'ANALYSIS_UNKNOWN', word)
+  }
+})
+
+test('a folder with nothing saved yet is saved as before', async () => {
+  const r = await init(await mkdtemp(join(tmpdir(), 'dlad-ro-new-')))
+  await put(r.dir, 'first.txt')
+  await asks(r.dir).passes('save')
+})
+
+// The analysis folder is a copy of the raw data folder, pointed at a server that has less than that folder had.
+test('raw saves that were not sent yet are protected too', async () => {
+  const r = await analysisFolder({ open: false })
+  const old = r.git('rev-parse', 'main')
+  await r.commit('unsent.txt')
+  r.git('branch', '-qf', 'analysis/a', 'main') // the analysis starts again, from the newer raw data
+  assert.deepEqual(await setAnalysisMark(runner, r.dir, { branch: 'analysis/a', on: true }), { ok: true })
+  const base = await mkdtemp(join(tmpdir(), 'dlad-ro-copy-'))
+  const copy = join(base, 'copy')
+  sh(base)('-c', 'protocol.file.allow=always', 'clone', '-q', r.dir, copy)
+  const git = sh(copy)
+  configure(git)
+  git('config', 'worldline.rawbranch', 'main')
+  git('update-ref', 'refs/remotes/origin/main', old)
+  git('checkout', '-q', 'analysis/a')
+  await put(copy, 'unsent.txt', 'changed\n')
+  assert.deepEqual(await asks(copy).ask('save'), readOnly('unsent.txt'))
+})
+
+// Real DataLad and git-annex: the table is in git, the big file and the subject's file are in the annex.
+let template
+async function annexed() {
+  template ??= (async () => {
+    const dir = join(await mkdtemp(join(tmpdir(), 'dlad-ro-annex-')), 'étude one')
+    const datalad = (...args) => execFileSync('datalad', args, { cwd: dir, stdio: 'pipe' })
+    execFileSync('datalad', ['create', '-c', 'text2git', dir], { stdio: 'pipe' })
+    const git = sh(dir)
+    configure(git)
+    await put(dir, 'participants.tsv', 'participant_id\nsub-01\n')
+    await writeFile(join(dir, 'big.dat'), Buffer.from([0, 1, 2, 3, 0, 255]))
+    datalad('create', '-d', '.', 'sub-01')
+    await writeFile(join(dir, 'sub-01', 'scan.nii'), Buffer.from([0, 9, 8, 7, 0, 6]))
+    datalad('save', '-d', '.', '-r', '-m', 'raw')
+    git('config', 'worldline.rawbranch', 'main')
+    assert.equal((await startAnalysis(runner, dir, { name: 'analysis/a' })).ok, true)
+    return dir
+  })()
+  const source = await template
+  const dir = join(await mkdtemp(join(tmpdir(), 'dlad-ro-annex-')), 'étude one')
+  await cp(source, dir, { recursive: true, verbatimSymlinks: true })
+  const git = sh(dir)
+  const adapter = new DataLadAdapter({ runner })
+  const run = (commandName, request = {}) => adapter.runCommand(commandName, { projectPath: dir, ...request })
+  const saved = async (request) => {
+    const result = await run('save', { message: 'x', ...request })
+    assert.equal(result.ok, true, result.userError?.message ?? result.stderr)
+  }
+  const refused = async (commandName, request, ...names) => {
+    const head = git('rev-parse', 'HEAD')
+    const result = await run(commandName, request)
+    assert.equal(result.userError?.code, 'RAW_IS_READ_ONLY', result.stdout + result.stderr)
+    assert.equal(result.userError.message, readOnly(...names).message)
+    assert.equal(git('rev-parse', 'HEAD'), head)
+  }
+  return { dir, git, run, saved, refused, ...asks(dir) }
+}
+
+for (const adjusted of [false, true]) {
+  const name = adjusted ? 'on an adjusted branch (Windows)' : 'with real DataLad'
+
+  async function opened() {
+    const r = await annexed()
+    r.git('checkout', '-q', 'analysis/a')
+    if (adjusted && !r.git('branch', '--show-current').startsWith('adjusted/')) {
+      sh(join(r.dir, 'sub-01'))('annex', 'adjust', '--unlock')
+      r.git('annex', 'adjust', '--unlock')
+    }
+    assert.equal(r.git('branch', '--show-current').startsWith('adjusted/analysis/a('), adjusted)
+    return r
+  }
+
+  test(`${name}: an untouched analysis has no violations, and new results are saved`, { skip: noDatalad }, async () => {
+    const r = await opened()
+    assert.deepEqual(await r.violations(), [])
+    await put(r.dir, 'results.txt')
+    await r.saved()
+    execFileSync('datalad', ['create', '-d', '.', 'derivatives'], { cwd: r.dir, stdio: 'pipe' })
+    await put(r.dir, 'derivatives/out.txt')
+    await r.saved()
+    assert.deepEqual(await r.violations(), [])
+  })
+
+  test(`${name}: raw files and subject folders are read-only`, { skip: noDatalad }, async () => {
+    const r = await opened()
+    await put(r.dir, 'sub-01/result.txt')
+    await r.refused('save', { message: 'x' }, 'sub-01')
+    assert.deepEqual(await r.violations(), ['sub-01'])
+    await rm(join(r.dir, 'sub-01', 'result.txt'))
+    await r.refused('unlock', { paths: ['big.dat'] }, 'big.dat')
+    await put(r.dir, 'participants.tsv', 'changed\n')
+    await r.refused('save', { message: 'x' }, 'participants.tsv')
+    assert.deepEqual(await r.violations(), ['participants.tsv'])
+    const discarded = await r.run('discardChanges', { paths: ['participants.tsv'] })
+    assert.equal(discarded.ok, true, discarded.stderr)
+    await rm(join(r.dir, 'big.dat'))
+    await r.refused('save', { message: 'x' }, 'big.dat')
+  })
+
+  test(`${name}: a save made by hand inside a subject folder is reported`, { skip: noDatalad }, async () => {
+    const r = await opened()
+    const sub = sh(join(r.dir, 'sub-01'))
+    await put(r.dir, 'sub-01/result.txt', 'r\n')
+    sub('add', '--', 'result.txt')
+    sub('-c', 'user.email=a@example.org', '-c', 'user.name=A', 'commit', '-qm', 'by hand')
+    await r.refused('save', { message: 'x' }, 'sub-01')
+    assert.deepEqual(await r.violations(), ['sub-01'])
+  })
+
+  test(`${name}: a raw change committed by hand is reported`, { skip: noDatalad }, async () => {
+    const r = await opened()
+    await put(r.dir, 'participants.tsv', 'changed\n')
+    r.git('commit', '-qm', 'by hand', '--', 'participants.tsv')
+    assert.deepEqual(await r.violations(), ['participants.tsv'])
+  })
+}

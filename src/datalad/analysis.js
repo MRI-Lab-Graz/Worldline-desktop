@@ -416,36 +416,55 @@ async function repositoriesAround(runner, folder) {
   }
 }
 
-// Whether saving `selected` (paths from the top of `repo`; null: everything) adds or changes a file among those git
-// lists for `pathspec`. Removals do not count. null: cannot tell.
-async function savesChanges(runner, repo, selected, pathspec, depth = 0) {
+// What `git status` lists, nested datasets included. null: cannot tell.
+async function statusEntries(runner, repo, pathspec) {
   const status = await runner.run('git', ['--no-literal-pathspecs', '-C', repo, 'status', '--porcelain=v2', '-z', '--no-renames',
     '--untracked-files=all', '--ignore-submodules=none', ...(pathspec ? ['--', pathspec] : [])], { timeoutMs: WRITE_TIMEOUT_MS })
   if (status.failed) {
     return null
   }
-  const covered = (path) => !selected || selected.some((chosen) => {
-    const [a, b] = [fold(chosen), fold(path)]
-    return a === '.' || a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
-  })
-  for (const entry of status.stdout.split('\0').filter(Boolean)) {
+  return status.stdout.split('\0').filter(Boolean).map((entry) => {
     const fields = entry.split(' ')
     if (fields[0] === '?') {
-      if (covered(entry.slice(2).replace(/\/$/, ''))) {
-        return true
-      }
-      continue
+      return { untracked: true, path: entry.slice(2).replace(/\/$/, '') }
     }
     // "1 XY sub mHead mIndex mTree hHead hIndex path", or "u XY sub m1 m2 m3 mTree h1 h2 h3 path" for a conflict
     const plain = fields[0] === '1'
-    const path = fields.slice(plain ? 8 : 10).join(' ')
-    const mode = fields[plain ? 5 : 6]
-    if (mode === '000000' || !covered(path)) {
+    return {
+      path: fields.slice(plain ? 8 : 10).join(' '),
+      mode: fields[plain ? 5 : 6],
+      // A nested dataset that was there before and still is.
+      nested: plain && fields[3] === '160000' && fields[5] === '160000',
+      staged: !plain || fields[1][0] !== '.',
+      head: plain ? fields[6] : null,
+      recorded: plain ? fields[7] : null // what the index holds
+    }
+  })
+}
+
+// Does choosing `chosen` take in `path`, or lie inside it?
+const overlaps = (chosen, path) => {
+  const [a, b] = [fold(chosen), fold(path)]
+  return a === '.' || a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
+}
+const isSelected = (selected, path) => !selected || selected.some((chosen) => overlaps(chosen, path))
+
+// Whether saving `selected` (paths from the top of `repo`; null: everything) adds or changes a file among those git
+// lists for `pathspec`. Removals do not count. null: cannot tell.
+async function savesChanges(runner, repo, selected, pathspec, depth = 0) {
+  const entries = await statusEntries(runner, repo, pathspec)
+  if (!entries) {
+    return null
+  }
+  for (const { untracked, path, mode, nested, head } of entries) {
+    if (mode === '000000' || !isSelected(selected, path)) {
       continue
     }
+    if (untracked) {
+      return true
+    }
     // A nested dataset that was there before counts by what is new inside it.
-    const nested = plain && mode === '160000' && fields[3] === '160000'
-    const inside = nested ? await nestedChanges(runner, join(repo, path), fields[6], depth + 1) : true
+    const inside = nested ? await nestedChanges(runner, join(repo, path), head, depth + 1) : true
     if (inside !== false) {
       return inside
     }
@@ -520,8 +539,7 @@ async function derivativesRefusal(runner, commandName, request) {
   const fromTop = (path) => posix.join(prefix, slashed(path))
   const given = request.paths ?? []
   // An absolute path or one leading out cannot be placed: then everything is judged.
-  const placed = given.length > 0 && !given.some(isAbsolute) ? given.map((path) => fromTop(path).replace(/\/$/, '')) : null
-  const selected = placed?.some((path) => path.split('/')[0] === '..') ? null : placed
+  const selected = given.length > 0 ? place(prefix, given) : null
 
   for (const { root, inner } of levels) {
     if (!(await isDatasetProject(root))) {
@@ -551,10 +569,348 @@ async function derivativesRefusal(runner, commandName, request) {
   return null
 }
 
+// In an analysis folder the raw data is read-only: an analysis only adds files. Nested folders that come with the
+// raw data have their own history, so a result saved inside one would be sent into the raw data.
+
+// Paths given from `prefix`, as paths from the top; null if one of them cannot be placed (absolute, or leading out).
+function place(prefix, paths) {
+  const placed = paths.map((path) => posix.join(prefix, slashed(path)).replace(/\/$/, ''))
+  return paths.some(isAbsolute) || placed.some((path) => path.split('/')[0] === '..') ? null : placed
+}
+
+// What DataLad and the app write themselves.
+const isBookkeeping = (path) => path === '.gitmodules' || path === '.gitattributes' || path === LABEL_FILE || path.startsWith('.datalad/')
+
+async function must(runner, repo, ...args) {
+  const result = await runner.run('git', ['-C', repo, ...args], { timeoutMs: WRITE_TIMEOUT_MS })
+  if (result.failed) {
+    throw new Error('Git could not compare this folder with the raw data.')
+  }
+  return result.stdout
+}
+
+const names = async (runner, repo, ...args) =>
+  (await must(runner, repo, 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', ...args, '--')).split('\0').filter(Boolean)
+
+// The raw data's refs here: what was last fetched, and what this folder has itself (it may hold saves not sent yet).
+async function rawRefs(runner, repo, rawBranch) {
+  const found = []
+  for (const ref of rawBranch ? [`refs/remotes/origin/${rawBranch}`, `refs/heads/${rawBranch}`] : []) {
+    if (!(await gitIn(runner, repo)('rev-parse', '--verify', '-q', '--end-of-options', ref)).failed) {
+      found.push(ref)
+    }
+  }
+  if (found.length === 0) {
+    throw new Error('The raw data branch of this project cannot be found.')
+  }
+  return found
+}
+
+// The newest raw data that `ref` already holds.
+const rawBase = async (runner, repo, ref, refs) => (await must(runner, repo, 'merge-base', ref, ...refs)).trim()
+
+// Every file and nested folder of a commit, by the way Windows would read its name: {path, nested}.
+async function addRawFiles(files, runner, repo, commit) {
+  const listed = await must(runner, repo, 'ls-tree', '-r', '-z', '--full-tree', commit)
+  for (const entry of listed.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t')
+    const path = entry.slice(tab + 1)
+    if (!isBookkeeping(path)) {
+      files.set(fold(path), { path, nested: entry.startsWith('160000 ') })
+    }
+  }
+  return files
+}
+
+// The raw file or nested folder that `path` is, or lies in.
+function rawAt(files, path) {
+  const parts = fold(path).split('/')
+  for (let length = parts.length; length > 0; length -= 1) {
+    const found = files.get(parts.slice(0, length).join('/'))
+    if (found) {
+      return found.path
+    }
+  }
+  return null
+}
+
+// The raw files that choosing `chosen` reaches: what it is or lies in, and everything below it.
+function rawUnder(files, chosen) {
+  const at = rawAt(files, chosen)
+  return at ? [at] : [...files.values()].map(({ path }) => path).filter((path) => overlaps(chosen, path))
+}
+
+// The same for a declared output with wildcards, folder by folder.
+function rawMatching(files, pattern) {
+  if (!/[*?[]/.test(pattern)) {
+    return rawUnder(files, pattern)
+  }
+  const parts = fold(pattern).split('/').map((part) => part === '**' ? null : new RegExp(`^${part.replace(/\[[^\]]*\]/g, '?')
+    .replace(/[.+^${}()|\\[\]]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`))
+  return [...files].filter(([name]) => {
+    const found = name.split('/')
+    for (let i = 0; i < Math.min(parts.length, found.length); i += 1) {
+      if (parts[i] === null) {
+        return true
+      }
+      if (!parts[i].test(found[i])) {
+        return false
+      }
+    }
+    return true
+  }).map(([, { path }]) => path)
+}
+
+// Is a nested folder exactly as the commit recorded for it, with nothing added or changed inside, at any depth?
+// Anything that cannot be told counts as changed.
+async function leftAlone(runner, dir, recorded, depth = 0) {
+  if (depth > MAX_NESTED_DEPTH || !(await lstat(dir).catch(() => null))?.isDirectory()) {
+    return false
+  }
+  if (!(await lstat(join(dir, '.git')).catch(() => null))) {
+    return isEmptyFolder(dir) // not installed
+  }
+  const head = await gitIn(runner, dir)('rev-parse', '--verify', '-q', 'HEAD')
+  if (head.failed || (head.stdout.trim() !== recorded && !(await isAdjustedCommitOn(runner, dir, recorded)))) {
+    return false
+  }
+  for (const entry of (await statusEntries(runner, dir)) ?? [null]) {
+    if (!entry?.nested || entry.staged || !(await leftAlone(runner, join(dir, entry.path), entry.recorded, depth + 1))) {
+      return false
+    }
+  }
+  return true
+}
+
+const isEmptyFolder = (dir) => readdir(dir).then((found) => found.length === 0, () => false)
+
+// Windows: a nested dataset sits on an adjusted branch, one commit of git-annex's own above the version recorded for
+// it. Plumbing only: `git log` could run programs named in the dataset's settings.
+export async function isAdjustedCommitOn(runner, folder, recorded) {
+  const git = (...args) => runner.run('git', ['-C', folder, ...args])
+  const branch = await git('symbolic-ref', '-q', '--short', 'HEAD')
+  if (branch.failed || !ADJUSTED_BRANCH_PATTERN.test(branch.stdout.trim())) {
+    return false
+  }
+  const commit = await git('cat-file', 'commit', 'HEAD')
+  if (commit.failed) {
+    return false
+  }
+  const [headers, ...message] = commit.stdout.split('\n\n')
+  const parents = headers.split('\n').filter((line) => line.startsWith('parent '))
+  return message.join('\n\n').trim() === 'git-annex adjusted branch' &&
+    parents.length === 1 && parents[0] === `parent ${recorded}`
+}
+
+// Raw files that saving `selected` (null: everything) would add to, change or delete.
+async function unsavedViolations(runner, top, files, selected) {
+  const entries = await statusEntries(runner, top)
+  if (!entries) {
+    throw new Error('The changed files could not be read.')
+  }
+  const found = []
+  for (const { path, nested, staged, recorded } of entries) {
+    const raw = rawAt(files, path)
+    if (!raw || !isSelected(selected, path) || (nested && !staged && await leftAlone(runner, join(top, path), recorded))) {
+      continue
+    }
+    found.push(raw)
+  }
+  // git lists nothing for files lying in a nested folder that is not installed.
+  for (const { path, nested } of files.values()) {
+    const dir = join(top, path)
+    if (nested && isSelected(selected, path) && !(await lstat(join(dir, '.git')).catch(() => null)) &&
+      (await lstat(dir).catch(() => null))?.isDirectory() && !(await isEmptyFolder(dir))) {
+      found.push(path)
+    }
+  }
+  return found
+}
+
+// Raw files that were changed, deleted or replaced between `base` and `tip`.
+const committedViolations = async (runner, repo, files, base, tip) =>
+  (await names(runner, repo, '--diff-filter=DMT', base, tip)).filter((path) => files.has(fold(path)))
+
+const tidy = (paths) => [...new Set(paths)].sort()
+
+async function topOf(runner, repo) {
+  return (await must(runner, repo, 'rev-parse', '--show-toplevel')).replace(/\r?\n$/, '')
+}
+
+// The branch underneath, also on an adjusted one; 'HEAD' on none.
+async function checkedOut(runner, repo) {
+  const head = await gitIn(runner, repo)('symbolic-ref', '-q', 'HEAD')
+  const ref = head.failed ? 'HEAD' : head.stdout.trim()
+  const base = ADJUSTED_BRANCH_PATTERN.exec(ref.replace(/^refs\/heads\//, ''))?.[1]
+  return base ? { tip: `refs/heads/${base}`, adjusted: true } : { tip: ref, adjusted: false }
+}
+
+// Every file that belongs to the raw data and is changed, deleted or replaced here, saved or not; also whatever is
+// new or changed inside its nested folders. Throws if that cannot be told.
+export async function rawViolations(runner, repo, rawBranch) {
+  const top = await topOf(runner, repo)
+  const { tip, adjusted } = await checkedOut(runner, top)
+  const base = await rawBase(runner, top, tip, await rawRefs(runner, top, rawBranch))
+  const files = await addRawFiles(new Map(), runner, top, base)
+  const found = [
+    ...await committedViolations(runner, top, files, base, tip),
+    ...await unsavedViolations(runner, top, files, null)
+  ]
+  if (adjusted) {
+    // Saves made by hand on the adjusted branch have not reached the branch underneath yet.
+    const own = (await must(runner, top, 'rev-list', '-1', '--grep=^git-annex adjusted branch$', 'HEAD')).trim()
+    found.push(...(own ? await committedViolations(runner, top, files, own, 'HEAD') : []))
+  }
+  return tidy(found)
+}
+
+const readOnly = (paths) => {
+  const found = tidy(paths)
+  const more = found.length > 5 ? ` and ${found.length - 5} more` : ''
+  return found.length === 0 ? null : { code: 'RAW_IS_READ_ONLY', message: `The raw data is read-only here: ${found.slice(0, 5).join(', ')}${more}. Change it in the raw data folder.` }
+}
+const STAYS = { code: 'ANALYSIS_STAYS', message: 'This folder is for one analysis and stays on it. Open the raw data folder or another analysis instead.' }
+const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
+
+// The commands that write files or commit them.
+const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge'])
+const IN_ANALYSIS = new Set([...WRITES, ...LEAVES_BRANCH, 'merge', 'update'])
+
+// Finishing commits the index. For a merge of new raw data, what it brings must stay exactly as the raw data has it.
+async function finishRefusal(runner, top, heads, refs, tip) {
+  const staged = await names(runner, top, '--cached', 'HEAD')
+  if (heads.length === 0) {
+    const files = await addRawFiles(new Map(), runner, top, await rawBase(runner, top, tip, refs))
+    return readOnly(staged.map((path) => rawAt(files, path)).filter(Boolean))
+  }
+  const [{ ref: head }] = heads
+  const isRaw = await Promise.all(refs.map(async (ref) => !(await gitIn(runner, top)('merge-base', '--is-ancestor', head, ref)).failed))
+  if (heads.length > 1 || !isRaw.includes(true)) {
+    return noMerge('Only a merge of new raw data can be finished in an analysis folder. Cancel this merge.')
+  }
+  const base = await rawBase(runner, top, tip, [head])
+  const files = await addRawFiles(await addRawFiles(new Map(), runner, top, base), runner, top, head)
+  const differs = new Set(await names(runner, top, '--cached', '--diff-filter=DMT', head))
+  const committed = [...staged, ...await names(runner, top, base, head)]
+  return readOnly(committed.filter((path) => differs.has(path) && files.has(fold(path))))
+}
+
+// What a command would do to the raw data in the analysis folder `top`. prefix: where in it the command runs.
+async function analysisFolderRefusal(runner, commandName, request, { top, prefix, info }) {
+  if (LEAVES_BRANCH.has(commandName)) {
+    return STAYS
+  }
+  if (commandName === 'merge') {
+    return noMerge('Branches are not merged in an analysis folder. Only new raw data can be brought in.')
+  }
+  const refs = await rawRefs(runner, top, info.rawBranch)
+  const tip = `refs/heads/${info.current}`
+
+  if (commandName === 'update') {
+    if (!Array.isArray(request.incoming)) {
+      return cannotTell('What would be brought in could not be looked up.')
+    }
+    // New raw data may come with it; a change to raw files that the raw data does not have may not.
+    const found = []
+    for (const { ref } of request.incoming) {
+      const base = await rawBase(runner, top, ref, refs)
+      const files = await addRawFiles(new Map(), runner, top, base)
+      const incoming = new Set(await names(runner, top, `HEAD...${ref}`))
+      found.push(...(await committedViolations(runner, top, files, base, ref)).filter((path) => incoming.has(path)))
+    }
+    return readOnly(found)
+  }
+
+  const open = CONCLUDES_MERGE.has(commandName) || commandName === 'finishMerge' ? await unfinished(gitIn(runner, top), top) : null
+  if (open && !open.heads) {
+    return cannotTell('Whether a merge is open could not be read.')
+  }
+  if (commandName === 'finishMerge') {
+    return finishRefusal(runner, top, open.heads, refs, tip)
+  }
+  if (open?.heads.length > 0) {
+    return noMerge('A merge is unfinished here. Finish the merge or cancel it first.')
+  }
+
+  const files = await addRawFiles(new Map(), runner, top, await rawBase(runner, top, tip, refs))
+  if (commandName === 'save') {
+    const given = request.paths ?? []
+    return readOnly(await unsavedViolations(runner, top, files, given.length > 0 ? place(prefix, given) : null))
+  }
+  const targets = {
+    run: request.outputs ?? [],
+    createSubdataset: [request.relativePath],
+    nestSubdataset: [request.relativePath],
+    nestSubdatasets: request.relativePaths,
+    unlock: request.paths,
+    restoreFileFromCommit: request.paths
+  }[commandName]
+  const placed = place(prefix, targets)
+  if (!placed) {
+    return cannotTell('Name files from inside the project folder, not with a full path.')
+  }
+  const found = placed.flatMap((path) => commandName === 'run' ? rawMatching(files, path) : rawUnder(files, path))
+  // Run also writes where it runs.
+  const here = commandName === 'run' && prefix ? rawAt(files, prefix.replace(/\/$/, '')) : null
+  return readOnly([...found, ...(here ? [here] : [])])
+}
+
+// A folder that is no analysis (any more) but stands on analysis work: switching a mark off must not turn its
+// results into ordinary changes. The raw data branch itself is never meant.
+async function lostMarkRefusal(runner, top, info) {
+  if (info.current !== null && info.current === info.rawBranch) {
+    return null
+  }
+  if (info.analyses.includes(info.current)) {
+    return cannotTell(info.reason)
+  }
+  const git = gitIn(runner, top)
+  const unsaved = (await git('rev-parse', '--verify', '-q', 'HEAD')).exitCode === 1 // nothing saved yet
+  return !unsaved && (await addsLabel(git, 'HEAD', await rawRef(git, info.rawBranch)))
+    ? cannotTell('This folder holds analysis work, but its branch is no longer marked as an analysis.')
+    : null
+}
+
+// Judged in the repository the command happens in and in every one around it.
+async function readOnlyRefusal(runner, commandName, request) {
+  if (!IN_ANALYSIS.has(commandName)) {
+    return null
+  }
+  const around = await repositoriesAround(runner, request.projectPath)
+  if (!around) {
+    return cannotTell('The folder could not be read.')
+  }
+  try {
+    for (const [depth, { root, inner }] of around.levels.entries()) {
+      const info = await analysisInfo(runner, root)
+      let refusal = null
+      if (info.kind !== 'analysis') {
+        refusal = WRITES.has(commandName) ? await lostMarkRefusal(runner, root, info) : null
+      } else if (depth === 0) {
+        refusal = await analysisFolderRefusal(runner, commandName, request, { top: root, prefix: around.prefix, info })
+      } else {
+        // The command happens in a repository inside the analysis folder: not allowed in one of the raw data's.
+        const refs = await rawRefs(runner, root, info.rawBranch)
+        const files = await addRawFiles(new Map(), runner, root, await rawBase(runner, root, `refs/heads/${info.current}`, refs))
+        const raw = rawAt(files, inner.replace(/\/$/, ''))
+        refusal = readOnly(raw ? [raw] : [])
+      }
+      if (refusal) {
+        return refusal
+      }
+    }
+  } catch (error) {
+    return cannotTell(error.message)
+  }
+  return null
+}
+
 // The single gate every command of the app passes: null to go ahead, else {code, message}.
 // For 'update' the adapter says what would be merged: request.incoming, as [{ref: commit id, name: full refname}].
 export async function analysisRefusal(runner, commandName, request) {
-  return (await historyRefusal(runner, commandName, request)) ?? derivativesRefusal(runner, commandName, request)
+  return (await historyRefusal(runner, commandName, request)) ??
+    (await readOnlyRefusal(runner, commandName, request)) ??
+    derivativesRefusal(runner, commandName, request)
 }
 
 // Whether the command would carry analysis history into the raw data.

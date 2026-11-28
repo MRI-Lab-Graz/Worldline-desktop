@@ -247,13 +247,12 @@ test('with analyses present, ordinary work in the raw data folder goes on', asyn
   await allowed(r, 'finishMerge')
 })
 
-test('in an analysis the raw data can be merged in, and switching back works', async () => {
+test('a folder on an analysis branch takes no merge and does not switch', async () => {
   const r = await withAnalysis()
   await r.commit('newer.txt', 'newer\n')
   r.git('checkout', '-q', 'analysis/a')
-  await allowed(r, 'merge', { branchName: 'main' })
-  await allowed(r, 'switchBranch', { branchName: 'main' })
-  await missing(r, 'result.txt')
+  await refused(r, 'merge', { branchName: 'main' }, 'ANALYSIS_NO_MERGE')
+  await refused(r, 'switchBranch', { branchName: 'main' }, 'ANALYSIS_STAYS')
 })
 
 test('a project without an analysis is unaffected, also with no branch checked out', async () => {
@@ -354,7 +353,8 @@ for (const from of ['other', 'analysis/a']) {
     r.git('checkout', '-q', '-b', 'adjusted/main(unlocked)', 'analysis/a')
     r.git('checkout', '-q', from)
     await refused(r, 'switchBranch', { branchName: 'adjusted/main(unlocked)' })
-    await allowed(r, 'switchBranch', { branchName: 'main' })
+    if (from === 'other') await allowed(r, 'switchBranch', { branchName: 'main' })
+    else await refused(r, 'switchBranch', { branchName: 'main' }, 'ANALYSIS_STAYS')
   })
 }
 
@@ -373,7 +373,7 @@ test('a server default that is an analysis is never taken for the raw data; its 
   await refused(r, 'merge', { branchName: 'analysis/a' })
   await refused(r, 'switchBranch', { branchName: 'analysis/a' })
   r.git('checkout', '-q', 'analysis/a')
-  await allowed(r, 'switchBranch', { branchName: 'main' })
+  await refused(r, 'switchBranch', { branchName: 'main' }, 'ANALYSIS_STAYS') // recognised as an analysis folder
 })
 
 for (const [what, spoil] of [

@@ -761,21 +761,38 @@ async function adjustedOnly(runner, top, subjects) {
   return found
 }
 
-// Raw files that saving `selected` (null: everything) would add to, change or delete.
-async function unsavedViolations(runner, top, files, selected) {
+// Is what a nested folder has checked out simply a version the raw data recorded earlier?
+async function isBehind(runner, top, base, path) {
+  const git = gitIn(runner, join(top, path))
+  const head = await git('rev-parse', '--verify', '-q', 'HEAD')
+  const commit = await git('cat-file', 'commit', 'HEAD')
+  if (head.failed || commit.failed) {
+    return false
+  }
+  const parent = /^parent ([0-9a-f]+)$/m.exec(commit.stdout.split('\n\n')[0])?.[1]
+  const version = isAdjustedCommit(commit.stdout, parent) ? parent : head.stdout.trim()
+  const history = await must(runner, top, 'log', '--format=', '--raw', '--no-abbrev', '--no-renames', '--end-of-options', base, '--', path)
+  return [...history.matchAll(/^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) /gm)].some(([, before, after]) => before === version || after === version)
+}
+
+// Raw files that saving `selected` (null: everything) would add to, change or delete: {changed, behind}. behind:
+// nested folders the person did not touch, which only still hold an earlier version of the raw data.
+async function unsavedViolations(runner, top, base, files, selected) {
   const entries = await statusEntries(runner, top)
   if (!entries) {
     throw new Error('The changed files could not be read.')
   }
   const found = []
+  const behind = []
   const touched = entries.filter(({ path }) => rawAt(files, path) && isSelected(selected, path))
   // Only the version differs, nothing inside: usually just git-annex's adjusted commit.
   const adjusted = await adjustedOnly(runner, top, touched.filter(({ nested, staged, flags }) => nested && !staged && flags === 'SC..'))
-  for (const { path, nested, staged, recorded } of touched) {
+  for (const { path, nested, staged, recorded, flags } of touched) {
     if (adjusted.has(path) || (nested && !staged && await leftAlone(runner, join(top, path), recorded))) {
       continue
     }
-    found.push(rawAt(files, path))
+    const unchanged = nested && !staged && flags === 'SC..' && await isBehind(runner, top, base, path)
+    ;(unchanged ? behind : found).push(rawAt(files, path))
   }
   // git lists nothing for files lying in a nested folder that is not installed.
   for (const { path, nested } of files.values()) {
@@ -785,7 +802,7 @@ async function unsavedViolations(runner, top, files, selected) {
       found.push(path)
     }
   }
-  return found
+  return { changed: found, behind }
 }
 
 // Raw files that were changed, deleted or replaced between `base` and `tip`.
@@ -813,10 +830,8 @@ export async function rawViolations(runner, repo, rawBranch) {
   const { tip, adjusted } = await checkedOut(runner, top)
   const base = await rawBase(runner, top, tip, await rawRefs(runner, top, rawBranch))
   const files = await addRawFiles(new Map(), runner, top, base)
-  const found = [
-    ...await committedViolations(runner, top, files, base, tip),
-    ...await unsavedViolations(runner, top, files, null)
-  ]
+  const unsaved = await unsavedViolations(runner, top, base, files, null)
+  const found = [...await committedViolations(runner, top, files, base, tip), ...unsaved.changed, ...unsaved.behind]
   if (adjusted) {
     // Saves made by hand on the adjusted branch have not reached the branch underneath yet.
     const own = (await must(runner, top, 'rev-list', '-1', '--grep=^git-annex adjusted branch$', 'HEAD')).trim()
@@ -825,10 +840,18 @@ export async function rawViolations(runner, repo, rawBranch) {
   return tidy(found)
 }
 
+// Up to five names, and how many more.
+const listed = (paths) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
 const readOnly = (paths) => {
   const found = tidy(paths)
-  const more = found.length > 5 ? ` and ${found.length - 5} more` : ''
-  return found.length === 0 ? null : { code: 'RAW_IS_READ_ONLY', message: `The raw data is read-only here: ${found.slice(0, 5).join(', ')}${more}. Change it in the raw data folder.` }
+  return found.length === 0 ? null : { code: 'RAW_IS_READ_ONLY', message: `The raw data is read-only here: ${listed(found)}. Change it in the raw data folder.` }
+}
+const notCurrent = (paths) => {
+  const found = tidy(paths)
+  const one = found.length === 1
+  return found.length === 0
+    ? null
+    : { code: 'RAW_NOT_CURRENT', message: `${listed(found)} ${one ? 'is' : 'are'} not at the raw data's version yet. Get updates for ${one ? 'it' : 'them'} first.` }
 }
 const STAYS = { code: 'ANALYSIS_STAYS', message: 'This folder is for one analysis and stays on it. Open the raw data folder or another analysis instead.' }
 const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
@@ -893,10 +916,12 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
     return noMerge('A merge is unfinished here. Finish the merge or cancel it first.')
   }
 
-  const files = await addRawFiles(new Map(), runner, top, await rawBase(runner, top, tip, refs))
+  const base = await rawBase(runner, top, tip, refs)
+  const files = await addRawFiles(new Map(), runner, top, base)
   if (commandName === 'save') {
     const given = request.paths ?? []
-    return readOnly(await unsavedViolations(runner, top, files, given.length > 0 ? place(prefix, given) : null))
+    const { changed, behind } = await unsavedViolations(runner, top, base, files, given.length > 0 ? place(prefix, given) : null)
+    return readOnly(changed) ?? notCurrent(behind)
   }
   const targets = {
     run: request.outputs ?? [],

@@ -537,3 +537,43 @@ test('files the computer drops into an empty subject folder do not block saving'
   await put(r.dir, 'sub-01/result.txt')
   await r.kept(['sub-01'], 'save')
 })
+
+// New raw data moved the version the project records for sub-01; the folder itself was not moved along.
+async function subjectBehind(adjusted) {
+  const r = await analysisFolder()
+  await newRawData(r, async () => {
+    await r.sub.commit('anat/t2.txt')
+    r.git('add', '--', 'sub-01')
+    r.git('commit', '-qm', 'subject')
+  })
+  r.git('merge', '-q', '--no-edit', 'main')
+  r.sub.git('checkout', '-q', '-b', 'old', 'HEAD~1')
+  if (adjusted) {
+    r.sub.git('checkout', '-q', '-b', 'adjusted/old(unlocked)')
+    r.sub.git('commit', '-q', '--allow-empty', '-m', 'git-annex adjusted branch')
+  }
+  return r
+}
+const behind = (message) => ({ code: 'RAW_NOT_CURRENT', message })
+const BEHIND = "sub-01 is not at the raw data's version yet. Get updates for it first."
+
+for (const adjusted of [false, true]) {
+  test(`a subject folder that is only behind is said to need updates (${adjusted ? 'adjusted' : 'plain'})`, async () => {
+    const r = await subjectBehind(adjusted)
+    await put(r.dir, 'results.txt')
+    assert.deepEqual(await r.ask('save'), behind(BEHIND))
+    await r.passes('save', { paths: ['results.txt'] })
+    assert.deepEqual(await r.violations(), ['sub-01'])
+    await put(r.dir, 'participants.tsv', 'changed\n')
+    await r.kept(['participants.tsv'], 'save') // a real change is named first
+    r.git('checkout', '-q', '--', 'participants.tsv')
+    await put(r.sub.dir, 'new.txt')
+    await r.kept(['sub-01'], 'save') // and so is anything new inside it
+  })
+}
+
+test('a subject folder with a save of its own is not merely behind', async () => {
+  const r = await subjectBehind(false)
+  await r.sub.commit('own.txt')
+  await r.kept(['sub-01'], 'save')
+})

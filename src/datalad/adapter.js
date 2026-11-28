@@ -1194,6 +1194,12 @@ export class DataLadAdapter {
     const cleanPatterns = [...new Set((patterns ?? []).map((pattern) => pattern.trim()).filter(Boolean))]
     const targetPaths = [...new Set(relativeDatasetPaths ?? [])]
 
+    // This writes files outside runCommand, so the analysis gate is asked here: all targets before any is written.
+    const refusal = await this.#analysisGate(this.runner, 'addIgnorePatterns', { projectPath, paths: targetPaths.map((path) => join(path, '.gitignore')) })
+    if (refusal) {
+      throw Object.assign(new Error(refusal.message), { code: refusal.code })
+    }
+
     const results = []
     for (const relativeDatasetPath of targetPaths) {
       results.push(await this.#addIgnorePatternsToDataset(projectPath, relativeDatasetPath, cleanPatterns))

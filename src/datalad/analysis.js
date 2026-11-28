@@ -857,7 +857,7 @@ const STAYS = { code: 'ANALYSIS_STAYS', message: 'This folder is for one analysi
 const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
 
 // The commands that write files or commit them.
-const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge'])
+const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge', 'addIgnorePatterns'])
 const IN_ANALYSIS = new Set([...WRITES, ...LEAVES_BRANCH, 'merge', 'update'])
 
 // Finishing commits the index. For a merge of new raw data, what it brings must stay exactly as the raw data has it.
@@ -929,7 +929,8 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
     nestSubdataset: [request.relativePath],
     nestSubdatasets: request.relativePaths,
     unlock: request.paths,
-    restoreFileFromCommit: request.paths
+    restoreFileFromCommit: request.paths,
+    addIgnorePatterns: request.paths // the .gitignore files it would write
   }[commandName]
   const placed = place(prefix, targets)
   if (!placed) {

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
@@ -576,4 +576,20 @@ test('a subject folder with a save of its own is not merely behind', async () =>
   const r = await subjectBehind(false)
   await r.sub.commit('own.txt')
   await r.kept(['sub-01'], 'save')
+})
+
+test('ignore patterns are not written into raw files or raw subject folders', async () => {
+  const r = await analysisFolder({ files: ['code/.gitignore'] })
+  await mkdir(join(r.dir, 'results'))
+  const adapter = new DataLadAdapter({ runner })
+  for (const [at, name] of [['code', 'code/.gitignore'], ['sub-01', 'sub-01']]) {
+    await assert.rejects(adapter.addIgnorePatterns(r.dir, ['results', at], ['*.bak']),
+      (error) => error.code === 'RAW_IS_READ_ONLY' && error.message === readOnly(name).message)
+  }
+  await assert.rejects(access(join(r.dir, 'results', '.gitignore'))) // nothing was written for the others either
+  assert.equal(r.git('status', '--porcelain', '--ignore-submodules=none'), '')
+  await adapter.addIgnorePatterns(r.dir, ['.', 'results'], ['*.bak'])
+  assert.equal(await readFile(join(r.dir, 'results', '.gitignore'), 'utf8'), '*.bak\n')
+  r.git('checkout', '-q', 'main')
+  await adapter.addIgnorePatterns(r.dir, ['code', 'sub-01'], ['*.bak']) // the raw data folder is not held up
 })

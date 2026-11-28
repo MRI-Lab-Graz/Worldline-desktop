@@ -341,6 +341,8 @@ test('a branch that lost its mark refuses to save', async () => {
       assert.equal(refusal?.code, 'ANALYSIS_UNKNOWN', commandName)
       assert.match(refusal.message, /no longer marked as an analysis|already holds|cannot tell/i)
     }
+    await leftovers(r, 'results.txt')
+    await rm(join(r.dir, 'results.txt'))
     await r.passes('switchBranch', { branchName: 'main' })
   }
 })
@@ -729,6 +731,12 @@ test('on an adjusted branch (Windows) a correct merge of new raw data can be fin
   try { r.git('merge', '-q', '--no-ff', '--no-commit', 'main') } catch { /* the unlocked file conflicts */ }
   r.stage(r.pointer('main', 'big.dat'), 'big.dat')
   await r.passes('finishMerge')
+  // Text that merely mentions the key is not git-annex's pointer to it.
+  const key = r.git('cat-file', 'blob', 'main:big.dat').split('/').at(-1)
+  for (const text of [`notes\n/annex/objects/${key}\n`, `see .git/annex/objects/aa/bb/${key}/${key}\n`]) {
+    r.stage(execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: r.dir, input: text, encoding: 'utf8' }).trim(), 'big.dat')
+    await r.kept(['big.dat'], 'finishMerge')
+  }
   r.stage(r.pointer(old, 'big.dat'), 'big.dat')
   await r.kept(['big.dat'], 'finishMerge')
 })
@@ -768,4 +776,119 @@ test('a folder inside a project with analyses is not turned into a project of it
   const plain = await init(await mkdtemp(join(tmpdir(), 'dlad-ro-plain-')))
   await plain.commit('code/a.py')
   assert.equal(await analysisRefusal(runner, 'createProject', { targetPath: join(plain.dir, 'code') }), null)
+})
+
+// A subject folder with a dataset inside it (ses-1). Its own settings can hide changes from git.
+async function nestedSubject(adjusted, gitmodules = '') {
+  const r = await init(await mkdtemp(join(tmpdir(), 'dlad-ro-deep-')))
+  r.git('config', 'worldline.rawbranch', 'main')
+  const sub = await init(join(r.dir, 'sub-01'))
+  await sub.commit('scan.txt')
+  const ses = await init(join(sub.dir, 'ses-1'))
+  await ses.commit('x.txt')
+  const run = await init(join(ses.dir, 'run-1'))
+  await run.commit('y.txt')
+  const link = (repo, name, more = '') => put(repo.dir, '.gitmodules', `[submodule "${name}"]\n\tpath = ${name}\n\turl = ./${name}\n${more}`)
+  for (const [repo, name, more] of [[ses, 'run-1'], [sub, 'ses-1', gitmodules], [r, 'sub-01']]) {
+    await link(repo, name, more)
+    repo.git('-c', 'advice.addEmbeddedRepo=false', 'add', '--', '.')
+    repo.git('commit', '-qm', name)
+  }
+  assert.equal((await startAnalysis(runner, r.dir, { name: 'analysis/a' })).ok, true)
+  r.git('checkout', '-q', 'analysis/a')
+  if (adjusted) {
+    sub.git('checkout', '-q', '-b', 'adjusted/main(unlocked)')
+    sub.git('commit', '-q', '--allow-empty', '-m', 'git-annex adjusted branch')
+  }
+  return { ...r, sub, ses, run, ...asks(r.dir) }
+}
+
+const HIDING = [
+  ['an ignore entry for a nested dataset in .gitmodules', (r) => put(r.ses.dir, 'x.txt', 'changed\n'), '\tignore = all\n'],
+  ['an ignore entry for a nested dataset in its settings', async (r) => {
+    r.sub.git('config', 'submodule.ses-1.ignore', 'all')
+    await put(r.ses.dir, 'x.txt', 'changed\n')
+  }],
+  ['status.showUntrackedFiles=no', async (r) => {
+    r.sub.git('config', 'status.showUntrackedFiles', 'no')
+    await put(r.sub.dir, 'new.txt')
+  }],
+  ['status.showUntrackedFiles=no one level down', async (r) => {
+    r.ses.git('config', 'status.showUntrackedFiles', 'no')
+    await put(r.ses.dir, 'new.txt')
+  }],
+  ['diff.ignoreSubmodules=all', async (r) => {
+    r.sub.git('config', 'diff.ignoreSubmodules', 'all')
+    await put(r.ses.dir, 'new.txt')
+  }],
+  ['an ignore entry two levels down', async (r) => {
+    r.ses.git('config', 'submodule.run-1.ignore', 'all')
+    await put(r.run.dir, 'y.txt', 'changed\n')
+  }]
+]
+
+for (const adjusted of [false, true]) {
+  test(`a subject with a dataset inside and nothing new is saved (${adjusted ? 'adjusted' : 'plain'})`, async () => {
+    const r = await nestedSubject(adjusted, '\tignore = all\n')
+    await r.passes('switchBranch', { branchName: 'main' })
+    await put(r.dir, 'results.txt')
+    await r.passes('save')
+    assert.deepEqual(await r.violations(), [])
+  })
+
+  for (const [what, hide, gitmodules] of HIDING) {
+    test(`a change hidden by ${what} is found (${adjusted ? 'adjusted' : 'plain'})`, async () => {
+      const r = await nestedSubject(adjusted, gitmodules)
+      await hide(r)
+      assert.equal((await r.ask('save'))?.code, 'RAW_IS_READ_ONLY')
+      assert.deepEqual(await r.violations(), ['sub-01'])
+      assert.equal((await r.ask('switchBranch', { branchName: 'main' }))?.code, 'ANALYSIS_LEFTOVERS')
+    })
+  }
+}
+
+test('going back from a branch that lost its mark also checks what would stay behind', async () => {
+  for (const unmark of [
+    async (r) => {
+      r.git('checkout', '-q', 'main')
+      assert.deepEqual(await setAnalysisMark(runner, r.dir, { branch: 'analysis/a', on: false }), { ok: true })
+      r.git('checkout', '-q', 'analysis/a')
+    },
+    (r) => {
+      r.git('rm', '-q', '--', LABEL_FILE)
+      r.git('commit', '-qm', 'unmark')
+    },
+    (r) => {
+      r.git('rm', '-q', '--', LABEL_FILE)
+      r.git('commit', '-qm', 'unmark')
+      r.git('checkout', '-q', '--detach')
+    }
+  ]) {
+    const r = await analysisFolder()
+    const inner = await init(join(r.dir, 'derivatives', 'fs'))
+    await inner.commit('a.txt')
+    r.git('-c', 'advice.addEmbeddedRepo=false', 'add', '--', 'derivatives/fs')
+    r.git('commit', '-qm', 'results')
+    await unmark(r)
+    await leftovers(r, 'derivatives/fs')
+    await rm(inner.dir, { recursive: true, force: true })
+    await mkdir(inner.dir)
+    await r.passes('switchBranch', back)
+  }
+})
+
+test('what the raw data ignores anyway does not stop the way back', async () => {
+  const r = await analysisFolder({ files: [] })
+  r.git('checkout', '-q', 'main')
+  await r.commit('.gitignore', '__pycache__/\n*.log\n')
+  r.git('checkout', '-q', 'analysis/a')
+  r.git('merge', '-q', '--no-edit', 'main')
+  await r.commit('results/.gitignore', '*.big\n')
+  await put(r.dir, 'code/__pycache__/a.pyc')
+  await put(r.dir, 'results/run.log')
+  await put(r.dir, '.git/info/exclude', 'scratch/\n')
+  await put(r.dir, 'scratch/x.txt')
+  await r.passes('switchBranch', back)
+  await put(r.dir, 'results/é x.big')
+  await leftovers(r, 'results/é x.big')
 })

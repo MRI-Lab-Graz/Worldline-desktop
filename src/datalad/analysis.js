@@ -417,9 +417,12 @@ async function repositoriesAround(runner, folder) {
   }
 }
 
+// A nested folder's own settings must not hide anything. `-c` also reaches the `git status` git runs inside it.
+const HIDE_NOTHING = ['-c', 'status.showUntrackedFiles=all', '-c', 'diff.ignoreSubmodules=none']
+
 // What `git status` lists, nested datasets included. null: cannot tell.
 async function statusEntries(runner, repo, pathspec) {
-  const status = await runner.run('git', ['--no-literal-pathspecs', '-C', repo, 'status', '--porcelain=v2', '-z', '--no-renames',
+  const status = await runner.run('git', [...HIDE_NOTHING, '--no-literal-pathspecs', '-C', repo, 'status', '--porcelain=v2', '-z', '--no-renames',
     '--untracked-files=all', '--ignore-submodules=none', ...(pathspec ? ['--', pathspec] : [])], { timeoutMs: WRITE_TIMEOUT_MS })
   if (status.failed) {
     return null
@@ -676,13 +679,28 @@ async function leftAlone(runner, dir, recorded, depth = 0) {
   if (head.failed || (head.stdout.trim() !== recorded && !(await isAdjustedCommitOn(runner, dir, recorded)))) {
     return false
   }
-  for (const entry of (await statusEntries(runner, dir)) ?? [null]) {
-    if (!entry?.nested || entry.staged || !(await leftAlone(runner, join(dir, entry.path), entry.recorded, depth + 1))) {
+  const entries = await statusEntries(runner, dir)
+  // Anything listed but a nested folder is a change; the nested ones are looked into below, listed or not.
+  return Boolean(entries) && entries.every(({ nested, staged }) => nested && !staged) && innerUntouched(runner, dir, depth)
+}
+
+// Every dataset nested in `dir`, looked at one by one: `ignore` in a .gitmodules or in the settings hides it from git.
+async function innerUntouched(runner, dir, depth = 0) {
+  const listed = await runner.run('git', ['-C', dir, 'ls-files', '-s', '-z'], { timeoutMs: WRITE_TIMEOUT_MS })
+  if (listed.failed) {
+    return false
+  }
+  for (const [, recorded, path] of listed.stdout.matchAll(/(?<=^|\0)160000 ([0-9a-f]+) \d\t([^\0]+)/g)) {
+    if (!(await leftAlone(runner, join(dir, path), recorded, depth + 1))) {
       return false
     }
   }
   return true
 }
+
+// Does this nested folder name datasets of its own? Only then can an `ignore` entry hide one.
+// ponytail: a dataset nested without any .gitmodules is only looked into when git lists its folder.
+const holdsDatasets = async (dir) => Boolean(await lstat(join(dir, '.gitmodules')).catch(() => null))
 
 // Empty apart from the files macOS and Windows drop everywhere.
 const isEmptyFolder = (dir) => readdir(dir).then((found) => found.every((name) => IGNORED_FILE_NAMES.has(name)), () => false)
@@ -779,7 +797,13 @@ async function isBehind(runner, top, base, path) {
 async function reallyChanged(runner, top, entries) {
   const untouched = ({ nested, staged }) => nested && !staged
   // Only the version differs, nothing inside: usually just the adjusted commit.
-  const adjusted = await adjustedOnly(runner, top, entries.filter((entry) => untouched(entry) && entry.flags === 'SC..'))
+  const simple = []
+  for (const entry of entries) {
+    if (untouched(entry) && entry.flags === 'SC..' && !(await holdsDatasets(join(top, entry.path)))) {
+      simple.push(entry)
+    }
+  }
+  const adjusted = await adjustedOnly(runner, top, simple)
   const kept = []
   for (const entry of entries) {
     if (!adjusted.has(entry.path) && !(untouched(entry) && await leftAlone(runner, join(top, entry.path), entry.recorded))) {
@@ -803,11 +827,17 @@ async function unsavedViolations(runner, top, base, files, selected) {
     const unchanged = nested && !staged && flags === 'SC..' && await isBehind(runner, top, base, path)
     ;(unchanged ? behind : found).push(rawAt(files, path))
   }
-  // git lists nothing for files lying in a nested folder that is not installed.
+  // What git does not list: files lying in a nested folder that is not installed, and what a folder's settings hide.
   for (const { path, nested } of files.values()) {
     const dir = join(top, path)
-    if (nested && isSelected(selected, path) && !(await lstat(join(dir, '.git')).catch(() => null)) &&
-      (await lstat(dir).catch(() => null))?.isDirectory() && !(await isEmptyFolder(dir))) {
+    if (!nested || !isSelected(selected, path) || found.includes(path)) {
+      continue
+    }
+    const installed = await lstat(join(dir, '.git')).catch(() => null)
+    const changed = installed
+      ? await holdsDatasets(dir) && !(await innerUntouched(runner, dir))
+      : (await lstat(dir).catch(() => null))?.isDirectory() && !(await isEmptyFolder(dir))
+    if (changed) {
       found.push(path)
     }
   }
@@ -869,8 +899,10 @@ const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
 const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge', 'addIgnorePatterns'])
 const IN_ANALYSIS = new Set([...WRITES, ...LEAVES_BRANCH, 'merge', 'update'])
 
-// What git-annex's link or pointer file stands for; null for anything else.
-const annexKey = (text) => /annex\/objects\/(?:[^\n]*\/)?([^/\n]+)\n?$/.exec(text)?.[1] ?? null
+// What git-annex's link, or its pointer file, stands for; null for anything else, also for text that only mentions it.
+const LINK = /^(?:\.\.\/)*\.git\/(?:modules\/[^\n]+?\/)?annex\/objects\/(?:[^/\n]+\/)*([^/\n]+)$/
+const POINTER = /^\/annex\/objects\/([^/\n]+)\n?$/
+const annexKey = (mode, text) => (mode === '120000' ? LINK : POINTER).exec(text ?? '')?.[1] ?? null
 
 // Where the index does not hold what `commit` holds (changed, deleted, other type). An adjusted branch holds annexed
 // files unlocked: a pointer file standing for the same content as the commit's link is no difference there.
@@ -879,20 +911,23 @@ async function stagedDiffering(runner, top, commit, adjusted) {
     '--diff-filter=DMT', commit, '--')).split('\0')
   const changes = []
   for (let i = 0; i + 1 < listed.length; i += 2) {
-    const [, , before, after, status] = listed[i].split(' ')
-    changes.push({ path: listed[i + 1], before, after, retyped: status === 'T' })
+    const [modeBefore, modeAfter, before, after, status] = listed[i].slice(1).split(' ')
+    changes.push({ path: listed[i + 1], modeBefore, modeAfter, before, after, retyped: status === 'T' })
   }
   const retyped = adjusted ? changes.filter((change) => change.retyped) : []
-  const keys = await annexKeys(runner, top, retyped.flatMap(({ before, after }) => [before, after]))
-  return changes.filter(({ before, after, retyped: other }) => !(adjusted && other && keys.get(before) && keys.get(before) === keys.get(after)))
-    .map(({ path }) => path)
+  const texts = await smallBlobs(runner, top, retyped.flatMap(({ before, after }) => [before, after]))
+  const same = new Set(retyped.filter(({ modeBefore, modeAfter, before, after }) => {
+    const key = annexKey(modeBefore, texts.get(before))
+    return key !== null && key === annexKey(modeAfter, texts.get(after))
+  }))
+  return changes.filter((change) => !same.has(change)).map(({ path }) => path)
 }
 
-// The annex key each of these blobs names, read in two git calls; only small ones can be links or pointers.
-async function annexKeys(runner, top, blobs) {
-  const keys = new Map()
+// The text of each of these blobs, read in two git calls; only small ones can be links or pointers.
+async function smallBlobs(runner, top, blobs) {
+  const texts = new Map()
   if (blobs.length === 0) {
-    return keys
+    return texts
   }
   const lines = (values) => values.map((value) => `${value}\n`).join('')
   const read = (args, values) => runner.run('git', ['-C', top, ...args], { timeoutMs: WRITE_TIMEOUT_MS, input: lines(values), encoding: 'latin1' })
@@ -907,10 +942,10 @@ async function annexKeys(runner, top, blobs) {
       break
     }
     at += header.length
-    keys.set(blob, annexKey(shown.stdout.slice(at, at + sizes.get(blob))))
+    texts.set(blob, shown.stdout.slice(at, at + sizes.get(blob)))
     at += sizes.get(blob) + 1
   }
-  return keys
+  return texts
 }
 
 const isAncestor = async (runner, repo, commit, ref) => !(await gitIn(runner, repo)('merge-base', '--is-ancestor', commit, ref)).failed
@@ -1018,6 +1053,32 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
   return readOnly([...found, ...(here ? [here] : [])])
 }
 
+// Files that only an ignore list of the analysis hides: on the raw data they would be new files.
+async function hiddenByAnalysis(runner, top, inRaw, differing) {
+  const own = new Set(differing.filter((path) => posix.basename(path) === '.gitignore'))
+  if (own.size === 0) {
+    return []
+  }
+  const hidden = (await must(runner, top, 'ls-files', '-z', '--others', '--ignored', '--exclude-per-directory=.gitignore'))
+    .split('\0').filter((path) => path && !IGNORED_FILE_NAMES.has(posix.basename(path)))
+  if (hidden.length === 0) {
+    return []
+  }
+  // Which rule hides each one: source, line, pattern, path.
+  const result = await runner.run('git', ['--no-literal-pathspecs', '-C', top, 'check-ignore', '--no-index', '-v', '-z', '--stdin'],
+    { timeoutMs: WRITE_TIMEOUT_MS, input: hidden.map((path) => `${path}\0`).join('') })
+  const fields = result.failed ? [] : result.stdout.split('\0')
+  const keptByRaw = new Set()
+  for (let i = 0; i + 3 < fields.length; i += 4) {
+    const source = slashed(fields[i])
+    // A list the raw data has just like this, or one that is no part of any branch (.git/info/exclude).
+    if (posix.basename(source) !== '.gitignore' || (inRaw.has(fold(source)) && !own.has(source))) {
+      keptByRaw.add(fields[i + 3])
+    }
+  }
+  return hidden.filter((path) => !keptByRaw.has(path))
+}
+
 // Leaving an analysis branch in the raw data folder: git keeps on disk whatever the raw branch does not hold, and
 // the next save there would put it into the raw data.
 async function leftBehind(runner, top, rawBranch, current) {
@@ -1026,23 +1087,26 @@ async function leftBehind(runner, top, rawBranch, current) {
     throw new Error('The changed files could not be read.')
   }
   const found = (await reallyChanged(runner, top, entries)).map(({ path }) => path)
-  const tip = `refs/heads/${current}`
+  const tip = current === null ? 'HEAD' : `refs/heads/${current}`
   const raw = `refs/heads/${rawBranch}`
   // Nested result folders stay installed; a raw one the analysis saved something in keeps that version.
   const inRaw = await addRawFiles(new Map(), runner, top, raw)
   for (const { path, nested } of (await addRawFiles(new Map(), runner, top, tip)).values()) {
-    if (nested && !inRaw.get(fold(path))?.nested && (await lstat(join(top, path)).catch(() => null)) && !(await isEmptyFolder(join(top, path)))) {
+    const dir = join(top, path)
+    if (!nested || !(await lstat(dir).catch(() => null))) {
+      continue
+    }
+    const stays = inRaw.get(fold(path))?.nested
+      ? await holdsDatasets(dir) && !(await innerUntouched(runner, dir)) // a raw one: hidden changes
+      : !(await isEmptyFolder(dir))
+    if (stays) {
       found.push(path)
     }
   }
   const base = await rawBase(runner, top, tip, await rawRefs(runner, top, rawBranch))
   const files = await addRawFiles(new Map(), runner, top, base)
   found.push(...(await committedViolations(runner, top, files, base, tip)).filter((path) => files.get(fold(path)).nested))
-  // An ignore list that only the analysis has stops hiding its files on the raw data.
-  if ((await names(runner, top, raw, tip)).some((path) => posix.basename(path) === '.gitignore')) {
-    const hidden = await must(runner, top, 'ls-files', '-z', '--others', '--ignored', '--directory', '--exclude-per-directory=.gitignore')
-    found.push(...hidden.split('\0').filter(Boolean).map((path) => path.replace(/\/$/, '')).filter((path) => !IGNORED_FILE_NAMES.has(posix.basename(path))))
-  }
+  found.push(...await hiddenByAnalysis(runner, top, inRaw, await names(runner, top, raw, tip)))
   const paths = tidy(found)
   return paths.length === 0
     ? null
@@ -1068,6 +1132,15 @@ async function lostMarkRefusal(runner, top, info) {
     : null
 }
 
+// The way back to the raw data from any branch that holds analysis work, marked or not (any more).
+async function switchBackRefusal(runner, top, info) {
+  const git = gitIn(runner, top)
+  if (info.kind === 'analysis') {
+    return (await madeForAnalysis(git)) ? STAYS : leftBehind(runner, top, info.rawBranch, info.current)
+  }
+  return (await addsLabel(git, 'HEAD', await rawRef(git, info.rawBranch))) ? leftBehind(runner, top, info.rawBranch, info.current) : null
+}
+
 // Judged in the repository the command happens in and in every one around it.
 async function readOnlyRefusal(runner, commandName, request) {
   if (!IN_ANALYSIS.has(commandName)) {
@@ -1081,11 +1154,11 @@ async function readOnlyRefusal(runner, commandName, request) {
     for (const [depth, { root, inner }] of around.levels.entries()) {
       const info = await analysisInfo(runner, root)
       let refusal = null
-      if (info.kind !== 'analysis') {
+      if (depth === 0 && commandName === 'switchBranch' && info.current !== info.rawBranch &&
+        await isRawData(gitIn(runner, root), request.branchName, info.rawBranch)) {
+        refusal = await switchBackRefusal(runner, root, info)
+      } else if (info.kind !== 'analysis') {
         refusal = WRITES.has(commandName) ? await lostMarkRefusal(runner, root, info) : null
-      } else if (depth === 0 && commandName === 'switchBranch' && await isRawData(gitIn(runner, root), request.branchName, info.rawBranch) &&
-        !(await madeForAnalysis(gitIn(runner, root)))) {
-        refusal = await leftBehind(runner, root, info.rawBranch, info.current)
       } else if (depth === 0) {
         refusal = await analysisFolderRefusal(runner, commandName, request, { top: root, prefix: around.prefix, info })
       } else {

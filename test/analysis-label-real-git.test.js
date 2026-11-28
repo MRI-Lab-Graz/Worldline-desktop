@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LABEL_FILE, LABEL_MAX_BYTES, analysisInfo, assertAnalysisBranchName, findRawBranch, parseLabel } from '../src/datalad/analysis.js'
@@ -222,4 +222,63 @@ test('a raw branch that is not here is unknown, with a reason', async () => {
   const info = await r.info()
   assert.equal(info.kind, 'unknown')
   assert.ok(info.reason)
+})
+
+// git-annex can store the label as a big file: the tree then holds a symlink, or a pointer where there are none
+// (Windows). The label is there but cannot be read, so the answer is "cannot tell", never "not an analysis".
+// The entry is written straight into the index, which needs no symlink support from the file system.
+async function annexedLabelRepo(mode, content) {
+  const r = await makeRepo()
+  r.git('checkout', '-q', '-b', 'analysis/a')
+  await writeFile(join(r.dir, 'blob'), content)
+  const hash = r.git('hash-object', '-w', '--', 'blob').trim()
+  r.git('update-index', '--add', '--cacheinfo', `${mode},${hash},${LABEL_FILE}`)
+  r.git('commit', '-qm', 'label')
+  r.git('checkout', '-qf', 'main')
+  return r
+}
+
+for (const [what, mode, content] of [
+  ['a symlink', '120000', '.git/annex/objects/xx/yy/SHA256E-s10--ab.json/SHA256E-s10--ab.json'],
+  ['an annex pointer', '100644', '/annex/objects/SHA256E-s10--ab.json\n']
+]) {
+  test(`a label stored as ${what} is unknown, never ignored`, async () => {
+    const info = await (await annexedLabelRepo(mode, content)).info()
+    assert.equal(info.kind, 'unknown')
+    assert.ok(info.reason)
+  })
+}
+
+const noDatalad = ['git-annex', 'datalad'].some((tool) => {
+  try { execFileSync(tool, [tool === 'datalad' ? '--version' : 'version'], { stdio: 'ignore' }); return false } catch { return true }
+}) && 'git-annex and datalad are needed'
+
+test('a label saved by DataLad with default settings is unknown, never ignored', { skip: noDatalad }, async () => {
+  const dir = join(await mkdtemp(join(tmpdir(), 'dlad-analysis-annex-')), 'ds')
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'Ana', GIT_AUTHOR_EMAIL: 'ana@example.org', GIT_COMMITTER_NAME: 'Ana', GIT_COMMITTER_EMAIL: 'ana@example.org' }
+  const sh = (cwd, command, ...args) => execFileSync(command, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim()
+  sh(tmpdir(), 'datalad', 'create', dir)
+  // On Windows the checkout is git-annex's adjusted branch; the project's branch is the one underneath.
+  const raw = sh(dir, 'git', 'branch', '--show-current').replace(/^adjusted\/(.+)\([^)]*\)$/, '$1')
+  sh(dir, 'git', 'config', 'worldline.rawbranch', raw)
+  sh(dir, 'git', 'checkout', '-q', '-b', 'analysis/a')
+  await writeFile(join(dir, LABEL_FILE), label('analysis/a', raw))
+  sh(dir, 'datalad', 'save', '-m', 'label')
+  const info = await analysisInfo(runner, dir)
+  assert.equal(info.kind, 'unknown', JSON.stringify(info))
+  assert.ok(info.reason)
+})
+
+// folder-trust.js uses analysis.js, so analysis.js must not lead back to it.
+test('the analysis module has no import path back to the trust check or the adapter', async () => {
+  const seen = new Set()
+  const walk = async (url) => {
+    if (seen.has(url.href)) return
+    seen.add(url.href)
+    for (const [, target] of (await readFile(url, 'utf8')).matchAll(/^(?:import|export)\s[^'"]*?\bfrom\s+['"](\.[^'"]+)['"]/gm)) {
+      await walk(new URL(target, url))
+    }
+  }
+  await walk(new URL('../src/datalad/analysis.js', import.meta.url))
+  assert.deepEqual([...seen].filter((href) => /\/(folder-trust|adapter)\.js$/.test(href)), [])
 })

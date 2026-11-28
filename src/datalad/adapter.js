@@ -9,6 +9,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { ProcessRunner } from './process-runner.js'
+import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 import { MAC_PRIVATE_BIN } from './resolve-tool.js'
 import { parseGitStatusPorcelain, parseUnmerged, parseMergeBranch } from './status.js'
 import {
@@ -27,9 +28,6 @@ function isPlainNestName(relativePath) {
     base === '.git' || base === '.datalad' || /^git~\d+$/.test(base)
   )
 }
-
-// git-annex's "adjusted/<branch>(unlocked)": what Windows datasets are checked out on.
-export const ADJUSTED_BRANCH_PATTERN = /^adjusted\/(.+)\([^)]*\)$/
 
 export const CURATED_COMMANDS = new Set([
   'cloneInstall',

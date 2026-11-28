@@ -1,6 +1,6 @@
 // Raw data and analyses, kept apart. Labels and branch names come from downloaded repositories: untrusted.
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
-import { ADJUSTED_BRANCH_PATTERN } from './adapter.js'
+import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
 export const LABEL_MAX_BYTES = 4096
@@ -60,18 +60,23 @@ export async function findRawBranch(runner, repo) {
   return isAnalysisBranchName(name) ? name : null
 }
 
-// true or false: does `ref` carry a label for `name`; null: git could not say.
+// true or false: does `ref` carry a label for `name`; null: cannot tell.
 async function isLabelled(git, ref, name, rawBranch) {
   const entry = await git('ls-tree', '--full-tree', '-l', ref, '--', LABEL_FILE)
   if (entry.failed) {
     return null
   }
-  const size = /^\d+ blob [0-9a-f]+ +(\d+)\t/.exec(entry.stdout)?.[1]
-  if (size === undefined || Number(size) > LABEL_MAX_BYTES) {
+  const [, mode, size] = /^(\d+) blob [0-9a-f]+ +(\d+)\t/.exec(entry.stdout) ?? []
+  // git-annex can store the label as a big file (a symlink, or a pointer where there are none): there is a label
+  // but git cannot show what it says.
+  if (mode === '120000') {
+    return null
+  }
+  if (mode === undefined || Number(size) > LABEL_MAX_BYTES) {
     return false
   }
   const shown = await git('show', `${ref}:${LABEL_FILE}`)
-  if (shown.failed) {
+  if (shown.failed || shown.stdout.startsWith('/annex/objects/')) {
     return null
   }
   const label = parseLabel(shown.stdout, name)

@@ -1,6 +1,6 @@
 // Raw data and analyses, kept apart. Labels and branch names come from downloaded repositories: untrusted.
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
@@ -415,6 +415,8 @@ export async function analysisRefusal(runner, commandName, request) {
 
 const refuse = (reason) => ({ ok: false, reason })
 const NOT_SAVED = 'The mark could not be saved. Nothing was changed; try again.'
+const NOT_CREATED = 'The analysis could not be created. Nothing was changed; try again.'
+const notNoted = (what) => `${what} was saved, but Worldline could not note which branch holds the raw data.`
 // Windows keeps "Main" and "main" in one file.
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase()
 
@@ -477,7 +479,7 @@ function collides(name, other) {
 
 // A commit on top of `base` with the label (rawBranch) or without it (null): `base` itself if that changes nothing.
 // The label is written as it is, never through filters, so git-annex cannot take it over.
-async function commitLabel(runner, repo, base, branch, rawBranch) {
+async function commitLabel(runner, repo, base, branch, rawBranch, notSaved = NOT_SAVED) {
   const dir = await mkdtemp(join(tmpdir(), 'worldline-index-'))
   const run = (args, options) => runner.run('git', ['-C', repo, ...args], { timeoutMs: WRITE_TIMEOUT_MS, ...options })
   const env = { GIT_INDEX_FILE: join(dir, 'index') }
@@ -491,7 +493,7 @@ async function commitLabel(runner, repo, base, branch, rawBranch) {
       }
       const written = await run(['hash-object', '-w', '--no-filters', '--stdin'], { input: text })
       if (written.failed) {
-        return { reason: NOT_SAVED }
+        return { reason: notSaved }
       }
       blob = written.stdout.trim()
     }
@@ -503,7 +505,7 @@ async function commitLabel(runner, repo, base, branch, rawBranch) {
       await run(['rev-parse', `${base}^{tree}`])
     ]
     if (steps.some((step) => step.failed)) {
-      return { reason: NOT_SAVED }
+      return { reason: notSaved }
     }
     const [, , tree, before] = steps.map((step) => step.stdout.trim())
     if (tree === before) {
@@ -516,19 +518,45 @@ async function commitLabel(runner, repo, base, branch, rawBranch) {
     }
     const message = rawBranch === null ? 'Remove the analysis mark' : 'Mark as analysis'
     const made = await run(['commit-tree', tree, '-p', base, '-m', message])
-    return made.failed ? { reason: NOT_SAVED } : { commit: made.stdout.trim() }
+    return made.failed ? { reason: notSaved } : { commit: made.stdout.trim() }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
 
-// Points `branch` at `commit` only if it still is where it was (null: does not exist).
-async function moveBranch(git, branch, commit, from) {
-  return !(await git('update-ref', `refs/heads/${branch}`, commit, from ?? '0'.repeat(commit.length))).failed
+// Points `branch` at `commit` only if it still is where it was (null: does not exist). The reflog keeps the way back.
+async function moveBranch(git, branch, commit, from, what) {
+  return !(await git('update-ref', '-m', `Worldline: ${what}`, `refs/heads/${branch}`, commit, from ?? '0'.repeat(commit.length))).failed
 }
 
 async function noteRawBranch(git, { raw, note }) {
   return !note || !(await git('config', '--local', 'worldline.rawbranch', raw)).failed
+}
+
+// A rebase detaches HEAD, so no folder shows its branch as open, yet it writes the branch when continued (with
+// --update-refs further ones too): any unfinished rebase, in any folder of this project, counts. Cannot tell: true.
+async function rebasing(git, repo) {
+  const common = await git('rev-parse', '--git-common-dir')
+  if (common.failed) {
+    return true
+  }
+  const main = resolve(repo, common.stdout.replace(/\r?\n$/, ''))
+  try {
+    const linked = await readdir(join(main, 'worktrees')).catch((error) => {
+      if (error.code === 'ENOENT') {
+        return []
+      }
+      throw error
+    })
+    for (const dir of [main, ...linked.map((name) => join(main, 'worktrees', name))]) {
+      if ((await readdir(dir)).some((name) => name === 'rebase-merge' || name === 'rebase-apply')) {
+        return true
+      }
+    }
+    return false
+  } catch {
+    return true
+  }
 }
 
 // Why the branch this folder is on is not marked, naming folders that are not saved. Nothing is deleted.
@@ -559,6 +587,9 @@ export async function setAnalysisMark(runner, repo, { branch, on }) {
   if (on && !(await rawRef(git, use.raw))) {
     return refuse('The raw data branch of this project cannot be found.')
   }
+  if (await rebasing(git, repo)) {
+    return refuse('A rebase is unfinished in this project. Finish or cancel it first, then try again.')
+  }
   const branches = await listBranches(git)
   if (!branches) {
     return refuse('The branches of this folder could not be read.')
@@ -587,15 +618,15 @@ export async function setAnalysisMark(runner, repo, { branch, on }) {
   if (made.reason) {
     return refuse(made.reason)
   }
-  if (!(await noteRawBranch(git, use))) {
+  // The branch first: if that fails, nothing else has been written. A branch only on the server gets its local one.
+  const what = on ? 'mark as analysis' : 'remove the analysis mark'
+  if (local?.oid !== made.commit && !(await moveBranch(git, branch, made.commit, local?.oid ?? null, what))) {
     return refuse(NOT_SAVED)
   }
-  // A branch that is only on the server gets its local branch first, set to take from it.
-  if (!local && (await git('branch', '--track', '--', branch, `refs/remotes/origin/${branch}`)).failed) {
-    return refuse(NOT_SAVED)
+  if (!local && (await git('branch', `--set-upstream-to=refs/remotes/origin/${branch}`, '--', branch)).failed) {
+    return refuse('The mark was saved, but the branch could not be set to take updates from the server.')
   }
-  const from = local ? local.oid : server.oid
-  return made.commit === from || await moveBranch(git, branch, made.commit, from) ? { ok: true } : refuse(NOT_SAVED)
+  return (await noteRawBranch(git, use)) ? { ok: true } : refuse(notNoted('The mark'))
 }
 
 // A new analysis branch at the tip of the raw data, already marked: {ok, branch, reason?}. It is not opened.
@@ -620,12 +651,12 @@ export async function startAnalysis(runner, repo, { name }) {
   if (!tip || tip.failed) {
     return refuse('The raw data branch of this project cannot be found.')
   }
-  const made = await commitLabel(runner, repo, tip.stdout.trim(), name, use.raw)
+  const made = await commitLabel(runner, repo, tip.stdout.trim(), name, use.raw, NOT_CREATED)
   if (made.reason) {
     return refuse(made.reason)
   }
-  if (!(await noteRawBranch(git, use)) || !(await moveBranch(git, name, made.commit, null))) {
-    return refuse(NOT_SAVED)
+  if (!(await moveBranch(git, name, made.commit, null, 'new analysis'))) {
+    return refuse(NOT_CREATED)
   }
-  return { ok: true, branch: name }
+  return (await noteRawBranch(git, use)) ? { ok: true, branch: name } : refuse(notNoted('The analysis'))
 }

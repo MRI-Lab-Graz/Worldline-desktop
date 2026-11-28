@@ -349,6 +349,95 @@ test('a branch that changed in the meantime is not overwritten', async () => {
   assert.equal(r.git('rev-parse', 'side'), moved)
 })
 
+// A rebase detaches HEAD and names no worktree for its branch, yet writes the branch when it is continued.
+for (const backend of ['--merge', '--apply']) {
+  for (const elsewhere of [false, true]) {
+    test(`nothing is marked while a ${backend.slice(2)} rebase is unfinished${elsewhere ? ' in another folder' : ''}`, async () => {
+      const r = await makeRepo()
+      r.git('checkout', '-q', '-b', 'side')
+      await r.commit('raw.txt', 'side\n')
+      r.git('checkout', '-q', 'main')
+      await r.commit('raw.txt', 'main\n')
+      let dir = r.dir
+      if (elsewhere) {
+        dir = join(await mkdtemp(join(tmpdir(), 'dlad-mark-wt-')), 'wt')
+        r.git('worktree', 'add', '-q', dir, 'side')
+      } else {
+        r.git('checkout', '-q', 'side')
+      }
+      assert.throws(() => sh(dir, 'git', 'rebase', backend, 'main'), /./, 'the rebase did not stop')
+      const refs = r.refs()
+      for (const on of [true, false]) {
+        assert.match(plain(await r.mark('side', on)), /rebase/)
+      }
+      assert.equal(r.refs(), refs)
+      sh(dir, 'git', 'rebase', '--abort')
+      if (!elsewhere) r.git('checkout', '-q', 'main')
+      else r.git('worktree', 'remove', dir)
+      assert.deepEqual(await r.mark('side'), { ok: true })
+    })
+  }
+}
+
+// The runner, with the git calls `fails` picks out failing.
+const failingWhen = (fails) => ({
+  run: (command, args, options) => fails(args)
+    ? Promise.resolve({ failed: true, exitCode: 128, stdout: '', stderr: 'fatal: boom' })
+    : runner.run(command, args, options)
+})
+const movesBranch = (args) => args.includes('update-ref')
+const writesNote = (args) => args.includes('worldline.rawbranch') && !args.includes('--get')
+
+test('when the branch cannot be written, nothing at all is changed', async () => {
+  const r = await makeRepo({ rawConfig: null })
+  r.git('branch', 'side')
+  const refs = r.refs()
+  assert.match(plain(await setAnalysisMark(failingWhen(movesBranch), r.dir, { branch: 'side', on: true })), /Nothing was changed/)
+  const reason = plain(await startAnalysis(failingWhen(movesBranch), r.dir, { name: 'analysis/a' }))
+  assert.match(reason, /analysis could not be created.*Nothing was changed/)
+  assert.equal(r.refs(), refs)
+  assert.equal(r.config(), null)
+
+  const copy = await downloaded()
+  const before = copy.git('for-each-ref')
+  plain(await setAnalysisMark(failingWhen(movesBranch), copy.dir, { branch: 'far', on: true }))
+  assert.equal(copy.git('for-each-ref'), before)
+})
+
+test('when only the raw data branch cannot be noted, the reason does not claim that nothing changed', async () => {
+  const r = await makeRepo({ rawConfig: null })
+  r.git('branch', 'side')
+  for (const result of [
+    await setAnalysisMark(failingWhen(writesNote), r.dir, { branch: 'side', on: true }),
+    await startAnalysis(failingWhen(writesNote), r.dir, { name: 'analysis/a' })
+  ]) {
+    const reason = plain(result)
+    assert.match(reason, /was saved/)
+    assert.doesNotMatch(reason, /Nothing was changed/)
+  }
+})
+
+test('a branch already marked on the server still gets its local branch', async () => {
+  const r = await downloaded()
+  await r.mark('far')
+  r.git('update-ref', 'refs/remotes/origin/far', 'far')
+  r.git('branch', '-qD', 'far')
+  assert.deepEqual(await r.mark('far'), { ok: true })
+  assert.equal(r.git('rev-parse', 'far'), r.git('rev-parse', 'origin/far'))
+  assert.equal(r.git('rev-parse', '--abbrev-ref', 'far@{upstream}'), 'origin/far')
+})
+
+test('every branch Worldline writes can be found again in the reflog', async () => {
+  const r = await makeRepo()
+  r.git('branch', 'side')
+  await r.mark('side')
+  await r.mark('side', false)
+  await r.start('analysis/a')
+  const log = (branch) => r.git('reflog', 'show', '--format=%gs', branch).split('\n')
+  assert.deepEqual(log('side').slice(0, 2), ['Worldline: remove the analysis mark', 'Worldline: mark as analysis'])
+  assert.equal(log('analysis/a')[0], 'Worldline: new analysis')
+})
+
 const noDatalad = ['git-annex', 'datalad'].some((tool) => {
   try { execFileSync(tool, [tool === 'datalad' ? '--version' : 'version'], { stdio: 'ignore' }); return false } catch { return true }
 }) && 'git-annex and datalad are needed'

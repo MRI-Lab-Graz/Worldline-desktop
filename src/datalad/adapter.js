@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut } from './analysis.js'
+import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, planSend, watchRun } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -177,28 +177,46 @@ function macPrivatePython() {
   return process.platform === 'darwin' && existsSync(python) ? python : null
 }
 
+// For a project with analyses: only the branch being sent goes, under its own name, and nested folders only when
+// named. The project's own settings cannot change that (a branch set to follow the raw data would be sent into it).
+const SAFE_SEND_ENV = Object.fromEntries([['push.default', 'current'], ['push.recurseSubmodules', 'no'], ['submodule.recurse', 'false']]
+  .flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])
+  .concat([['GIT_CONFIG_COUNT', '3']]))
+
 // A nested folder without that remote makes `datalad push -r` fail although everything else is sent (it carries on).
 // Returns those folders only when that is the one thing that went wrong; anything unexpected stays a failure.
-function onlyMissingNestedRemote(result, remoteName) {
+// `folder`: the nested folder the push ran in, if not the project itself.
+function onlyMissingNestedRemote(result, remoteName, folder = '') {
   if (!remoteName || result.exitCode !== 1 || result.cancelled || result.timedOut) return null
   const lines = `${result.stdout}\n${result.stderr}`.split(/\r?\n/)
   if (lines.some((line) => /^(fatal|error):|\[ERROR\s*\]/i.test(line))) return null
   const suffix = ` (dataset) [Unknown target sibling '${remoteName}'.]`
   const folders = []
+  // A nested folder sent on its own that has no server at all says it differently.
+  const noTargets = `publish(error): . [Unknown push target '${remoteName}'. No targets configured in dataset.]`
   for (const line of lines.filter((entry) => /^\w+\((error|impossible)\):/.test(entry))) {
-    const folder = line.startsWith('publish(error): ') && line.endsWith(suffix) ? line.slice('publish(error): '.length, -suffix.length) : ''
-    if (!folder || folder === '.') return null
-    folders.push(folder)
+    if (folder && line === noTargets) {
+      folders.push(folder)
+      continue
+    }
+    const named = line.startsWith('publish(error): ') && line.endsWith(suffix) ? line.slice('publish(error): '.length, -suffix.length) : ''
+    if (!named || (named === '.' && !folder)) return null
+    folders.push(folder ? (named === '.' ? folder : `${folder}/${named}`) : named)
   }
   return folders.length > 0 ? folders : null
 }
 
 export class DataLadAdapter {
   #analysisGate
+  #planSend
+  #watchRun
 
-  // analysisGate: replaced only by tests that pin a command's own git calls; the app always uses the default.
-  constructor({ runner, privatePython = macPrivatePython(), analysisGate = analysisRefusal } = {}) {
+  // analysisGate, sendPlan, runWatch: replaced only by tests that pin a command's own git calls; the app always uses
+  // the defaults.
+  constructor({ runner, privatePython = macPrivatePython(), analysisGate = analysisRefusal, sendPlan = planSend, runWatch = watchRun } = {}) {
     this.#analysisGate = analysisGate
+    this.#planSend = sendPlan
+    this.#watchRun = runWatch
     this.runner = runner ?? new ProcessRunner()
     this.privatePython = privatePython
   }
@@ -730,6 +748,8 @@ export class DataLadAdapter {
     }
 
     let raw
+    let notSent = null
+    let checkRun = null
     if (commandName === 'update') {
       raw = await this.#update(request, runOptions)
       if (raw.refused) {
@@ -738,10 +758,20 @@ export class DataLadAdapter {
     } else {
       const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
       const commandSpec = this.#buildCommand(commandName, request, saveScope)
-      raw = await this.runner.run(commandSpec.command, commandSpec.args, {
-        ...commandSpec.options,
-        ...runOptions
-      })
+      const plan = commandName === 'push' || commandName === 'pushTags' ? await this.#planSend(this.runner, request.projectPath) : null
+      if (plan) {
+        commandSpec.options.env = SAFE_SEND_ENV
+      }
+      checkRun = commandName === 'run' ? await this.#watchRun(this.runner, request.projectPath) : null
+      if (commandName === 'push' && plan?.results) {
+        ({ raw, notSent } = await this.#sendAnalysis(commandSpec, plan, request.remoteName, runOptions))
+      } else {
+        raw = await this.runner.run(commandSpec.command, commandSpec.args, {
+          ...commandSpec.options,
+          ...runOptions
+        })
+        notSent = commandName === 'push' ? onlyMissingNestedRemote(raw, request.remoteName) : null
+      }
     }
     // What the page shows (and a pasted bug report carries) never includes a URL password or token.
     const result = {
@@ -751,8 +781,12 @@ export class DataLadAdapter {
       stderr: redactUrlCredentials(raw.stderr)
     }
     const warnings = this.#extractCommandWarnings(commandName, result)
+    const runWarning = await checkRun?.()
+    if (runWarning) {
+      warnings.push({ message: runWarning })
+    }
 
-    if (!result.failed) {
+    if (!result.failed && !notSent) {
       if (commandName === 'merge' || commandName === 'finishMerge') {
         warnings.push(...(await this.syncSubdatasets(request.projectPath)))
       }
@@ -765,7 +799,6 @@ export class DataLadAdapter {
       return { ...buildCommandResult(commandName, { ...result, failed: false }, null, warnings), conflicts: true }
     }
 
-    const notSent = commandName === 'push' ? onlyMissingNestedRemote(result, request.remoteName) : null
     if (notSent) {
       const names = notSent.slice(0, 5).join(', ') + (notSent.length > 5 ? ` and ${notSent.length - 5} more` : '')
       warnings.push({ message: `Not sent: ${names}. The server has no place for ${notSent.length === 1 ? 'it' : 'them'} yet, so ${notSent.length === 1 ? 'it stays' : 'they stay'} only on this computer. Everything else was sent.` })
@@ -773,6 +806,35 @@ export class DataLadAdapter {
     }
 
     return buildCommandResult(commandName, result, mapCommandError(commandName, result), warnings)
+  }
+
+  // From an analysis: the analysis itself without -r, so that no raw nested folder is sent, then each result folder
+  // with everything in it. Stops at the first real failure. notSent: folders the server has no place for.
+  async #sendAnalysis({ command, options }, { top, results }, remoteName, runOptions) {
+    const to = remoteName ? ['--to', remoteName] : []
+    const send = (folder) => {
+      const cwd = folder ? join(top, folder) : top
+      return this.runner.run(command, ['-C', cwd, 'push', ...(folder ? ['-r'] : []), ...to], { ...options, cwd, ...runOptions })
+    }
+    let raw = await send('')
+    const missing = []
+    for (const folder of raw.failed ? [] : results) {
+      const next = await send(folder)
+      const without = next.failed ? onlyMissingNestedRemote(next, remoteName, folder) : null
+      missing.push(...(without ?? []))
+      const failed = next.failed && !without
+      raw = {
+        ...raw,
+        ...(failed ? { exitCode: next.exitCode, failed: true, cancelled: next.cancelled, timedOut: next.timedOut } : {}),
+        stdout: `${raw.stdout}${next.stdout}`,
+        stderr: `${raw.stderr}${next.stderr}`,
+        durationMs: raw.durationMs + next.durationMs
+      }
+      if (failed) {
+        break
+      }
+    }
+    return { raw, notSent: !raw.failed && missing.length > 0 ? missing : null }
   }
 
   // The finished refusal of the analysis gate, or null to go ahead.
@@ -898,6 +960,9 @@ export class DataLadAdapter {
   async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh } = {}) {
     assertSafeRemoteName(remoteName)
     const result = { created: [], exists: [], refused: [], pointed: [], kept: [] }
+    // An analysis sends no raw subject, so no server folder is made and no subject is repointed from here.
+    const plan = await this.#planSend(this.runner, projectPath)
+    if (plan?.results || plan?.unknown) return { ...result, skipped: 'analysis' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }

@@ -206,6 +206,7 @@ test('saves from a folder inside the project count too', async () => {
 
 test('the analysis stays on its branch and takes no merge', async () => {
   const r = await analysisFolder()
+  r.git('config', 'worldline.rawfolder', r.dir) // what marks a folder made for one analysis
   const head = r.git('rev-parse', 'main')
   await r.code('ANALYSIS_STAYS', 'switchBranch', { branchName: 'main' })
   await r.code('ANALYSIS_STAYS', 'createBranch', { branchName: 'x' })
@@ -592,4 +593,157 @@ test('ignore patterns are not written into raw files or raw subject folders', as
   assert.equal(await readFile(join(r.dir, 'results', '.gitignore'), 'utf8'), '*.bak\n')
   r.git('checkout', '-q', 'main')
   await adapter.addIgnorePatterns(r.dir, ['code', 'sub-01'], ['*.bak']) // the raw data folder is not held up
+})
+
+// A raw data folder that ended up on an analysis branch (by a terminal, a download, a mark that arrived later).
+const back = { branchName: 'main' }
+const leftovers = async (r, ...names) => {
+  const refusal = await r.ask('switchBranch', back)
+  assert.equal(refusal?.code, 'ANALYSIS_LEFTOVERS', JSON.stringify(refusal))
+  assert.ok(refusal.message.includes(`: ${names.join(', ')}.`), refusal.message)
+}
+
+test('the raw data folder on an analysis branch can go back when nothing would stay behind', async () => {
+  const r = await analysisFolder()
+  await r.commit('results/table.txt')
+  await r.passes('switchBranch', back)
+  await r.code('ANALYSIS_STAYS', 'switchBranch', { branchName: 'analysis/a' })
+  await r.code('ANALYSIS_STAYS', 'createBranch', { branchName: 'x' })
+  await r.code('ANALYSIS_STAYS', 'createBranchAt', { branchName: 'x', startPoint: r.git('rev-parse', 'main') })
+  await put(r.dir, 'participants.tsv', 'changed\n')
+  await r.kept(['participants.tsv'], 'save') // saving stays as strict as before
+  await leftovers(r, 'participants.tsv')
+  r.git('checkout', '-q', '--', 'participants.tsv')
+  await put(r.dir, 'new.txt')
+  await put(r.sub.dir, 'inside.txt')
+  await leftovers(r, 'new.txt', 'sub-01')
+})
+
+test('a nested result folder that would stay in the raw data folder stops the way back', async () => {
+  const r = await analysisFolder()
+  const inner = await init(join(r.dir, 'derivatives', 'fs'))
+  await inner.commit('a.txt')
+  r.git('-c', 'advice.addEmbeddedRepo=false', 'add', '--', 'derivatives/fs')
+  r.git('commit', '-qm', 'results')
+  await leftovers(r, 'derivatives/fs')
+  await rm(inner.dir, { recursive: true, force: true })
+  await mkdir(inner.dir) // not installed: nothing stays
+  await r.passes('switchBranch', back)
+})
+
+test('a raw subject folder the analysis saved something in stops the way back', async () => {
+  const r = await analysisFolder()
+  await r.sub.commit('result.txt')
+  r.git('commit', '-qam', 'by hand')
+  await leftovers(r, 'sub-01')
+})
+
+test('results hidden by an ignore list of the analysis stop the way back', async () => {
+  const r = await analysisFolder()
+  await r.commit('results/.gitignore', '*.big\n')
+  await put(r.dir, 'results/x.big')
+  await leftovers(r, 'results/x.big')
+})
+
+test('adjusted subject folders alone do not stop the way back', async () => {
+  const r = await adjustedSubjects(2)
+  await r.passes('switchBranch', back)
+})
+
+test('a folder made for one analysis stays on it, clean or not', async () => {
+  const r = await analysisFolder()
+  r.git('config', 'worldline.rawfolder', r.dir)
+  await r.code('ANALYSIS_STAYS', 'switchBranch', back)
+})
+
+// A conflicted "Get updates": what is being merged is this analysis's own copy on the server (or git-annex's synced one).
+async function mergingOwnCopy(r, ref, change) {
+  r.git('checkout', '-q', '-b', 'theirs')
+  await change()
+  r.git('update-ref', ref, 'theirs')
+  r.git('checkout', '-q', 'analysis/a')
+  r.git('branch', '-qD', 'theirs')
+  r.git('merge', '-q', '--no-ff', '--no-commit', ref)
+}
+
+for (const ref of ['refs/remotes/origin/analysis/a', 'refs/remotes/origin/synced/analysis/a', 'refs/heads/synced/analysis/a']) {
+  test(`a merge of the analysis's own copy can be finished (${ref})`, async () => {
+    const r = await analysisFolder()
+    await newRawData(r, () => r.commit('participants.tsv', 'newer\n'))
+    // Their side already has the new raw data; this one does not.
+    await mergingOwnCopy(r, ref, async () => {
+      r.git('merge', '-q', '--no-edit', 'main')
+      await r.commit('theirs.txt')
+    })
+    await r.passes('finishMerge')
+    r.git('restore', '--source=HEAD', '--staged', '--worktree', '--', 'participants.tsv')
+    await r.kept(['participants.tsv'], 'finishMerge') // the older raw version is not good enough
+  })
+}
+
+test('a merge of the own copy that changes raw data is not finished', async () => {
+  for (const [name, change] of [
+    ['code/a.py', (r) => r.commit('code/a.py', 'changed\n')],
+    ['sub-01', async (r) => {
+      await r.sub.commit('result.txt')
+      r.git('commit', '-qam', 'subject')
+    }]
+  ]) {
+    const r = await analysisFolder()
+    await r.commit('mine.txt')
+    await mergingOwnCopy(r, 'refs/remotes/origin/analysis/a', () => change(r))
+    await r.kept([name], 'finishMerge')
+  }
+})
+
+test('a merge of another analysis is not finished', async () => {
+  const r = await analysisFolder()
+  await r.commit('mine.txt')
+  await mergingOwnCopy(r, 'refs/remotes/origin/analysis/b', () => r.commit('theirs.txt'))
+  await r.code('ANALYSIS_NO_MERGE', 'finishMerge')
+})
+
+// Windows: the index of the adjusted branch holds pointer files where the raw data has links into the annex.
+async function adjustedAnalysis() {
+  const r = await annexed()
+  const pointer = (commit, path) => {
+    const key = r.git('cat-file', 'blob', `${commit}:${path}`).split('/').at(-1)
+    return execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: r.dir, input: `/annex/objects/${key}\n`, encoding: 'utf8' }).trim()
+  }
+  const stage = (oid, path) => r.git('update-index', '--add', '--cacheinfo', `100644,${oid},${path}`)
+  const adjustAnalysis = () => {
+    r.git('checkout', '-q', 'analysis/a')
+    r.git('annex', 'adjust', '--unlock')
+    assert.match(r.git('branch', '--show-current'), /^adjusted\/analysis\/a\(/)
+  }
+  return { ...r, pointer, stage, adjustAnalysis }
+}
+
+test('on an adjusted branch (Windows) a correct merge of new raw data can be finished', { skip: noDatalad }, async () => {
+  const r = await adjustedAnalysis()
+  const old = r.git('rev-parse', 'main')
+  execFileSync('datalad', ['unlock', 'big.dat'], { cwd: r.dir, stdio: 'pipe' })
+  await writeFile(join(r.dir, 'big.dat'), Buffer.from([0, 5, 5, 5, 0, 5]))
+  execFileSync('datalad', ['save', '-m', 'newer'], { cwd: r.dir, stdio: 'pipe' })
+  r.adjustAnalysis()
+  try { r.git('merge', '-q', '--no-ff', '--no-commit', 'main') } catch { /* the unlocked file conflicts */ }
+  r.stage(r.pointer('main', 'big.dat'), 'big.dat')
+  await r.passes('finishMerge')
+  r.stage(r.pointer(old, 'big.dat'), 'big.dat')
+  await r.kept(['big.dat'], 'finishMerge')
+})
+
+test('on an adjusted branch (Windows) a merge of the own copy can be finished', { skip: noDatalad }, async () => {
+  const r = await adjustedAnalysis()
+  r.git('checkout', '-q', '-b', 'theirs', 'analysis/a')
+  await put(r.dir, 'theirs.txt')
+  r.git('add', '--', 'theirs.txt')
+  r.git('commit', '-qm', 'theirs')
+  r.git('update-ref', 'refs/remotes/origin/analysis/a', 'theirs')
+  r.adjustAnalysis()
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'refs/remotes/origin/analysis/a')
+  await r.passes('finishMerge')
+  const other = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: r.dir, input: '/annex/objects/MD5E-s6--0000.dat\n', encoding: 'utf8' }).trim()
+  r.stage(other, 'big.dat')
+  await r.kept(['big.dat'], 'finishMerge')
 })

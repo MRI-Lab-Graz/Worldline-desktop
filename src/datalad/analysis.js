@@ -775,6 +775,20 @@ async function isBehind(runner, top, base, path) {
   return [...history.matchAll(/^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) /gm)].some(([, before, after]) => before === version || after === version)
 }
 
+// The entries that are more than a nested folder sitting on git-annex's adjusted commit.
+async function reallyChanged(runner, top, entries) {
+  const untouched = ({ nested, staged }) => nested && !staged
+  // Only the version differs, nothing inside: usually just the adjusted commit.
+  const adjusted = await adjustedOnly(runner, top, entries.filter((entry) => untouched(entry) && entry.flags === 'SC..'))
+  const kept = []
+  for (const entry of entries) {
+    if (!adjusted.has(entry.path) && !(untouched(entry) && await leftAlone(runner, join(top, entry.path), entry.recorded))) {
+      kept.push(entry)
+    }
+  }
+  return kept
+}
+
 // Raw files that saving `selected` (null: everything) would add to, change or delete: {changed, behind}. behind:
 // nested folders the person did not touch, which only still hold an earlier version of the raw data.
 async function unsavedViolations(runner, top, base, files, selected) {
@@ -785,12 +799,7 @@ async function unsavedViolations(runner, top, base, files, selected) {
   const found = []
   const behind = []
   const touched = entries.filter(({ path }) => rawAt(files, path) && isSelected(selected, path))
-  // Only the version differs, nothing inside: usually just git-annex's adjusted commit.
-  const adjusted = await adjustedOnly(runner, top, touched.filter(({ nested, staged, flags }) => nested && !staged && flags === 'SC..'))
-  for (const { path, nested, staged, recorded, flags } of touched) {
-    if (adjusted.has(path) || (nested && !staged && await leftAlone(runner, join(top, path), recorded))) {
-      continue
-    }
+  for (const { path, nested, staged, flags } of await reallyChanged(runner, top, touched)) {
     const unchanged = nested && !staged && flags === 'SC..' && await isBehind(runner, top, base, path)
     ;(unchanged ? behind : found).push(rawAt(files, path))
   }
@@ -860,23 +869,90 @@ const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
 const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge', 'addIgnorePatterns'])
 const IN_ANALYSIS = new Set([...WRITES, ...LEAVES_BRANCH, 'merge', 'update'])
 
-// Finishing commits the index. For a merge of new raw data, what it brings must stay exactly as the raw data has it.
-async function finishRefusal(runner, top, heads, refs, tip) {
+// What git-annex's link or pointer file stands for; null for anything else.
+const annexKey = (text) => /annex\/objects\/(?:[^\n]*\/)?([^/\n]+)\n?$/.exec(text)?.[1] ?? null
+
+// Where the index does not hold what `commit` holds (changed, deleted, other type). An adjusted branch holds annexed
+// files unlocked: a pointer file standing for the same content as the commit's link is no difference there.
+async function stagedDiffering(runner, top, commit, adjusted) {
+  const listed = (await must(runner, top, 'diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--ignore-submodules=none',
+    '--diff-filter=DMT', commit, '--')).split('\0')
+  const changes = []
+  for (let i = 0; i + 1 < listed.length; i += 2) {
+    const [, , before, after, status] = listed[i].split(' ')
+    changes.push({ path: listed[i + 1], before, after, retyped: status === 'T' })
+  }
+  const retyped = adjusted ? changes.filter((change) => change.retyped) : []
+  const keys = await annexKeys(runner, top, retyped.flatMap(({ before, after }) => [before, after]))
+  return changes.filter(({ before, after, retyped: other }) => !(adjusted && other && keys.get(before) && keys.get(before) === keys.get(after)))
+    .map(({ path }) => path)
+}
+
+// The annex key each of these blobs names, read in two git calls; only small ones can be links or pointers.
+async function annexKeys(runner, top, blobs) {
+  const keys = new Map()
+  if (blobs.length === 0) {
+    return keys
+  }
+  const lines = (values) => values.map((value) => `${value}\n`).join('')
+  const read = (args, values) => runner.run('git', ['-C', top, ...args], { timeoutMs: WRITE_TIMEOUT_MS, input: lines(values), encoding: 'latin1' })
+  const check = await read(['cat-file', '--batch-check'], [...new Set(blobs)])
+  const sizes = new Map([...(check.failed ? '' : check.stdout).matchAll(/^([0-9a-f]+) blob (\d+)\r?$/gm)].map((m) => [m[1], Number(m[2])]))
+  const small = [...sizes.keys()].filter((blob) => sizes.get(blob) <= LABEL_MAX_BYTES)
+  const shown = small.length > 0 ? await read(['cat-file', '--batch'], small) : null
+  let at = 0
+  for (const blob of shown && !shown.failed ? small : []) {
+    const header = `${blob} blob ${sizes.get(blob)}\n`
+    if (!shown.stdout.startsWith(header, at)) {
+      break
+    }
+    at += header.length
+    keys.set(blob, annexKey(shown.stdout.slice(at, at + sizes.get(blob))))
+    at += sizes.get(blob) + 1
+  }
+  return keys
+}
+
+const isAncestor = async (runner, repo, commit, ref) => !(await gitIn(runner, repo)('merge-base', '--is-ancestor', commit, ref)).failed
+const partOfAny = async (runner, repo, commit, refs) => (await Promise.all(refs.map((ref) => isAncestor(runner, repo, commit, ref)))).includes(true)
+
+// This analysis as others have it: on a server, or in git-annex's synced branches.
+async function ownCopies(runner, top, current) {
+  const listed = await must(runner, top, 'for-each-ref', '--format=%(refname)', 'refs/remotes', 'refs/heads/synced')
+  const names = [current, `synced/${current}`]
+  return listed.split(/\r?\n/).filter((ref) => ref === `refs/heads/synced/${current}` || names.includes(/^refs\/remotes\/[^/]+\/(.+)$/.exec(ref)?.[1]))
+}
+
+// Finishing commits the index. Only two merges may be finished: new raw data, and this analysis's own other copy.
+async function finishRefusal(runner, top, heads, refs, current) {
+  const tip = `refs/heads/${current}`
   const staged = await names(runner, top, '--cached', 'HEAD')
   if (heads.length === 0) {
     const files = await addRawFiles(new Map(), runner, top, await rawBase(runner, top, tip, refs))
     return readOnly(staged.map((path) => rawAt(files, path)).filter(Boolean))
   }
   const [{ ref: head }] = heads
-  const isRaw = await Promise.all(refs.map(async (ref) => !(await gitIn(runner, top)('merge-base', '--is-ancestor', head, ref)).failed))
-  if (heads.length > 1 || !isRaw.includes(true)) {
-    return noMerge('Only a merge of new raw data can be finished in an analysis folder. Cancel this merge.')
+  const raw = heads.length === 1 && await partOfAny(runner, top, head, refs)
+  if (!raw && !(heads.length === 1 && await partOfAny(runner, top, head, await ownCopies(runner, top, current)))) {
+    return noMerge('Only new raw data or this analysis itself can be merged here. Cancel this merge.')
   }
-  const base = await rawBase(runner, top, tip, [head])
-  const files = await addRawFiles(await addRawFiles(new Map(), runner, top, base), runner, top, head)
-  const differs = new Set(await names(runner, top, '--cached', '--diff-filter=DMT', head))
-  const committed = [...staged, ...await names(runner, top, base, head)]
-  return readOnly(committed.filter((path) => differs.has(path) && files.has(fold(path))))
+  const { adjusted } = await checkedOut(runner, top)
+  const base = await rawBase(runner, top, tip, raw ? [head] : refs)
+  if (raw) {
+    // What the new raw data brings stays exactly as the raw data has it.
+    const files = await addRawFiles(await addRawFiles(new Map(), runner, top, base), runner, top, head)
+    const differs = new Set(await stagedDiffering(runner, top, head, adjusted))
+    const committed = [...staged, ...await names(runner, top, base, head)]
+    return readOnly(committed.filter((path) => differs.has(path) && files.has(fold(path))))
+  }
+  // The own copy: all raw data must end up as in the newest raw version either side holds.
+  const theirs = await rawBase(runner, top, head, refs)
+  const newest = await isAncestor(runner, top, base, theirs) ? theirs : await isAncestor(runner, top, theirs, base) ? base : null
+  if (!newest) {
+    return cannotTell('The two sides hold different versions of the raw data.')
+  }
+  const files = await addRawFiles(new Map(), runner, top, newest)
+  return readOnly((await stagedDiffering(runner, top, newest, adjusted)).filter((path) => files.has(fold(path))))
 }
 
 // What a command would do to the raw data in the analysis folder `top`. prefix: where in it the command runs.
@@ -910,7 +986,7 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
     return cannotTell('Whether a merge is open could not be read.')
   }
   if (commandName === 'finishMerge') {
-    return finishRefusal(runner, top, open.heads, refs, tip)
+    return finishRefusal(runner, top, open.heads, refs, info.current)
   }
   if (open?.heads.length > 0) {
     return noMerge('A merge is unfinished here. Finish the merge or cancel it first.')
@@ -941,6 +1017,40 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
   const here = commandName === 'run' && prefix ? rawAt(files, prefix.replace(/\/$/, '')) : null
   return readOnly([...found, ...(here ? [here] : [])])
 }
+
+// Leaving an analysis branch in the raw data folder: git keeps on disk whatever the raw branch does not hold, and
+// the next save there would put it into the raw data.
+async function leftBehind(runner, top, rawBranch, current) {
+  const entries = await statusEntries(runner, top)
+  if (!entries) {
+    throw new Error('The changed files could not be read.')
+  }
+  const found = (await reallyChanged(runner, top, entries)).map(({ path }) => path)
+  const tip = `refs/heads/${current}`
+  const raw = `refs/heads/${rawBranch}`
+  // Nested result folders stay installed; a raw one the analysis saved something in keeps that version.
+  const inRaw = await addRawFiles(new Map(), runner, top, raw)
+  for (const { path, nested } of (await addRawFiles(new Map(), runner, top, tip)).values()) {
+    if (nested && !inRaw.get(fold(path))?.nested && (await lstat(join(top, path)).catch(() => null)) && !(await isEmptyFolder(join(top, path)))) {
+      found.push(path)
+    }
+  }
+  const base = await rawBase(runner, top, tip, await rawRefs(runner, top, rawBranch))
+  const files = await addRawFiles(new Map(), runner, top, base)
+  found.push(...(await committedViolations(runner, top, files, base, tip)).filter((path) => files.get(fold(path)).nested))
+  // An ignore list that only the analysis has stops hiding its files on the raw data.
+  if ((await names(runner, top, raw, tip)).some((path) => posix.basename(path) === '.gitignore')) {
+    const hidden = await must(runner, top, 'ls-files', '-z', '--others', '--ignored', '--directory', '--exclude-per-directory=.gitignore')
+    found.push(...hidden.split('\0').filter(Boolean).map((path) => path.replace(/\/$/, '')).filter((path) => !IGNORED_FILE_NAMES.has(posix.basename(path))))
+  }
+  const paths = tidy(found)
+  return paths.length === 0
+    ? null
+    : { code: 'ANALYSIS_LEFTOVERS', message: `Not switched. These would stay in the raw data folder and the next save would put them into the raw data: ${listed(paths)}. Save your work first, or move these elsewhere.` }
+}
+
+// Only a folder made for one analysis says so; any other folder may go back to the raw data. Cannot tell: it says so.
+const madeForAnalysis = async (git) => (await git('config', '--local', '--get', 'worldline.rawfolder')).exitCode !== 1
 
 // A folder that is no analysis (any more) but stands on analysis work: switching a mark off must not turn its
 // results into ordinary changes. The raw data branch itself is never meant.
@@ -973,6 +1083,9 @@ async function readOnlyRefusal(runner, commandName, request) {
       let refusal = null
       if (info.kind !== 'analysis') {
         refusal = WRITES.has(commandName) ? await lostMarkRefusal(runner, root, info) : null
+      } else if (depth === 0 && commandName === 'switchBranch' && await isRawData(gitIn(runner, root), request.branchName, info.rawBranch) &&
+        !(await madeForAnalysis(gitIn(runner, root)))) {
+        refusal = await leftBehind(runner, root, info.rawBranch, info.current)
       } else if (depth === 0) {
         refusal = await analysisFolderRefusal(runner, commandName, request, { top: root, prefix: around.prefix, info })
       } else {

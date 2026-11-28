@@ -62,6 +62,9 @@ function isHarmless(key, value) {
   if (key === 'worldline.rawbranch') {
     return isAnalysisBranchName(value)
   }
+  if (key === 'worldline.rawfolder') {
+    return isAbsolute(value) && !CONTROL.test(value) // only ever compared, never run
+  }
   const annex = /^annex\.(.+)$/.exec(key)
   if (annex) {
     return ANNEX_HARMLESS.has(annex[1])

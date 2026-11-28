@@ -673,3 +673,11 @@ test('a usable raw data branch setting needs no trust prompt, anything else does
     assert.match(await flagged(await repo({ config: snippet })), /config worldline\./, `not flagged: ${snippet}`)
   }
 })
+
+test('the note of an analysis folder about its raw data folder needs no prompt, a strange value does', async () => {
+  const path = process.platform === 'win32' ? 'C:/data/étude one' : '/data/étude one'
+  assert.deepEqual(await findExecVectors(await repo({ config: `[worldline]\n\trawfolder = "${path}"\n` })), [])
+  for (const value of ['rawfolder = relative/folder', 'rawfolder = -x', 'rawfolder', `rawfolder = "${path}\\n"`]) {
+    assert.match(await flagged(await repo({ config: `[worldline]\n\t${value}\n` })), /config worldline\.rawfolder/, `not flagged: ${value}`)
+  }
+})

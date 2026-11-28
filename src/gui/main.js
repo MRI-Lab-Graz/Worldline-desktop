@@ -765,6 +765,11 @@ handle('analysis:open', async (event, projectPath, branch, runId) => {
   return analysisActions.open(event, projectPath, branch, runId)
 })
 
+handle('analysis:openRaw', async (event, projectPath) => {
+  requireAuthorizedRoot(projectPath)
+  return analysisActions.openRaw(event, projectPath)
+})
+
 handle('analysis:getRaw', async (event, projectPath, runId) => {
   requireAuthorizedRoot(projectPath)
   return analysisActions.getRaw(event, projectPath, runId)

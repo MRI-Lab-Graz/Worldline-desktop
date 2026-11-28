@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { launchApp } from './electron-driver.mjs'
 import { createTempRoot } from './fixtures.mjs'
@@ -10,6 +10,8 @@ import { createTempRoot } from './fixtures.mjs'
 let app
 let project
 let folder
+let plain
+let bids
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 const until = (fn, arg) => app.page.waitForFunction(fn, arg, { timeout: 60_000 })
 const text = (id) => app.page.evaluate((i) => document.getElementById(i).textContent, id)
@@ -35,7 +37,18 @@ test.before(async () => {
   git(project, 'commit', '-qm', 'raw')
   git(project, 'branch', 'idea')
   folder = join(dirname(project), 'study-ü-first') // spaces become dashes in the folder name
-  app = await launchApp({ trustedPaths: [project] })
+  plain = join(dirname(project), 'plain')
+  bids = join(dirname(project), 'bids')
+  for (const dir of [plain, bids]) {
+    await mkdir(dir)
+    git(dir, 'init', '-q', '-b', 'main')
+    git(dir, 'config', 'user.email', 'e2e@example.org')
+    git(dir, 'config', 'user.name', 'E2E Test')
+    await writeFile(join(dir, dir === bids ? 'dataset_description.json' : 'data.tsv'), '{"Name":"x","BIDSVersion":"1.9.0"}\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-qm', 'start')
+  }
+  app = await launchApp({ trustedPaths: [project, plain, bids] })
   await app.openProject(project)
 })
 
@@ -135,4 +148,136 @@ test('the raw data folder offers Open for the analysis and leaves it out of Swit
   // Open goes to the folder that is already there.
   await app.page.evaluate(() => document.querySelector('#analysis-list button[data-branch="analysis/first"]').click())
   await until((p) => document.getElementById('current-project-path').textContent === p, folder)
+})
+
+const view = () => app.page.evaluate(() => ({
+  view: document.body.dataset.view ?? null,
+  banner: document.getElementById('view-banner').hidden ? null : document.getElementById('view-banner').textContent,
+  save: document.getElementById('save-view').hidden ? null : document.getElementById('save-view').textContent,
+  buttons: document.getElementById('view-switch').hidden ? null
+    : ['view-raw', 'view-analysis-button'].map((id) => document.getElementById(id).getAttribute('aria-current'))
+}))
+// The two buttons take no second click while they are still opening something.
+const idle = () => until(() => !document.getElementById('view-switch').hasAttribute('aria-busy'))
+const click = async (selector) => {
+  await idle()
+  await app.page.evaluate((s) => document.querySelector(s).click(), selector)
+}
+const at = (path) => until((p) => document.getElementById('current-project-path').textContent === p, path)
+const shows = (mode) => until((m) => document.body.dataset.view === m, mode)
+// Whatever way a colour is written, what ends up on the screen.
+const pixel = (selector, property) => app.page.evaluate(([s, p]) => {
+  const context = document.createElement('canvas').getContext('2d')
+  context.fillStyle = getComputedStyle(document.querySelector(s))[p]
+  context.fillRect(0, 0, 1, 1)
+  return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+}, [selector, property])
+const exists = (path) => access(path).then(() => true, () => false)
+
+test('an analysis folder is blue and says so; a save there stays out of the raw data; Raw data goes back', async () => {
+  await at(folder)
+  await shows('analysis')
+  assert.deepEqual(await view(), {
+    view: 'analysis', banner: 'You are working on analysis: analysis/first',
+    save: 'This save goes into the analysis: analysis/first', buttons: ['false', 'true']
+  })
+  assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [47, 111, 143])
+  assert.deepEqual(await pixel('#view-banner', 'color'), [255, 255, 255])
+  const [r, , b] = await pixel('.project-strip-icon', 'borderTopColor')
+  assert.ok(b > r, `a brown stayed in the analysis view: ${r} ${b}`)
+  // The banner stays while Tools is open.
+  await click('#open-tools')
+  assert.equal(await app.page.isVisible('#view-banner'), true)
+  await click('#close-tools')
+
+  await writeFile(join(folder, 'result.tsv'), 'result\n')
+  await click('#changed-files-refresh')
+  await until(() => /result\.tsv/.test(document.getElementById('changed-files-output').textContent))
+  await app.page.fill('#message', 'First result of the analysis')
+  await click('#changed-files-select-all')
+  await until(() => !document.getElementById('save-project').disabled)
+  await click('#save-project')
+  await until(() => /Save completed/.test(document.getElementById('last-action-state').textContent))
+  assert.equal(git(folder, 'ls-tree', '--name-only', 'HEAD', 'result.tsv'), 'result.tsv') // kept by git-annex where installed
+
+  await click('#view-raw')
+  await at(project)
+  await shows('raw')
+  assert.deepEqual(await view(), {
+    view: 'raw', banner: 'You are working on raw data', save: 'This save goes into the raw data.', buttons: ['true', 'false']
+  })
+  assert.equal(await exists(join(project, 'result.tsv')), false)
+  assert.doesNotMatch(git(project, 'log', 'main', '--name-only', '--format='), /result\.tsv/)
+  assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [159, 104, 10])
+  await until(() => document.activeElement?.id === 'view-raw')
+})
+
+test('the pull-down works with the keyboard and opens the analysis', async () => {
+  await idle()
+  await app.page.focus('#view-analysis-button')
+  await app.page.keyboard.press('Enter')
+  assert.deepEqual(await app.page.evaluate(() => [...document.querySelectorAll('#view-analysis-list button')].map((b) => b.textContent)),
+    ['analysis/first', 'New analysis…'])
+  await app.page.keyboard.press('Escape')
+  assert.deepEqual(await app.page.evaluate(() => [document.getElementById('view-analysis').open, document.activeElement.id]),
+    [false, 'view-analysis-button'])
+  await app.page.keyboard.press('Enter')
+  await app.page.keyboard.press('Tab')
+  await app.page.keyboard.press('Enter')
+  await at(folder)
+  await shows('analysis')
+  assert.equal(await text('view-analysis-name'), 'analysis/first')
+})
+
+test('New analysis… from an analysis goes to the raw data folder and its name box', async () => {
+  await click('#view-analysis-button')
+  await click('#view-analysis-list button[data-new]')
+  await at(project)
+  await until(() => document.activeElement?.id === 'new-analysis-name' && !document.activeElement.disabled)
+  assert.equal(await app.page.isVisible('#new-analysis-name'), true)
+  assert.equal(await app.page.inputValue('#new-analysis-name'), 'analysis/')
+})
+
+test('switched to an analysis outside the app, the raw data folder says so, and Raw data switches back', async () => {
+  git(project, 'checkout', '-q', 'analysis/first')
+  await app.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await shows('unknown')
+  const seen = await view()
+  assert.match(seen.banner, /^This is the raw data folder, but it is on an analysis: analysis\/first\./)
+  assert.match(seen.save, /cannot tell/)
+  assert.deepEqual(seen.buttons, ['false', 'false'])
+  await click('#close-tools')
+  await click('#view-raw')
+  await shows('raw')
+  assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
+})
+
+test('Switch keeps the keyboard in the list, and the open branch cannot be marked', async () => {
+  git(project, 'branch', 'side') // never marked: 'idea' was, so the raw data folder no longer switches to it
+  await click('#open-tools')
+  await click('[data-nav-target="project-setup-zone"]')
+  await click('#refresh-branches')
+  await listed('side')
+  await click('#analysis-list button[data-branch="side"]')
+  await until(() => document.activeElement?.matches('#analysis-list li[data-branch="side"]'))
+  assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'side')
+  assert.deepEqual(await app.page.evaluate(() => {
+    const row = document.querySelector('#analysis-list li[data-branch="side"]')
+    return [row.querySelector('input').disabled, /switch to the raw data first/.test(row.textContent)]
+  }), [true, true])
+  await until(() => /branch: side/.test(document.getElementById('view-banner').textContent))
+  await click('#analysis-list button[data-branch="main"]')
+  await until(() => document.getElementById('view-banner').textContent === 'You are working on raw data')
+})
+
+test('a project without analyses looks as before; BIDS gets derivatives proposed', async () => {
+  await app.openProject(plain)
+  assert.deepEqual(await view(), { view: null, banner: null, save: null, buttons: null })
+  assert.equal(await app.page.inputValue('#new-analysis-name'), 'analysis/')
+  // Today's browns, unchanged.
+  const [r, g, b] = await pixel('.project-strip-icon', 'borderTopColor')
+  assert.ok(Math.abs(r - 186) < 3 && Math.abs(g - 172) < 3 && Math.abs(b - 148) < 3, `${r} ${g} ${b}`)
+  await app.openProject(bids)
+  await until(() => document.getElementById('new-analysis-name').value === 'derivatives')
+  assert.equal((await view()).view, null)
 })

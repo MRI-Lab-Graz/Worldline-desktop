@@ -32,7 +32,8 @@ import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLe
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
 import {
-  branchRows, branchesToOffer, displayName, markConfirmText, markedText, newAnalysisProblem, rawDataBanner
+  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
+  rawDataBanner
 } from './analysis-view.js'
 import { DIFF_DEFAULT_LINES, DIFF_MAX_LINES, renderDiffHtml } from './diff-view.js'
 import { linesOf, defaultRunMessage, computeRunGating } from './run-dialog.js'
@@ -70,6 +71,7 @@ const state = {
   detachedHead: false,
   localBranches: [],
   analysis: null, // api.analysisInfo of the open project, or null
+  view: null, // describeView of it
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -228,6 +230,14 @@ const elements = {
   analysisStatus: document.getElementById('analysis-status'),
   analysisFolderNote: document.getElementById('analysis-folder-note'),
   getRawDataButton: document.getElementById('get-raw-data'),
+  viewBanner: document.getElementById('view-banner'),
+  viewSwitch: document.getElementById('view-switch'),
+  viewRaw: document.getElementById('view-raw'),
+  viewAnalysis: document.getElementById('view-analysis'),
+  viewAnalysisButton: document.getElementById('view-analysis-button'),
+  viewAnalysisName: document.getElementById('view-analysis-name'),
+  viewAnalysisList: document.getElementById('view-analysis-list'),
+  saveView: document.getElementById('save-view'),
   workingTreeSummary: document.getElementById('working-tree-summary'),
   changedFilesOutput: document.getElementById('changed-files-output'),
   changedFilesRefreshButton: document.getElementById('changed-files-refresh'),
@@ -1563,13 +1573,18 @@ async function switchToBranch(branchName, button) {
     return
   }
 
+  const fromList = Boolean(button) && elements.analysisList.contains(button)
   const result = await runWorkflowCommand('switchBranch', { projectPath, branchName }, button)
   if (!result?.ok) {
+    button?.focus() // a busy button loses the keyboard
     return
   }
 
-  setBranchStatus(`Switched to ${branchName}.`, 'success')
   await refreshBranchList(projectPath)
+  setBranchStatus(`Switched to ${displayName(branchName)}.`, 'success')
+  // The list was rebuilt without this button: the keyboard stays on the same branch.
+  const row = fromList ? elements.analysisList.querySelector(`li[data-branch="${CSS.escape(branchName)}"]`) : button
+  row?.focus()
 }
 
 // A run the person can Stop, listed with the other running commands.
@@ -1613,6 +1628,8 @@ function renderAnalysisList() {
   const info = state.analysis
   elements.analysisList.replaceChildren(...branchRows(info).map((row) => {
     const item = document.createElement('li')
+    item.dataset.branch = row.name
+    item.tabIndex = -1
     const name = document.createElement('span')
     name.className = 'analysis-name'
     name.textContent = row.label
@@ -1628,6 +1645,12 @@ function renderAnalysisList() {
     box.setAttribute('aria-label', `Analysis: ${row.label}`)
     mark.append(box, 'Analysis')
     item.append(name, what, mark)
+    if (row.switchNote) {
+      const note = document.createElement('span')
+      note.className = 'hint-inline'
+      note.textContent = row.switchNote
+      item.append(note)
+    }
     if (row.action) {
       const button = document.createElement('button')
       button.type = 'button'
@@ -1641,7 +1664,130 @@ function renderAnalysisList() {
     return item
   }))
   applyAnalysisLock()
+  proposeAnalysisName()
 }
+
+// Never over a name somebody typed.
+function proposeAnalysisName() {
+  if (['', 'analysis/', 'derivatives'].includes(elements.newAnalysisName.value.trim())) {
+    elements.newAnalysisName.value = proposedName(state.analysis, state.rootProjectIsBids || Boolean(state.rootProjectPrism))
+  }
+}
+
+// The two buttons, the colour of the window, the line at the top and the one by the Save button. Branch names are
+// untrusted: text only.
+function renderView(info) {
+  const view = describeView(info)
+  state.view = view
+  if (view.show) {
+    document.body.dataset.view = view.mode
+  } else {
+    delete document.body.dataset.view
+    elements.viewAnalysis.open = false
+  }
+  elements.viewBanner.hidden = elements.viewSwitch.hidden = elements.saveView.hidden = !view.show
+  elements.viewBanner.textContent = view.banner
+  elements.saveView.textContent = view.saveLabel
+  elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw'))
+  elements.viewAnalysisButton.setAttribute('aria-current', String(view.mode === 'analysis'))
+  elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : 'Choose or start one'
+  const entry = (label, data) => {
+    const item = document.createElement('li')
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'button button-ghost'
+    button.textContent = label
+    Object.assign(button.dataset, data)
+    if (data.branch && data.branch === view.chosen) button.setAttribute('aria-current', 'true')
+    item.append(button)
+    return item
+  }
+  // ponytail: an analysis folder lists what it knows; ones started later appear after going to Raw data.
+  elements.viewAnalysisList.replaceChildren(
+    ...view.choices.map((branch) => entry(displayName(branch), { branch })), entry('New analysis…', { new: '' }))
+}
+
+// A branch switched outside the app must not leave the old claim on the screen.
+// ponytail: asks git on every file change and window focus; compare HEAD first if Windows timing shows it.
+async function recheckView() {
+  const projectPath = state.rootProjectPath
+  if (!projectPath || state.pendingCommands.size > 0) return
+  const info = await api.analysisInfo(projectPath).catch(() => null)
+  if (projectPath === state.rootProjectPath && JSON.stringify(info) !== JSON.stringify(state.analysis)) {
+    await refreshBranchList(projectPath)
+  }
+}
+window.addEventListener('focus', () => void recheckView())
+
+// "Raw data" in an analysis folder: the main process says which folder that is. Returns it once it is open.
+async function openRawFolder() {
+  const projectPath = readProjectPath()
+  if (!projectPath) return null
+  try {
+    const result = await api.openRawData(projectPath)
+    if (!result.ok) {
+      reportAnalysis('Could not open the raw data.', [result.reason], 'error')
+      return null
+    }
+    if (readProjectPath() !== projectPath) return null // another project was opened meanwhile: stay there
+    await openRecentProject(result.path)
+    return state.rootProjectPath === result.path ? result.path : null
+  } catch (error) {
+    reportAnalysis('Could not open the raw data.', [friendlyIpcError(error)], 'error')
+    return null
+  }
+}
+
+// One change of view at a time: both buttons would otherwise open folders over each other.
+let changingView = false
+async function changeView(task) {
+  if (changingView) return
+  changingView = true
+  elements.viewSwitch.setAttribute('aria-busy', 'true')
+  elements.viewAnalysis.open = false
+  try {
+    await task()
+  } finally {
+    changingView = false
+    elements.viewSwitch.removeAttribute('aria-busy')
+  }
+}
+
+elements.viewRaw.addEventListener('click', () => changeView(async () => {
+  const { rawGoes } = state.view
+  if (rawGoes === 'folder' && !(await openRawFolder())) return
+  if (rawGoes === 'switch') await switchToBranch(state.analysis.rawBranch, null)
+  showHome()
+  elements.viewRaw.focus()
+}))
+
+elements.viewAnalysisList.addEventListener('click', (event) => {
+  const button = event.target.closest('button')
+  if (!button) return
+  const { branch } = button.dataset
+  void changeView(async () => {
+    elements.viewAnalysisButton.focus()
+    if (branch !== undefined && branch === state.view.chosen) return
+    // Analyses are started and opened from the raw data folder.
+    if (state.analysis?.inAnalysisFolder && !(await openRawFolder())) return
+    if (branch === undefined) {
+      showTools('project-setup-zone')
+      elements.newAnalysisName.focus()
+      return
+    }
+    await openAnalysisBranch(branch, null)
+    elements.viewAnalysisButton.focus()
+  })
+})
+
+elements.viewAnalysis.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return
+  elements.viewAnalysis.open = false
+  elements.viewAnalysisButton.focus()
+})
+elements.viewAnalysis.addEventListener('focusout', (event) => {
+  if (!elements.viewAnalysis.contains(event.relatedTarget)) elements.viewAnalysis.open = false
+})
 
 // An analysis folder stays on its analysis. Also called after a busy button is switched on again.
 function applyAnalysisLock() {
@@ -1759,7 +1905,7 @@ elements.analysisList.addEventListener('change', async (event) => {
   try {
     const result = await api.markAnalysis(projectPath, branch, on)
     if (result.ok) {
-      setAnalysisStatus(markedText(on))
+      setAnalysisStatus(markedText(on, result.folderExists))
     } else {
       reportAnalysis('The switch was not changed.', [result.reason], 'error')
     }
@@ -2748,6 +2894,8 @@ api.onFilesChanged(({ projectPath }) => {
     return
   }
 
+  void recheckView()
+
   void refreshWorkingTreeStatus(state.rootProjectPath)
   void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
 })
@@ -2781,6 +2929,7 @@ async function detectProjectType(projectPath) {
     const datasetsRefreshed = await refreshDatasetList(projectPath)
     await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
     if (!datasetsRefreshed) {
+      await refreshBranchList(elements.commandProjectPath.value.trim() || projectPath) // raw data or analysis must show
       await refreshWorkingTreeStatus(elements.commandProjectPath.value.trim() || projectPath)
       updateSaveButtonState()
     }
@@ -3353,6 +3502,7 @@ async function refreshBranchList(projectPath) {
     state.analysis = null
     renderMergeBranchSelect()
     renderAnalysisList()
+    renderView(null)
     setBranchStatus('Load a project to manage branches.', 'idle')
     return
   }
@@ -3376,6 +3526,8 @@ async function refreshBranchList(projectPath) {
     state.analysis = analysis
     renderMergeBranchSelect()
     renderAnalysisList()
+    // A folder that is no repository has nothing to tell apart; for any other, no answer means "cannot tell".
+    renderView(state.rootProjectClassification === 'unknown' ? null : analysis ?? { failed: true })
     elements.branchSelect.innerHTML = ''
 
     if (branchNames.length === 0) {
@@ -3399,7 +3551,7 @@ async function refreshBranchList(projectPath) {
     const currentBranch = branchSnapshot.currentBranch?.trim()
     if (currentBranch && branchNames.includes(currentBranch)) {
       if (offered.includes(currentBranch)) elements.branchSelect.value = currentBranch
-      setBranchStatus(`Current branch: ${currentBranch}`, 'success')
+      setBranchStatus(`Current branch: ${displayName(currentBranch)}`, 'success')
     } else if (branchSnapshot.detachedHead) {
       setBranchStatus('Detached HEAD detected. Choose a branch to switch.', 'error')
     } else {
@@ -3416,6 +3568,7 @@ async function refreshBranchList(projectPath) {
 
     state.analysis = null
     renderAnalysisList()
+    renderView(state.rootProjectClassification === 'unknown' ? null : { failed: true })
     elements.branchSelect.innerHTML = ''
     const fallbackOption = document.createElement('option')
     fallbackOption.value = ''
@@ -4474,6 +4627,12 @@ function setCurrentProjectHeader(projectPath, classification) {
   // Only a different project sends us Home; re-rendering the same one (e.g. Convert to subdataset) must not close Tools.
   if (projectPath !== state.headerProjectPath) {
     state.headerProjectPath = projectPath
+    // The colour and the claim belong to the project that was open; a late answer about it is dropped.
+    nextRequestToken('branches')
+    state.analysis = null
+    renderView(null)
+    elements.analysisStatus.textContent = ''
+    elements.newAnalysisName.value = 'analysis/'
     showHome()
   }
 
@@ -4503,6 +4662,7 @@ async function refreshPrismInspect(projectPath) {
     state.rootProjectPrism = null
   }
   elements.currentProjectPrismBadge.hidden = state.rootProjectPrism?.kind !== 'prism'
+  proposeAnalysisName()
   updateSaveButtonState()
 }
 

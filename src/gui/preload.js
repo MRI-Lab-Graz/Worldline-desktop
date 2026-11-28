@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
   startAnalysis: (projectPath, name) => ipcRenderer.invoke('analysis:start', projectPath, name),
   markAnalysis: (projectPath, branch, on) => ipcRenderer.invoke('analysis:mark', projectPath, branch, on),
   openAnalysis: (projectPath, branch, runId) => ipcRenderer.invoke('analysis:open', projectPath, branch, runId),
+  openRawData: (projectPath) => ipcRenderer.invoke('analysis:openRaw', projectPath),
   getNewRawData: (projectPath, runId) => ipcRenderer.invoke('analysis:getRaw', projectPath, runId),
   getLastCommit: (projectPath) => ipcRenderer.invoke('adapter:getLastCommit', projectPath),
   getWorkingTreeStatus: (projectPath) => ipcRenderer.invoke('adapter:getWorkingTreeStatus', projectPath),

@@ -333,7 +333,7 @@ for (const step of ['init', 'fetch', 'reset', 'annex']) {
         return super.run(command, args, options)
       }
     }
-    const reason = `An unfinished folder is in the way: ${p.folder}.`
+    const reason = `An unfinished folder is in the way: ${p.folder}. Delete or rename it, then choose Open again.`
     const result = await createAnalysisFolder(new DataLadAdapter({ runner: new Stopping() }), p.raw, 'analysis/a', { signal: stop.signal })
     assert.deepEqual(result, { ok: false, path: p.folder, reason })
     assert.deepEqual(await planAnalysisFolder(runner, p.raw, 'analysis/a'), { path: p.folder, state: 'occupied' })

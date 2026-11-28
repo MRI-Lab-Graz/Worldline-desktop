@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <p id="view-banner" class="view-banner" role="status" hidden></p>
     <div class="app-shell">
       <header id="app-header" class="hero card reveal reveal-1">
         <div class="hero-top">
@@ -356,6 +357,19 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
+        <div id="view-switch" class="view-switch" role="group" aria-label="What are you working on?" hidden>
+          <button id="view-raw" class="view-button" type="button">
+            <span class="view-button-title"><span aria-hidden="true">🧪</span> Raw data</span>
+            <span class="view-button-sub">What was measured</span>
+          </button>
+          <details id="view-analysis" class="view-analysis">
+            <summary id="view-analysis-button" class="view-button">
+              <span class="view-button-title"><span aria-hidden="true">📊</span> Analysis <span aria-hidden="true">▾</span></span>
+              <span id="view-analysis-name" class="view-button-sub"></span>
+            </summary>
+            <ul id="view-analysis-list" class="view-analysis-list" aria-label="Analyses"></ul>
+          </details>
+        </div>
         <div id="project-strip-about" class="project-strip-part">
           <div class="project-strip-identity">
             <span id="current-project-icon" class="project-strip-icon" aria-hidden="true">📁</span>
@@ -486,6 +500,7 @@
             </section>
           </div>
 
+          <p id="save-view" class="save-view" hidden></p>
           <button
             id="save-project"
             class="button button-save-hero"
@@ -674,7 +689,8 @@
               </div>
             </label>
             <p id="analysis-status" class="hint-inline analysis-text" role="status"></p>
-            <ul id="analysis-list" class="analysis-list" aria-label="All branches"></ul>
+            <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
+            <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
           </section>
 
           <section class="status-box" aria-labelledby="ignore-rules-title">

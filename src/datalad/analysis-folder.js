@@ -2,7 +2,7 @@
 // included) and then pointed at the server; nothing is sent and no data is fetched. Existing folders are never reused,
 // changed or deleted, and the raw data folder is only read.
 import { lstat, mkdir, readdir, realpath } from 'node:fs/promises'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { localPath } from '../gui/folder-trust.js'
 import { isCopyableRemoteUrl, isSafeRelativeSubdatasetPath } from './adapter.js'
 import {
@@ -25,7 +25,7 @@ export function analysisFolderName(projectPath, branch) {
     .replace(WINDOWS_DEVICE, '$&_')
 }
 
-const unfinished = (path) => `An unfinished folder is in the way: ${path}.`
+const unfinished = (path) => `An unfinished folder is in the way: ${path}. Delete or rename it, then choose Open again.`
 const NOT_CONNECTED = 'The raw data is not connected to its server. Send it once from the raw data folder, then try again.'
 const somethingElse = (path) => `There is already something else at ${path}. Rename or move it, then try again.`
 
@@ -77,6 +77,26 @@ export async function planAnalysisFolder(runner, projectPath, branch) {
   const path = folderPath(projectPath, branch)
   const found = await folderAt(runner, projectPath, branch, path)
   return { path, state: found === 'new' || found === 'ready' ? found : 'occupied' }
+}
+
+// The raw data folder an analysis folder was made from: {ok, path} or {ok: false, reason}. The note is only a setting
+// of the analysis folder, so it counts only if this folder is the one that raw folder has for the analysis open here.
+export async function findRawFolder(runner, folder) {
+  const dir = resolve(folder)
+  const git = lookIn(runner, dir)
+  const note = (key) => answer(git, 'config', '--local', '--get', `worldline.${key}`)
+  const refused = { ok: false, reason: 'The raw data folder of this analysis could not be found. Open it from Latest Projects or Open Project.' }
+  const raw = await note('rawfolder')
+  const branch = await currentBranch(git)
+  if (!raw || !isAbsolute(raw) || !branch || (await note('ready')) !== 'true' || !(await sameFolder(dir, folderPath(raw, branch)))) {
+    return refused
+  }
+  // The main folder of a project that is no analysis folder itself; anything that cannot be told is refused.
+  const there = lookIn(runner, raw)
+  const isMain = (await answer(there, 'rev-parse', '--show-prefix')) === ''
+  return isMain && (await there('config', '--local', '--get', 'worldline.rawfolder')).exitCode === 1
+    ? { ok: true, path: resolve(raw) }
+    : refused
 }
 
 // The server of the repository `repo`: its name, or null if it has none. Never a guess in favour of the folder itself:

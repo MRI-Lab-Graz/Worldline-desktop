@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  branchRows, branchesToOffer, displayName, markConfirmText, markedText, newAnalysisProblem, rawDataBanner
+  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
+  rawDataBanner
 } from '../src/gui/renderer/analysis-view.js'
 import { mergeBannerModel } from '../src/gui/renderer/merge-ui.js'
 
@@ -84,4 +85,89 @@ test('any other merge keeps both choices', () => {
   assert.equal(banner(snapshot('origin/analysis/a'), inFolder).rawOnly, undefined)
   assert.equal(banner(snapshot('origin/main'), info()).rawOnly, undefined)
   assert.equal(banner({ mergeInProgress: false }, inFolder).visible, false)
+})
+
+const folder = (extra = {}) => info({ current: 'analysis/a', kind: 'analysis', inAnalysisFolder: true, ...extra })
+
+test('a project without any analysis shows nothing new, and neither does nothing loaded', () => {
+  for (const i of [null, undefined, info({ analyses: [] }), info({ analyses: [], kind: 'raw', rawBranch: null })]) {
+    assert.equal(describeView(i).show, false)
+  }
+})
+
+test('raw data and an analysis are named in words, on the banner and by the Save button', () => {
+  assert.deepEqual(describeView(info()), {
+    show: true, mode: 'raw', banner: 'You are working on raw data', saveLabel: 'This save goes into the raw data.',
+    choices: ['analysis/a'], chosen: null, rawGoes: null
+  })
+  assert.deepEqual(describeView(folder()), {
+    show: true, mode: 'analysis', banner: 'You are working on analysis: analysis/a', saveLabel: 'This save goes into the analysis: analysis/a',
+    choices: ['analysis/a'], chosen: 'analysis/a', rawGoes: 'folder'
+  })
+  const idea = describeView(info({ current: 'idea', kind: 'other' }))
+  assert.equal(idea.mode, 'raw')
+  assert.equal(idea.banner, 'You are working on raw data (branch: idea)')
+})
+
+test('a raw data folder standing on an analysis never claims raw data, and Raw data switches back', () => {
+  const view = describeView(info({ current: 'analysis/a', kind: 'analysis' }))
+  assert.equal(view.mode, 'unknown')
+  assert.equal(view.chosen, null)
+  assert.equal(view.rawGoes, 'switch')
+  assert.match(view.banner, /^This is the raw data folder, but it is on an analysis: analysis\/a\./)
+  assert.doesNotMatch(view.banner, /You are working on/)
+  assert.doesNotMatch(view.saveLabel, /goes into the (raw data|analysis)/)
+})
+
+test('whatever cannot be told looks like neither, and says so with the reason', () => {
+  const cases = [
+    [info({ kind: 'unknown', analyses: [], reason: 'An analysis label could not be read.' }), null],
+    [info({ kind: 'unknown', current: null, reason: 'This folder is not on any branch. Switch back to main first.' }), 'switch'],
+    [folder({ kind: 'unknown' }), 'folder'],
+    [folder({ kind: 'raw', analyses: [], current: 'analysis/a' }), 'folder'],
+    [folder({ kind: 'other', current: 'idea' }), 'folder'],
+    [{ failed: true }, null]
+  ]
+  for (const [i, rawGoes] of cases) {
+    const view = describeView(i)
+    assert.deepEqual([view.show, view.mode, view.chosen, view.rawGoes], [true, 'unknown', null, rawGoes], JSON.stringify(i))
+    assert.match(view.banner, /cannot tell/)
+    assert.doesNotMatch(view.banner, /You are working on/)
+    assert.match(view.saveLabel, /cannot tell/)
+  }
+  assert.match(describeView(cases[0][0]).banner, /An analysis label could not be read\./)
+})
+
+test('an analysis folder on no branch says nothing about a branch', () => {
+  assert.doesNotMatch(describeView(folder({ kind: 'raw', analyses: [], current: null })).banner, /\(it is on/)
+})
+
+test('banner and Save line hide invisible characters in branch names', () => {
+  const view = describeView(folder({ current: 'analysis/\u202egpj', analyses: ['analysis/\u202egpj'] }))
+  assert.equal(view.banner, 'You are working on analysis: analysis/gpj')
+  assert.equal(view.saveLabel, 'This save goes into the analysis: analysis/gpj')
+})
+
+test('BIDS and PRISM projects get derivatives proposed, others analysis/', () => {
+  assert.equal(proposedName(info(), true), 'derivatives')
+  assert.equal(proposedName(null, true), 'derivatives')
+  assert.equal(proposedName(info(), false), 'analysis/')
+  for (const name of ['Derivatives', 'derivatives/x']) {
+    assert.equal(proposedName(info({ branches: [{ name, kind: 'analysis' }] }), true), 'analysis/')
+  }
+})
+
+test('"Marked." stays true when the analysis folder is already there', () => {
+  assert.match(markedText(true, true), /^Marked, on this computer\./)
+  assert.match(markedText(true, true), /folder already made for this analysis does not get this change/)
+  assert.doesNotMatch(markedText(true, true), /open this analysis and send/)
+})
+
+test('the open branch that is not the raw data has its switch off, with the reason', () => {
+  const rows = branchRows(info({ current: 'idea', kind: 'other' }))
+  assert.equal(row(rows, 'idea').switchState, 'disabled')
+  assert.equal(row(rows, 'idea').switchNote, 'To change this, switch to the raw data first.')
+  assert.equal(row(rows, 'analysis/a').switchNote, undefined)
+  assert.equal(row(branchRows(info({ current: 'idea', kind: 'other', rawBranch: null })), 'idea').switchNote,
+    'To change this, switch to another branch first.')
 })

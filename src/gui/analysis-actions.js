@@ -40,7 +40,25 @@ export function createAnalysisActions({ adapter, trustGate, confirm, run, lib = 
       if (typeof on !== 'boolean') {
         throw new Error('The switch must be on or off.')
       }
-      return (await inAnalysisFolder(path)) ? NOT_HERE : lib.setAnalysisMark(runner, path, { branch, on })
+      if (await inAnalysisFolder(path)) {
+        return NOT_HERE
+      }
+      const result = await lib.setAnalysisMark(runner, path, { branch, on })
+      // A folder made for this analysis earlier does not get the new mark: the page must not say otherwise.
+      return on && result.ok && (await lib.planAnalysisFolder(runner, path, branch)).state === 'ready'
+        ? { ...result, folderExists: true }
+        : result
+    },
+
+    // "Raw data" in an analysis folder. The page names no folder: it is the one this folder was made from, and it
+    // passes the same trust check as any folder that is opened.
+    async openRaw(event, path) {
+      await trustGate().require(path, { event })
+      const found = await lib.findRawFolder(runner, path)
+      if (found.ok) {
+        await trustGate().require(found.path, { event })
+      }
+      return found
     },
 
     // Opens the analysis in its own folder, making it first if need be.

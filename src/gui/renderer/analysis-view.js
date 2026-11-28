@@ -1,7 +1,8 @@
 // Pure logic behind the analysis parts of the Branches panel. DOM wiring is in app.js. Branch names come from
 // downloaded projects: untrusted.
-const ADJUSTED = /^adjusted\/(.+)\(\w+\)$/
-const underneath = (name) => ADJUSTED.exec(name)?.[1] ?? name
+import { ADJUSTED_BRANCH_PATTERN } from '../../datalad/branch-pattern.js'
+
+const underneath = (name) => ADJUSTED_BRANCH_PATTERN.exec(name)?.[1] ?? name
 
 // For showing only: no characters that hide or reorder text.
 export const displayName = (name) => String(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
@@ -9,20 +10,57 @@ export const displayName = (name) => String(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p
 export function branchRows(info) {
   const locked = Boolean(info?.inAnalysisFolder)
   return (info?.branches ?? [])
-    .filter(({ name }) => name !== 'git-annex' && !ADJUSTED.test(name))
+    .filter(({ name }) => name !== 'git-annex' && !ADJUSTED_BRANCH_PATTERN.test(name))
     .map(({ name, kind }) => {
       const open = name === info.current
       const analysis = kind === 'analysis'
       const what = kind === 'raw' ? 'Raw data' : analysis ? 'Analysis' : info.rawBranch ? 'Other branch' : 'Branch'
+      // The mark of a branch that is open cannot be switched: say what to do instead.
+      const stays = !locked && open && kind !== 'raw'
       return {
         name,
         label: displayName(name),
         what: open ? `${what}, open now` : what,
-        switchState: locked || kind === 'raw' ? 'disabled' : analysis ? 'on' : 'off',
-        action: locked ? null : analysis ? 'Open' : open ? null : 'Switch'
+        switchState: locked || stays || kind === 'raw' ? 'disabled' : analysis ? 'on' : 'off',
+        action: locked ? null : analysis ? 'Open' : open ? null : 'Switch',
+        ...(stays && { switchNote: `To change this, switch to ${info.rawBranch ? 'the raw data' : 'another branch'} first.` })
       }
     })
 }
+
+// What the card, the line at the top and the Save area say. mode: the colour of the window. 'unknown' whenever it
+// is not certain: it must never look like raw data or like an analysis. rawGoes: what the Raw data button has to do
+// ('folder': open the raw data folder, 'switch': switch this folder back; null: already there).
+export function describeView(info) {
+  const analyses = info?.analyses ?? []
+  // A project without any analysis looks as it always did.
+  if (!info || !(info.failed || info.kind === 'unknown' || info.inAnalysisFolder || analyses.length > 0)) {
+    return { show: false, mode: null, banner: '', saveLabel: '', choices: [], chosen: null, rawGoes: null }
+  }
+  const current = displayName(info.current ?? '')
+  const back = info.inAnalysisFolder ? 'folder' : info.rawBranch && info.current !== info.rawBranch ? 'switch' : null
+  const view = (mode, banner, saveLabel, rawGoes, chosen = null) =>
+    ({ show: true, mode, banner, saveLabel, choices: analyses, chosen, rawGoes })
+  const unsure = (banner) => view('unknown', banner, 'Worldline cannot tell where this save goes: read the line at the top first.', back)
+
+  if (info.failed || info.kind === 'unknown') {
+    return unsure(`Worldline cannot tell whether this is raw data or an analysis.${info.reason ? ` ${displayName(info.reason)}` : ''}`)
+  }
+  if (info.inAnalysisFolder) {
+    return info.kind === 'analysis'
+      ? view('analysis', `You are working on analysis: ${current}`, `This save goes into the analysis: ${current}`, back, info.current)
+      : unsure(`This folder was made for an analysis, but Worldline cannot tell it is on one now${current && ` (it is on ${current})`}. Choose Raw data to leave it.`)
+  }
+  if (info.kind === 'analysis') {
+    return unsure(`This is the raw data folder, but it is on an analysis: ${current}. Worldline cannot tell what is in it. Choose Raw data to switch back.`)
+  }
+  const banner = info.kind === 'other' ? `You are working on raw data (branch: ${current})` : 'You are working on raw data'
+  return view('raw', banner, 'This save goes into the raw data.', null)
+}
+
+// The name offered for a new analysis. BIDS and PRISM call that folder derivatives; one with that name only once.
+export const proposedName = (info, datasetProject) =>
+  datasetProject && !info?.branches?.some(({ name }) => /^derivatives(\/|$)/i.test(name)) ? 'derivatives' : 'analysis/'
 
 // For "Switch To Branch" and "Merge Into Current Branch". Only what is shown: the main process refuses either way.
 export function branchesToOffer(names, info) {
@@ -34,8 +72,11 @@ export const newAnalysisProblem = (name) =>
   ['', 'analysis/'].includes(name.trim()) ? 'Type a name for the analysis, for example analysis/freesurfer.' : null
 
 // Send sends the open branch only, and a mark can only be switched on a branch that is not open.
-export const markedText = (on) =>
-  on
+// folderExists: the analysis folder was made earlier, and a mark switched on here does not reach it.
+export const markedText = (on, folderExists) =>
+  on && folderExists
+    ? 'Marked, on this computer. The folder already made for this analysis does not get this change: Send my saves from there only sends what that folder has.'
+    : on
     ? 'Marked. Send my saves only sends the branch that is open: for others to see the mark, open this analysis and send from there.'
     : 'Mark removed, only on this computer: Send my saves only sends the branch that is open, so others still see this as an analysis.'
 

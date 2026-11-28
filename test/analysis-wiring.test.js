@@ -12,7 +12,7 @@ const html = read('../src/gui/renderer/index.html')
 const app = read('../src/gui/renderer/app.js')
 
 // `config` = the answer to "is this an analysis folder?": exit 0 yes, 1 no, anything else: cannot tell.
-function setup({ config = 1, state = 'new', confirmed = true, result = { ok: true, path: '/p-a', created: true }, trusted = () => true } = {}) {
+function setup({ config = 1, state = 'new', confirmed = true, result = { ok: true, path: '/p-a', created: true }, trusted = () => true, raw = { ok: true, path: '/p' } } = {}) {
   const log = []
   const gate = {
     require: async (path) => { log.push(`require ${path}`); if (!trusted(path)) throw new Error('Folder not opened: it was not trusted.') },
@@ -23,6 +23,7 @@ function setup({ config = 1, state = 'new', confirmed = true, result = { ok: tru
     startAnalysis: async (_runner, path, { name }) => { log.push(`start ${path} ${name}`); return { ok: true, branch: name } },
     setAnalysisMark: async (_runner, path, { branch, on }) => { log.push(`mark ${path} ${branch} ${on}`); return { ok: true } },
     planAnalysisFolder: async () => ({ path: '/p-a‮', state }),
+    findRawFolder: async (_runner, path) => { log.push(`find ${path}`); return raw },
     createAnalysisFolder: async (_adapter, path, branch, runOptions) => { log.push(`create ${path} ${branch} ${runOptions.signal}`); return result },
     getNewRawData: async (_adapter, path, runOptions) => { log.push(`getRaw ${path} ${runOptions.signal}`); return { ok: true, warnings: [] } }
   }
@@ -115,8 +116,79 @@ test('Get new raw data checks trust inside the run, before it fetches', async ()
   assert.ok(!untrusted.log.some((line) => line.startsWith('getRaw')))
 })
 
+test('Raw data: this folder is checked for trust, then the raw folder it was made from, never one the page names', async () => {
+  const { actions, log } = setup({ config: 0 })
+  assert.deepEqual(await actions.openRaw({}, '/p-a', '/evil'), { ok: true, path: '/p' })
+  assert.deepEqual(log, ['require /p-a', 'find /p-a', 'require /p'])
+  assert.equal(actions.openRaw.length, 2)
+  const untrusted = setup({ config: 0, trusted: (path) => path !== '/p' })
+  await assert.rejects(untrusted.actions.openRaw({}, '/p-a'), /not trusted/)
+  const lost = setup({ config: 0, raw: { ok: false, reason: 'gone' } })
+  assert.deepEqual(await lost.actions.openRaw({}, '/p-a'), { ok: false, reason: 'gone' })
+  assert.deepEqual(lost.log, ['require /p-a', 'find /p-a'])
+  assert.ok(!log.some((line) => line.startsWith('createdByApp')))
+})
+
+test('turning a mark on says when the folder for it is already there', async () => {
+  assert.deepEqual(await setup({ state: 'ready' }).actions.mark('/p', 'idea', true), { ok: true, folderExists: true })
+  assert.deepEqual(await setup({ state: 'ready' }).actions.mark('/p', 'idea', false), { ok: true })
+  assert.deepEqual(await setup().actions.mark('/p', 'idea', true), { ok: true })
+  assert.match(app, /markedText\(on, result\.folderExists\)/)
+})
+
+test('the card has the two buttons, the banner sits above every panel, and the Save area names the view', () => {
+  const body = html.slice(html.indexOf('<body>'))
+  assert.ok(body.indexOf('id="view-banner"') < body.indexOf('class="app-shell"'), 'banner must be outside every panel')
+  assert.match(html, /<p id="view-banner"[^>]*role="status"[^>]*hidden/)
+  const strip = html.slice(html.indexOf('id="project-strip"'), html.indexOf('id="running-commands"'))
+  assert.match(strip, /id="view-switch"[^>]*role="group"[^>]*hidden/)
+  assert.match(strip, /id="view-raw"[\s\S]*?🧪[\s\S]*?Raw data[\s\S]*?What was measured/)
+  assert.match(strip, /<details id="view-analysis"[\s\S]*?<summary id="view-analysis-button"[\s\S]*?📊[\s\S]*?Analysis[\s\S]*?<\/summary>[\s\S]*?id="view-analysis-list"/)
+  assert.ok(html.indexOf('id="save-view"') < html.indexOf('id="save-project"'))
+  assert.match(html, /<h4 id="analysis-list-heading"[^>]*>Branches<\/h4>\s*<ul id="analysis-list"[^>]*aria-labelledby="analysis-list-heading"/)
+})
+
+test('the view is drawn from describeView, as text, and cleared when another project is opened', () => {
+  const render = app.slice(app.indexOf('function renderView'))
+  const body = render.slice(0, render.indexOf('\n}\n'))
+  assert.match(body, /describeView\(info\)/)
+  assert.match(body, /document\.body\.dataset\.view = view\.mode/)
+  assert.match(body, /delete document\.body\.dataset\.view/)
+  assert.doesNotMatch(body, /innerHTML/)
+  const header = app.slice(app.indexOf('function setCurrentProjectHeader'))
+  assert.match(header.slice(0, header.indexOf('\n}\n')), /projectPath !== state\.headerProjectPath[\s\S]*?nextRequestToken\('branches'\)[\s\S]*?renderView\(null\)/)
+  const refresh = app.slice(app.indexOf('async function refreshBranchList'))
+  assert.match(refresh.slice(0, refresh.indexOf('\n}\n')), /renderView\([^\n]*failed: true/)
+  // A branch switched outside the app must not leave the old claim standing.
+  assert.match(app, /window\.addEventListener\('focus', \(\) => void recheckView\(\)\)/)
+  assert.match(app.slice(app.indexOf('api.onFilesChanged')).slice(0, 600), /recheckView\(\)/)
+})
+
+test('the view is still drawn when the list of nested datasets fails', () => {
+  assert.match(app, /if \(!datasetsRefreshed\) \{\s*await refreshBranchList\(/)
+})
+
+test('the pull-down closes with Escape and when the keyboard leaves it', () => {
+  assert.match(app, /viewAnalysis\.addEventListener\('keydown'[\s\S]{0,200}'Escape'[\s\S]{0,200}viewAnalysisButton\.focus\(\)/)
+  assert.match(app, /viewAnalysis\.addEventListener\('focusout'/)
+})
+
+test('while one change of view runs, the buttons show it: a second click is not silently lost', () => {
+  const fn = app.slice(app.indexOf('async function changeView'))
+  const body = fn.slice(0, fn.indexOf('\n}\n'))
+  assert.match(body, /setAttribute\('aria-busy', 'true'\)[\s\S]*finally[\s\S]*removeAttribute\('aria-busy'\)/)
+  assert.match(read('../src/gui/renderer/styles.css'), /\.view-switch\[aria-busy='true'\] \{[^}]*cursor: progress/)
+})
+
+test('keyboard focus is kept after Switch, and names are shown clean', () => {
+  const fn = app.slice(app.indexOf('async function switchToBranch'))
+  const body = fn.slice(0, fn.indexOf('\n}\n'))
+  assert.match(body, /Switched to \$\{displayName\(branchName\)\}/)
+  assert.match(body, /\.focus\(\)/)
+})
+
 test('every analysis channel is for an authorized folder only', () => {
-  for (const name of ['info', 'start', 'mark', 'open', 'getRaw']) {
+  for (const name of ['info', 'start', 'mark', 'open', 'openRaw', 'getRaw']) {
     const at = main.indexOf(`handle('analysis:${name}'`)
     assert.ok(at !== -1, `analysis:${name} is missing`)
     const body = main.slice(at, main.indexOf('\n})\n', at))
@@ -126,7 +198,7 @@ test('every analysis channel is for an authorized folder only', () => {
 })
 
 test('the page gets one named function per channel', () => {
-  for (const [name, channel] of [['analysisInfo', 'info'], ['startAnalysis', 'start'], ['markAnalysis', 'mark'], ['openAnalysis', 'open'], ['getNewRawData', 'getRaw']]) {
+  for (const [name, channel] of [['analysisInfo', 'info'], ['startAnalysis', 'start'], ['markAnalysis', 'mark'], ['openAnalysis', 'open'], ['openRawData', 'openRaw'], ['getNewRawData', 'getRaw']]) {
     assert.match(preload, new RegExp(`${name}: \\([^)]*\\) => ipcRenderer\\.invoke\\('analysis:${channel}'`))
     assert.match(app, new RegExp(`api\\.${name}\\(`), `app.js never calls ${name}`)
   }

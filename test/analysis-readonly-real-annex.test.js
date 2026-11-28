@@ -526,3 +526,14 @@ test('adjusted subjects with something new are still found', async () => {
   r.subjects[2].git('commit', '-q', '--amend', '--allow-empty', '-m', 'not the adjusted commit')
   assert.deepEqual(await r.violations(), ['sub-é 0', 'sub-é 1', 'sub-é 2'])
 })
+
+test('files the computer drops into an empty subject folder do not block saving', async () => {
+  const r = await analysisFolder()
+  await rm(r.sub.dir, { recursive: true, force: true })
+  await mkdir(r.sub.dir)
+  for (const name of ['.DS_Store', 'Thumbs.db', 'desktop.ini']) await put(r.dir, `sub-01/${name}`)
+  await r.passes('save')
+  assert.deepEqual(await r.violations(), [])
+  await put(r.dir, 'sub-01/result.txt')
+  await r.kept(['sub-01'], 'save')
+})

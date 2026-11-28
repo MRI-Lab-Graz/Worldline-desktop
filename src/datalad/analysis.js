@@ -3,6 +3,7 @@
 import { lstat, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path'
+import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 import { isBidsProject, isPrismProject } from './prism-gate.js'
 
@@ -683,7 +684,8 @@ async function leftAlone(runner, dir, recorded, depth = 0) {
   return true
 }
 
-const isEmptyFolder = (dir) => readdir(dir).then((found) => found.length === 0, () => false)
+// Empty apart from the files macOS and Windows drop everywhere.
+const isEmptyFolder = (dir) => readdir(dir).then((found) => found.every((name) => IGNORED_FILE_NAMES.has(name)), () => false)
 
 // Windows: a nested dataset sits on an adjusted branch, one commit of git-annex's own above the version recorded for
 // it. Plumbing only: `git log` could run programs named in the dataset's settings.

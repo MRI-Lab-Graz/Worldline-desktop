@@ -1,6 +1,6 @@
 const IGNORED_DIR_NAMES = ['.git', '.datalad', '.github', 'node_modules']
 
-const IGNORED_FILE_NAMES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
+export const IGNORED_FILE_NAMES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 
 const IGNORED_FILE_PATTERNS = [/^~\$/, /\.tmp$/, /\.swp$/]
 

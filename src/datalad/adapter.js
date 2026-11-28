@@ -48,7 +48,10 @@ async function updateSources(git) {
       return none('Multiple siblings, please specify from which to update.')
     }
     const upstream = await git('rev-parse', '--verify', '-q', '--symbolic-full-name', '--end-of-options', `${branch}@{upstream}`)
-    target = upstream.failed ? null : upstream.stdout.trim()
+    if (upstream.failed) {
+      return none(`Could not determine update target: the branch "${branch}" is not set to take from any branch of ${remote}.`)
+    }
+    target = upstream.stdout.trim()
   }
 
   const annex = !(await git('config', '--get', 'annex.uuid')).failed

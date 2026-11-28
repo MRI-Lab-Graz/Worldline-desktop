@@ -304,11 +304,27 @@ test('the way back to the raw data stays open when something else cannot be told
   await allowed(r, 'switchBranch', { branchName: 'main' })
 })
 
-test('no way back is offered to a raw data branch that holds analysis work', async () => {
+test('going back to a raw data branch that already holds analysis work stays possible, since it adds nothing', async () => {
   const r = await withAnalysis()
+  r.git('branch', 'feature')
+  r.git('branch', 'adjusted/main(unlocked)')
   r.git('merge', '-q', '--no-edit', 'analysis/a')
-  r.git('checkout', '-q', '--detach', 'HEAD~1')
-  await refused(r, 'switchBranch', { branchName: 'main' }, 'ANALYSIS_UNKNOWN')
+  const hash = r.git('rev-parse', 'HEAD')
+  r.git('checkout', '-q', 'feature') // what is checked out is known
+  for (const [commandName, request] of [
+    ['merge', { branchName: 'main' }],
+    ['createBranchAt', { branchName: 'x', startPoint: hash }],
+    ['restoreFileFromCommit', { commitHash: hash, paths: ['result.txt'] }],
+    ['switchBranch', { branchName: hash }],
+    ['switchBranch', { branchName: 'refs/heads/main' }]
+  ]) {
+    await refused(r, commandName, request, 'ANALYSIS_UNKNOWN')
+  }
+  await allowed(r, 'switchBranch', { branchName: 'main' })
+  r.git('checkout', '-q', '--detach', 'feature') // and also when it is not
+  await allowed(r, 'switchBranch', { branchName: 'main' })
+  r.git('checkout', '-q', 'feature')
+  await allowed(r, 'switchBranch', { branchName: 'adjusted/main(unlocked)' })
 })
 
 test('an unreadable label refuses even though no analysis is listed', async () => {
@@ -336,7 +352,7 @@ test('an analysis named as the raw data branch does not hide its own history', a
   r.git('update-ref', 'refs/remotes/origin/analysis/a', 'analysis/a')
   r.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/analysis/a')
   await refused(r, 'merge', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
-  await refused(r, 'switchBranch', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
+  await allowed(r, 'switchBranch', { branchName: 'analysis/a' }) // it is taken for the raw data branch
 })
 
 // Someone merged an analysis outside the app: leaving the raw branch's history out would now let everything through.
@@ -358,6 +374,20 @@ test('once the raw data holds analysis work, nothing more is brought in and the 
     assert.match(result.userError.message, /The raw data already holds analysis work/)
   }
   assert.equal(await hasAnalysisHistory(runner, r.dir, 'refs/heads/main', 'main'), true)
+})
+
+test('the raw data’s own history is read once per command, however much is brought in', async () => {
+  const r = await withAnalysis()
+  for (const name of ['one', 'two']) {
+    r.git('checkout', '-q', '-b', name, 'main')
+    await r.commit(`${name}.txt`, `${name}\n`)
+  }
+  r.git('checkout', '-q', 'main')
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'one', 'two')
+  let logs = 0
+  const counting = { run: (command, args, options) => { if (args.includes('log')) logs += 1; return runner.run(command, args, options) } }
+  assert.equal(await analysisRefusal(counting, 'finishMerge', { projectPath: r.dir }), null)
+  assert.equal(logs, 3) // the raw branch once, then each of the two
 })
 
 for (const [head, what] of [['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']]) {
@@ -547,6 +577,39 @@ test('Stop between fetching and merging is reported as stopped, and nothing is m
   const result = await new DataLadAdapter({ runner: stopping }).runCommand('update', { projectPath: r.dir }, { signal: stop.signal })
   assert.equal(result.userError?.code, 'CANCELLED', result.stderr)
   assert.equal(r.git('rev-parse', 'HEAD'), head)
+})
+
+test('Get updates says so when, with several servers, the branch names no branch to take from', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  await r.send('main', 'theirs.txt')
+  r.git('remote', 'add', 'second', r.server)
+  r.git('config', 'branch.main.remote', 'origin')
+  const head = r.git('rev-parse', 'HEAD')
+  const result = await r.run('update')
+  assert.equal(result.ok, false, 'reported as received although nothing was merged')
+  assert.match(result.stderr, /Could not determine update target/)
+  assert.equal(r.git('rev-parse', 'HEAD'), head)
+
+  r.git('config', 'branch.main.merge', 'refs/heads/main')
+  await allowed(r, 'update')
+  assert.equal(await readFile(join(r.dir, 'theirs.txt'), 'utf8'), 'theirs.txt\n')
+})
+
+// `datalad update --merge` runs `git annex merge`, which takes "synced/<branch>" of this folder too: kept as it was.
+test('Get updates takes saves waiting in the synced branch of this folder, as DataLad does', { skip: noAnnex }, async () => {
+  const results = []
+  for (const how of ['datalad', 'app']) {
+    const r = await withServer({ annex: true })
+    const branch = r.git('branch', '--show-current')
+    r.git('checkout', '-q', '-b', 'waiting', 'main')
+    await r.commit('waiting.txt', 'waiting\n')
+    r.git('checkout', '-q', branch)
+    r.git('branch', 'synced/main', 'waiting')
+    if (how === 'app') await allowed(r, 'update')
+    else execFileSync('datalad', ['-C', r.dir, 'update', '--merge'], { stdio: 'pipe' })
+    results.push(r.git('ls-tree', '--name-only', 'main').includes('waiting.txt'))
+  }
+  assert.deepEqual(results, [true, true])
 })
 
 test('Get updates in an analysis brings that analysis', { skip: noDatalad }, async () => {

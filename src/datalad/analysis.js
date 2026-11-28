@@ -222,21 +222,16 @@ async function touchesLabel(git, ...revisions) {
   return log.failed || log.stdout.trim() !== ''
 }
 
-// Someone merged an analysis outside the app: leaving the raw history out of the check would then let it all through.
-async function rawHoldsAnalysis(git, rawBranch) {
-  const raw = await rawRef(git, rawBranch)
-  return raw !== null && touchesLabel(git, raw)
-}
+// What `ref` adds to the raw data that touched a label.
+const addsLabel = (git, ref, raw) => touchesLabel(git, ref, ...(raw ? [`^${raw}`] : []))
 
 // The history guard: results never reach the raw data, whatever the branch is called now and whether it is
-// still marked. History is what counts: a commit outside the raw branch that touched a label.
+// still marked. History is what counts: a commit outside the raw branch that touched a label. And once the raw
+// branch holds one itself (merged outside the app), leaving its history out would let everything through.
 export async function hasAnalysisHistory(runner, repo, ref, rawBranch) {
   const git = gitIn(runner, repo)
   const raw = await rawRef(git, rawBranch)
-  if (!raw) {
-    return touchesLabel(git, ref)
-  }
-  return (await touchesLabel(git, raw)) || touchesLabel(git, ref, `^${raw}`)
+  return (raw !== null && await touchesLabel(git, raw)) || addsLabel(git, ref, raw)
 }
 
 const INTO_RAW = { code: 'ANALYSIS_INTO_RAW', message: 'This holds analysis results. They never go into the raw data. Open the analysis instead.' }
@@ -300,11 +295,10 @@ async function targets(git, name, { checkout }) {
     : remotes.stdout.split(/\r?\n/).filter((ref) => ref.endsWith(`/${name}`)).map((ref) => ({ ref, name: ref }))
 }
 
-// Even when the rest cannot be told, the person can go back to the raw data branch itself.
-async function leadsBackToRaw(runner, repo, branchName, rawBranch) {
-  return Boolean(rawBranch) && baseBranch(branchName) === rawBranch &&
-    await isLocalBranch(gitIn(runner, repo), branchName) &&
-    !(await hasAnalysisHistory(runner, repo, `refs/heads/${branchName}`, rawBranch))
+// Going back to the raw data adds nothing to it, so it stays possible when the rest cannot be told and when the
+// raw data already holds analysis work.
+async function leadsBackToRaw(git, branchName, rawBranch) {
+  return Boolean(rawBranch) && baseBranch(branchName) === rawBranch && isLocalBranch(git, branchName)
 }
 
 // The single gate every command of the app passes: null to go ahead, else {code, message}.
@@ -326,9 +320,11 @@ export async function analysisRefusal(runner, commandName, request) {
   }
 
   const info = await analysisInfo(runner, repo)
+  if (commandName === 'switchBranch' && await leadsBackToRaw(git, request.branchName, info.rawBranch)) {
+    return null
+  }
   if (info.kind === 'unknown') {
-    const back = commandName === 'switchBranch' && await leadsBackToRaw(runner, repo, request.branchName, info.rawBranch)
-    return back ? null : cannotTell(info.reason)
+    return cannotTell(info.reason)
   }
   if (picking && info.analyses.length > 0) {
     return cannotTell('A cherry-pick or revert is unfinished in this folder.')
@@ -336,7 +332,8 @@ export async function analysisRefusal(runner, commandName, request) {
   if (info.kind === 'analysis' || (concludes && incoming?.length === 0)) {
     return null
   }
-  if (await rawHoldsAnalysis(git, info.rawBranch)) {
+  const raw = await rawRef(git, info.rawBranch)
+  if (raw && await touchesLabel(git, raw)) {
     return cannotTell('The raw data already holds analysis work.')
   }
 
@@ -357,7 +354,7 @@ export async function analysisRefusal(runner, commandName, request) {
   const analyses = new Set(info.analyses.map((name) => name.toLowerCase()))
   for (const { ref, name } of incoming) {
     const branch = /^refs\/(?:heads|remotes\/[^/]+)\/(.+)$/.exec(name ?? '')?.[1]
-    if ((branch && analyses.has(baseBranch(branch).toLowerCase())) || await hasAnalysisHistory(runner, repo, ref, info.rawBranch)) {
+    if ((branch && analyses.has(baseBranch(branch).toLowerCase())) || await addsLabel(git, ref, raw)) {
       return INTO_RAW
     }
   }

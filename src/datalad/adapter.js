@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal } from './analysis.js'
+import { analysisRefusal, keepsDerivativesOut } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -364,10 +364,14 @@ export class DataLadAdapter {
       return []
     }
 
-    const candidates = entries
+    let candidates = entries
       .filter((entry) => entry.isDirectory() && !registered.has(entry.name))
       .filter((entry) => BIDS_SUBJECT_DIR_PATTERN.test(entry.name) || BIDS_TOP_LEVEL_DIR_NAMES.includes(entry.name))
       .map((entry) => entry.name)
+    // Results do not become part of the raw data by preparing it.
+    if (candidates.some((name) => name.toLowerCase() === 'derivatives') && await keepsDerivativesOut(this.runner, projectPath)) {
+      candidates = candidates.filter((name) => name.toLowerCase() !== 'derivatives')
+    }
     if (!onlyNew) return candidates
     // Nesting is decided once per project: a flat one (subjects saved as ordinary folders, none nested) stays flat.
     if (![...registered].some((name) => name.startsWith('sub-'))) {

@@ -777,3 +777,32 @@ test('Get updates on an adjusted branch keeps own saves and brings ordinary chan
   }
   assert.equal(r.git('branch', '--show-current'), 'adjusted/main(unlocked)')
 })
+
+// Windows and macOS keep "Main" and "main" in one file, so git-annex would copy this into the raw data.
+test('an adjusted form of the raw data spelled in another case, with analysis commits, is not switched to', async () => {
+  const r = await withAnalysis()
+  r.git('branch', 'adjusted/Main(unlocked)', 'analysis/a')
+  r.git('checkout', '-q', 'analysis/a')
+  await refused(r, 'switchBranch', { branchName: 'adjusted/Main(unlocked)' })
+})
+
+// git-annex copies commits of an adjusted branch into the branch underneath.
+for (const adjusted of ['adjusted/main(unlocked)', 'adjusted/Main(unlocked)']) {
+  test(`no Save or Run while ${adjusted} already holds analysis work the raw data does not`, async () => {
+    const r = await withAnalysis()
+    r.git('branch', adjusted, 'analysis/a')
+    r.git('checkout', '-q', adjusted)
+    await writeFile(join(r.dir, 'more.txt'), 'more\n')
+    await refused(r, 'save', { message: 'x' })
+    await refused(r, 'run', { message: 'x', command: 'echo x' })
+  })
+}
+
+test('Save and Run are not held up on an adjusted branch that adds no analysis work', async () => {
+  const r = await withAnalysis()
+  r.git('checkout', '-q', '-b', 'adjusted/main(unlocked)')
+  await r.commit('adjusted.txt', 'adjusted\n')
+  for (const commandName of ['save', 'run']) {
+    assert.equal(await analysisRefusal(runner, commandName, { projectPath: r.dir, message: 'x', command: 'echo x' }), null)
+  }
+})

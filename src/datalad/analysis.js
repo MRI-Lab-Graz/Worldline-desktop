@@ -1,9 +1,10 @@
 // Raw data and analyses, kept apart. Labels and branch names come from downloaded repositories: untrusted.
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
+import { isBidsProject, isPrismProject } from './prism-gate.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
 export const LABEL_MAX_BYTES = 4096
@@ -338,18 +339,192 @@ async function targets(git, name, { checkout }) {
 
 // The raw data branch itself, or git-annex's adjusted form of it.
 async function isRawData(git, branchName, rawBranch) {
-  return Boolean(rawBranch) && baseBranch(branchName) === rawBranch && isLocalBranch(git, branchName)
+  return Boolean(rawBranch) && sameName(baseBranch(branchName.toLowerCase()), rawBranch) && isLocalBranch(git, branchName)
+}
+
+// Standing on git-annex's adjusted form of the raw data: whatever it holds beyond the raw branch is copied into it
+// by the next save, so analysis work waiting there stops every command that commits.
+async function waitingOnAdjusted(runner, repo) {
+  const git = gitIn(runner, repo)
+  const head = await git('symbolic-ref', '-q', 'HEAD')
+  if (head.failed) {
+    // exit 1: no branch checked out; 128: not a repository, so nothing can be committed
+    return head.exitCode === 1 || head.exitCode === 128 ? null : cannotTell('The branches of this folder could not be read.')
+  }
+  const ref = head.stdout.trim()
+  const base = ADJUSTED_BRANCH_PATTERN.exec(ref.replace(/^refs\/heads\//, '').toLowerCase())?.[1]
+  const raw = base && await findRawBranch(runner, repo)
+  return raw && sameName(base, raw) && await addsLabel(git, ref, await rawRef(git, raw)) ? INTO_RAW : null
+}
+
+// BIDS and PRISM projects with an analysis keep derivatives/ out of the raw data.
+
+const DERIVATIVES = { code: 'DERIVATIVES_IN_RAW', message: 'derivatives/ does not belong in the raw data. Make results in an analysis.' }
+const MAX_NESTED_DEPTH = 8
+const isDatasetProject = async (repo) => (await isBidsProject(repo)) || isPrismProject(repo)
+// Any case, and without the trailing dots and spaces that Windows drops.
+const inDerivatives = (path) => path.split('/')[0].replace(/[. ]+$/, '').toLowerCase() === 'derivatives'
+const slashed = (path) => path.replaceAll('\\', '/')
+
+// Is derivatives/ to be left out when this project is prepared or nested?
+export async function keepsDerivativesOut(runner, repo) {
+  if (!(await isDatasetProject(repo))) {
+    return false
+  }
+  const info = await analysisInfo(runner, repo)
+  return info.analyses.length > 0 && info.kind !== 'analysis'
+}
+
+// The repository `folder` is in, then every repository around that one, each with where the first one lies inside it.
+// prefix: where `folder` lies in the first. No levels: not in a repository. null: cannot tell.
+async function repositoriesAround(runner, folder) {
+  const look = (dir) => runner.run('git', ['-C', dir, 'rev-parse', '--show-toplevel', '--show-prefix'], { timeoutMs: GIT_TIMEOUT_MS })
+  const levels = []
+  let prefix = ''
+  let inner = ''
+  for (let dir = folder; ;) {
+    const found = await look(dir)
+    if (found.failed) {
+      return found.exitCode === 128 ? { levels, prefix } : null
+    }
+    const [root = '', below = ''] = found.stdout.split(/\r?\n/)
+    if (!root) {
+      return { levels, prefix }
+    }
+    if (levels.length === 0) {
+      prefix = below
+    } else {
+      inner = posix.join(below, basename(levels.at(-1).root), inner)
+    }
+    levels.push({ root, inner })
+    if (dirname(root) === root) {
+      return { levels, prefix }
+    }
+    dir = dirname(root)
+  }
+}
+
+// Whether saving `selected` (paths from the top of `repo`; null: everything) adds or changes a file among those git
+// lists for `pathspec`. Removals do not count. null: cannot tell.
+async function savesChanges(runner, repo, selected, pathspec, depth = 0) {
+  const status = await runner.run('git', ['--no-literal-pathspecs', '-C', repo, 'status', '--porcelain=v2', '-z', '--no-renames',
+    '--untracked-files=all', '--ignore-submodules=none', ...(pathspec ? ['--', pathspec] : [])], { timeoutMs: WRITE_TIMEOUT_MS })
+  if (status.failed) {
+    return null
+  }
+  const covered = (path) => !selected || selected.some((chosen) => {
+    const [a, b] = [chosen.toLowerCase(), path.toLowerCase()]
+    return a === '.' || a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
+  })
+  for (const entry of status.stdout.split('\0').filter(Boolean)) {
+    const fields = entry.split(' ')
+    if (fields[0] === '?') {
+      if (covered(entry.slice(2).replace(/\/$/, ''))) {
+        return true
+      }
+      continue
+    }
+    // "1 XY sub mHead mIndex mTree hHead hIndex path", or "u XY sub m1 m2 m3 mTree h1 h2 h3 path" for a conflict
+    const plain = fields[0] === '1'
+    const path = fields.slice(plain ? 8 : 10).join(' ')
+    const mode = fields[plain ? 5 : 6]
+    if (mode === '000000' || !covered(path)) {
+      continue
+    }
+    // A nested dataset that was there before counts by what is new inside it.
+    const nested = plain && mode === '160000' && fields[3] === '160000'
+    const inside = nested ? await nestedChanges(runner, join(repo, path), fields[6], depth + 1) : true
+    if (inside !== false) {
+      return inside
+    }
+  }
+  return false
+}
+
+// The same for a whole nested dataset, against the commit the project has recorded for it.
+async function nestedChanges(runner, dir, recorded, depth) {
+  if (depth > MAX_NESTED_DEPTH || !(await lstat(join(dir, '.git')).catch(() => null))) {
+    return null
+  }
+  const git = gitIn(runner, dir)
+  const head = await git('symbolic-ref', '-q', 'HEAD')
+  // Windows: the project records the branch underneath git-annex's adjusted one.
+  // ponytail: a commit made on the adjusted branch by hand and not yet copied down is not seen; Send checks again.
+  const base = ADJUSTED_BRANCH_PATTERN.exec(head.stdout.trim().replace(/^refs\/heads\//, ''))?.[1]
+  const added = await git('diff', '--name-only', '--no-renames', '--diff-filter=d', '--ignore-submodules=none',
+    '--end-of-options', recorded, base ? `refs/heads/${base}` : 'HEAD', '--')
+  if (added.failed) {
+    return null
+  }
+  return added.stdout.trim() !== '' ? true : savesChanges(runner, dir, null, null, depth)
+}
+
+// What a command would put under derivatives/, judged in every repository it happens in or inside of.
+async function derivativesRefusal(runner, commandName, request) {
+  const named = {
+    run: () => ['.', ...(request.outputs ?? [])], // '.': it commits whatever it changes where it runs
+    createSubdataset: () => [request.relativePath],
+    nestSubdataset: () => [request.relativePath],
+    nestSubdatasets: () => request.relativePaths
+  }[commandName]?.()
+  if (!named && commandName !== 'save') {
+    return null
+  }
+  const around = await repositoriesAround(runner, request.projectPath)
+  if (!around) {
+    return cannotTell('The folder could not be read.')
+  }
+  const { levels, prefix } = around
+  const fromTop = (path) => posix.join(prefix, slashed(path))
+  const given = request.paths ?? []
+  // An absolute path or one leading out cannot be placed: then everything is judged.
+  const placed = given.length > 0 && !given.some(isAbsolute) ? given.map((path) => fromTop(path).replace(/\/$/, '')) : null
+  const selected = placed?.some((path) => path.split('/')[0] === '..') ? null : placed
+
+  for (const { root, inner } of levels) {
+    if (!(await isDatasetProject(root))) {
+      continue
+    }
+    let adds = false
+    if (named) {
+      adds = named.some((path) => inDerivatives(posix.join(inner, fromTop(path))))
+    } else if (inner === '') {
+      adds = await savesChanges(runner, root, selected, ':(top,icase)derivatives')
+    } else if (inDerivatives(inner)) {
+      adds = await savesChanges(runner, levels[0].root, selected, null)
+    }
+    if (adds === false) {
+      continue
+    }
+    const info = await analysisInfo(runner, root)
+    if (info.kind === 'unknown') {
+      return cannotTell(info.reason)
+    }
+    if (info.kind !== 'analysis' && info.analyses.length > 0) {
+      return adds ? DERIVATIVES : cannotTell('The changed files could not be read.')
+    }
+  }
+  return null
 }
 
 // The single gate every command of the app passes: null to go ahead, else {code, message}.
 // For 'update' the adapter says what would be merged: request.incoming, as [{ref: commit id, name: full refname}].
 export async function analysisRefusal(runner, commandName, request) {
+  return (await historyRefusal(runner, commandName, request)) ?? derivativesRefusal(runner, commandName, request)
+}
+
+// Whether the command would carry analysis history into the raw data.
+async function historyRefusal(runner, commandName, request) {
   if (!GUARDED.has(commandName)) {
     return null
   }
   const repo = request.projectPath
   const git = gitIn(runner, repo)
   const concludes = CONCLUDES_MERGE.has(commandName) || commandName === 'finishMerge'
+  const waiting = concludes ? await waitingOnAdjusted(runner, repo) : null
+  if (waiting) {
+    return waiting
+  }
   const open = concludes || LEAVES_BRANCH.has(commandName) ? await unfinished(git, repo) : null
   let incoming = concludes ? open.heads : undefined
   const picking = open !== null && open.picks?.length !== 0
@@ -549,7 +724,14 @@ async function rebasing(git, repo) {
       throw error
     })
     for (const dir of [main, ...linked.map((name) => join(main, 'worktrees', name))]) {
-      if ((await readdir(dir)).some((name) => name === 'rebase-merge' || name === 'rebase-apply')) {
+      // A stray file here (macOS "._" files on other drives) is not a folder of the project.
+      const names = await readdir(dir).catch((error) => {
+        if (error.code === 'ENOTDIR') {
+          return []
+        }
+        throw error
+      })
+      if (names.some((name) => name === 'rebase-merge' || name === 'rebase-apply')) {
         return true
       }
     }

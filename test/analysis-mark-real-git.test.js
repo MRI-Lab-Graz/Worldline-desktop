@@ -472,3 +472,12 @@ for (const adjusted of [false, true]) {
     assert.equal((await analysisInfo(runner, dir)).kind, 'analysis')
   })
 }
+
+// macOS leaves "._name" files on drives that are not its own.
+test('a stray file among the other folders of the project does not stand in the way of marking', async () => {
+  const r = await makeRepo()
+  r.git('branch', 'side')
+  await mkdir(join(r.dir, '.git', 'worktrees'), { recursive: true })
+  await writeFile(join(r.dir, '.git', 'worktrees', '._side'), 'stray')
+  assert.deepEqual(await r.mark('side'), { ok: true })
+})

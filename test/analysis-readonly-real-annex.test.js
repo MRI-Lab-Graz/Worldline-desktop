@@ -747,3 +747,25 @@ test('on an adjusted branch (Windows) a merge of the own copy can be finished', 
   r.stage(other, 'big.dat')
   await r.kept(['big.dat'], 'finishMerge')
 })
+
+// "Create project" on a folder that is already there turns it into a repository of its own.
+test('a folder inside a project with analyses is not turned into a project of its own', async () => {
+  const r = await analysisFolder()
+  await put(r.dir, 'results/deep/r.txt')
+  const inside = async (path) => assert.equal(
+    (await analysisRefusal(runner, 'createProject', { targetPath: join(r.dir, path) }))?.code, 'INSIDE_PROJECT_WITH_ANALYSES', path)
+  for (const branch of ['analysis/a', 'main']) {
+    if (branch === 'main') r.git('checkout', '-qf', 'main')
+    for (const path of ['code', 'sub-01', 'sub-01/anat']) await inside(path)
+  }
+  const result = await new DataLadAdapter({ runner }).runCommand('createProject', { targetPath: join(r.dir, 'code'), force: true })
+  assert.equal(result.userError?.code, 'INSIDE_PROJECT_WITH_ANALYSES', result.stderr)
+  await assert.rejects(access(join(r.dir, 'code', '.git')))
+  // The project itself, a folder that is not there yet, and a project without analyses stay as they were.
+  for (const targetPath of [r.dir, join(r.dir, 'new'), join(tmpdir(), 'dlad-ro-nowhere')]) {
+    assert.equal(await analysisRefusal(runner, 'createProject', { targetPath }), null, targetPath)
+  }
+  const plain = await init(await mkdtemp(join(tmpdir(), 'dlad-ro-plain-')))
+  await plain.commit('code/a.py')
+  assert.equal(await analysisRefusal(runner, 'createProject', { targetPath: join(plain.dir, 'code') }), null)
+})

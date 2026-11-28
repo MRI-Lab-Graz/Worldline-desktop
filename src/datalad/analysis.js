@@ -1105,11 +1105,34 @@ async function readOnlyRefusal(runner, commandName, request) {
   return null
 }
 
+// "Create project" on a folder that is there already (`create --force`) makes it a repository of its own: not inside a
+// project with analyses, where that would take raw or result files out of the project.
+async function nestedProjectRefusal(runner, commandName, { targetPath }) {
+  if (commandName !== 'createProject' || !(await lstat(targetPath).catch(() => null))) {
+    return null
+  }
+  const around = await repositoriesAround(runner, targetPath)
+  if (!around) {
+    return cannotTell('The folder could not be read.')
+  }
+  for (const [depth, { root }] of around.levels.entries()) {
+    if (depth === 0 && around.prefix === '') {
+      continue // the folder's own repository: nothing is inside it yet
+    }
+    const info = await analysisInfo(runner, root)
+    if (info.analyses.length > 0 || info.kind === 'unknown') {
+      return { code: 'INSIDE_PROJECT_WITH_ANALYSES', message: 'This folder is part of a project that has analyses, so it cannot become a project of its own.' }
+    }
+  }
+  return null
+}
+
 // The single gate every command of the app passes: null to go ahead, else {code, message}.
 // For 'update' the adapter says what would be merged: request.incoming, as [{ref: commit id, name: full refname}].
 export async function analysisRefusal(runner, commandName, request) {
   return (await historyRefusal(runner, commandName, request)) ??
     (await readOnlyRefusal(runner, commandName, request)) ??
+    (await nestedProjectRefusal(runner, commandName, request)) ??
     derivativesRefusal(runner, commandName, request)
 }
 

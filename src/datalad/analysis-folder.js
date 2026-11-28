@@ -7,7 +7,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { isCopyableRemoteUrl, isSafeRelativeSubdatasetPath } from './adapter.js'
 import {
   LABEL_FILE, analysisInfo, analysisRefusal, bringsAnalysisWork, findRawBranch, isAdjustedCommitOn, isAnalysisBranchName,
-  isEmptyFolder, listed, parseLabel, readjust
+  isEmptyFolder, leftFromRaw, listed, parseLabel, readjust
 } from './analysis.js'
 import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
@@ -455,7 +455,7 @@ async function moveNested({ runner, runOptions }, dir, recorded) {
   // A plain fast-forward. git-annex does it on its adjusted branch, where git itself cannot.
   const args = adjusted
     ? [...NO_RECURSE, 'annex', 'merge', recorded]
-    : head ? [...NO_RECURSE, 'merge', '-q', '--ff-only', recorded] : ['checkout', '-q', '--detach', recorded]
+    : head ? [...NO_RECURSE, 'merge', '-q', '--ff-only', recorded] : [...NO_RECURSE, 'checkout', '-q', '--detach', recorded]
   const moved = await git(...args)
   return !moved.failed && (await answer(git, 'rev-parse', adjusted ? `refs/heads/${adjusted}` : 'HEAD')) === recorded ? 'ok' : 'left'
 }
@@ -468,7 +468,14 @@ async function updateNested(copy, { target, source, url, only, before, prefix = 
   const git = lookIn(runner, target)
   const earlier = before === null ? '' : before ? await answer(git, 'ls-tree', '-r', '-z', '--full-tree', before) : null
   const old = earlier === null ? null : new Map(gitlinks(earlier).map((link) => [link.path, link.recorded]))
-  for (const { path, recorded } of gitlinks(await run(target, ['ls-files', '-s', '-z']))) {
+  const links = gitlinks(await run(target, ['ls-files', '-s', '-z']))
+  // Inside a subject; the project's own are looked up in all of the raw data's history.
+  for (const path of depth > 0 && old ? old.keys() : []) {
+    if (!links.some((link) => link.path === path) && !(await isEmptyFolder(join(target, path)))) {
+      copy.gone.push(`${prefix}${path}`)
+    }
+  }
+  for (const { path, recorded } of links) {
     if (only && !only.has(path)) {
       continue
     }
@@ -570,6 +577,16 @@ async function mergeRawData(adapter, dir, { branch, adjusted, tip, id, raw }, ru
     }
     merged = await git(...NO_RECURSE, 'merge', '--no-edit', '--ff', '-m', message, id)
   }
+  // Should a conflict not have been predicted, git-annex resolves it by renaming files: never passed over.
+  if (adjusted && !leaves) {
+    const added = async (from) => (await answer(git, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', from, `refs/heads/${branch}`) ?? '')
+      .split('\0').filter((path) => /\.variant-[0-9a-f]+(\.|$)/.test(path))
+    const theirs = new Set(await added(id))
+    const renamed = (await added(tip)).filter((path) => theirs.has(path))
+    if (renamed.length > 0) {
+      return refused(`The new raw data came in, but git-annex renamed files by itself: ${listed(renamed)}. Check them before you save or send.`)
+    }
+  }
   if ((await answer(git, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')) !== null) {
     const unmerged = await answer(git, 'diff', '--name-only', '-z', '--diff-filter=U') ?? ''
     const files = listed(unmerged.split('\0').filter(Boolean))
@@ -580,9 +597,6 @@ async function mergeRawData(adapter, dir, { branch, adjusted, tip, id, raw }, ru
     }
   }
   const came = await holds(git, id, `refs/heads/${branch}`)
-  if (!came) {
-    await git('config', '--local', '--unset', 'worldline.rawfrom')
-  }
   if (!(await readjust(runner, dir)) || !came || merged.failed) {
     return refused(`${came ? 'The new raw data came in, but the folder could not be updated' : 'Nothing was brought in'}: ${lastLine(merged)}`)
   }
@@ -655,10 +669,11 @@ export async function getNewRawData(adapter, folder, runOptions = {}) {
   }
 
   // The copy itself ends before a Stop counts, so that no folder is left half made; a download can be stopped.
-  const copy = { runner, runOptions, run: steps(runner, {}), missed: [], left: [] }
+  const copy = { runner, runOptions, run: steps(runner, {}), missed: [], left: [], gone: [] }
   try {
     const only = new Set(gitlinks(await copy.run(dir, ['ls-tree', '-r', '-z', '--full-tree', id])).map((link) => link.path))
     await updateNested(copy, { target: dir, source: rawFolder, url, only, before: (await note('rawfrom')) ?? tip })
+    copy.gone.push(...await leftFromRaw(runner, dir, raw))
   } catch (error) {
     return refused(runOptions.signal?.aborted ? STOPPED_LATE : `The new raw data came in, but not every subject folder: ${error.message}`)
   }
@@ -670,8 +685,13 @@ export async function getNewRawData(adapter, folder, runOptions = {}) {
   }
   if (missed.length > 0) {
     warnings.push({ message: `Not downloaded: ${listed(missed)}.` })
-  } else {
+  }
+  // Kept until nothing is missing, whatever fails or is cancelled in between: it says which folders are still new.
+  if (missed.length === 0 && left.length === 0) {
     await git('config', '--local', '--unset', 'worldline.rawfrom') // fails if there was nothing new
+  }
+  for (const path of copy.gone) {
+    warnings.push({ message: `${path} is no longer in the raw data. It is still in this folder and is not saved or sent.` })
   }
   return { ok: true, warnings: [...warnings, ...unsent] }
 }

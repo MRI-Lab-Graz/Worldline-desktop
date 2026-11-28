@@ -837,3 +837,172 @@ test('Stop before the merge changes nothing; Stop after it says what is missing,
   assert.deepEqual(await get(late.dir), { ok: true, warnings: [] })
   await arrived(late.dir)
 })
+
+// A subject the download of which failed is still new, whatever happens in between.
+test('a subject not downloaded is still installed or named after merges that were cancelled', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await put(dir, 'clash.txt', 'my own\n')
+  await moreRaw(p)
+  await rename(join(p.raw, 'sub-02'), join(p.root, 'sub-02 away'))
+  await mkdir(join(p.raw, 'sub-02'))
+  await rename(join(p.server, 'sub-02'), join(p.root, 'server sub-02 away'))
+  assert.deepEqual(messages(await get(dir)), ['Not downloaded: sub-02.'])
+
+  // Another merge, not one of raw data (as "Get updates" would leave it), finished and cancelled.
+  const otherMerge = (name) => {
+    const blob = execFileSync('git', ['-C', dir, 'hash-object', '-w', '--stdin'], { input: `${name}\n`, encoding: 'utf8' }).trim()
+    const other = git(dir, 'commit-tree', '-p', 'HEAD~0', '-m', name, git(dir, 'rev-parse', 'HEAD^{tree}'))
+    git(dir, 'update-ref', 'refs/heads/other', other)
+    git(dir, 'merge', '-q', '--no-ff', '--no-commit', 'other')
+    return blob
+  }
+  otherMerge('one')
+  const aborted = await adapter.runCommand('abortMerge', { projectPath: dir })
+  assert.deepEqual([aborted.ok, messages(aborted)], [true, []])
+
+  await put(p.raw, 'result.txt', 'raw one\n')
+  datalad(p.raw, 'save', '-m', 'collides')
+  git(p.raw, 'push', '-q', 'origin', 'main')
+  assert.equal((await get(dir)).conflicts, true)
+  assert.equal((await adapter.runCommand('abortMerge', { projectPath: dir })).ok, true)
+
+  await rename(join(dir, 'result.txt'), join(dir, 'my-result.txt'))
+  assert.equal((await save(dir, 'renamed')).ok, true)
+  assert.deepEqual(messages(await get(dir)), ['Not downloaded: sub-02.'])
+  await rename(join(p.root, 'server sub-02 away'), join(p.server, 'sub-02'))
+  assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+  atRecorded(dir, 'sub-02')
+})
+
+test('only a merge of raw data asks for Get new raw data after finishing', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  git(dir, 'config', 'worldline.rawfrom', git(dir, 'rev-parse', 'HEAD'))
+  const other = git(dir, 'commit-tree', '-p', 'HEAD', '-m', 'other', git(dir, 'rev-parse', 'HEAD^{tree}'))
+  git(dir, 'update-ref', 'refs/heads/synced/analysis/a', other)
+  git(dir, 'merge', '-q', '--no-ff', '--no-commit', other)
+  const finished = await adapter.runCommand('finishMerge', { projectPath: dir })
+  assert.deepEqual([finished.ok, messages(finished)], [true, []], finished.userError?.message ?? finished.stderr)
+})
+
+// Participants are taken out of the raw data, for one when consent is withdrawn.
+const GONE = 'sub-01 is no longer in the raw data. It is still in this folder and is not saved or sent.'
+async function removeSubject(p, path = 'sub-01', repo = p.raw) {
+  git(repo, 'rm', '-q', '--cached', path)
+  git(repo, 'config', '-f', '.gitmodules', '--remove-section', `submodule.${path}`)
+  git(repo, 'add', '.gitmodules')
+  git(repo, 'commit', '-qm', `without ${path}`)
+}
+
+for (const adjusted of [false, true]) {
+  const how = adjusted ? 'on adjusted branches' : 'on plain branches'
+  test(`a subject taken out of the raw data is never saved or sent, ${how}`, { skip }, async () => {
+    const p = await rawProject()
+    const dir = await working(p, { adjusted })
+    await removeSubject(p)
+    git(p.raw, 'push', '-q', 'origin', 'main')
+    assert.deepEqual(await get(dir), { ok: true, warnings: [{ message: GONE }] })
+    assert.deepEqual(await get(dir), { ok: true, warnings: [{ message: GONE }] }, 'still said the next time')
+    await put(dir, 'r2.txt')
+    const refusedFor = async (command, request) => {
+      const result = await adapter.runCommand(command, { projectPath: dir, message: 'x', ...request })
+      assert.equal(result.userError?.code, 'REMOVED_FROM_RAW', `${command} ${JSON.stringify(request)} ${result.userError?.message ?? result.stderr}`)
+      assert.match(result.userError.message, /sub-01/)
+      assert.match(result.userError.message, /Move it out of this project folder/)
+    }
+    await refusedFor('save', {})
+    await refusedFor('save', { paths: ['sub-01'] })
+    await refusedFor('save', { paths: ['sub-01/notes.txt'] })
+    await refusedFor('save', { projectPath: join(dir, 'sub-01') })
+    await refusedFor('run', { command: 'echo' })
+    await refusedFor('nestSubdataset', { relativePath: 'sub-01' })
+    await refusedFor('createSubdataset', { relativePath: 'sub-01' })
+    assert.equal((await analysisRefusal(runner, 'push', { projectPath: dir })), null)
+
+    const named = await adapter.runCommand('save', { projectPath: dir, message: 'r2', paths: ['r2.txt'] })
+    assert.equal(named.ok, true, named.userError?.message ?? named.stderr)
+    assert.equal(git(dir, 'ls-files', 'sub-01'), '')
+    const sent = await send(dir)
+    assert.equal(sent.ok, true, sent.userError?.message ?? sent.stdout + sent.stderr)
+    assert.equal(git(p.server, '--git-dir=.', 'ls-tree', 'analysis/a', '--', 'sub-01'), '')
+    const inside = await send(join(dir, 'sub-01'))
+    assert.equal(inside.userError?.code, 'REMOVED_FROM_RAW', inside.userError?.message ?? inside.stderr)
+
+    // Without its .git the files are ordinary files, and still not to be saved.
+    await rename(join(dir, 'sub-01', '.git'), join(p.root, 'sub git'))
+    await refusedFor('save', { paths: ['sub-01/notes.txt'] })
+    await rename(join(p.root, 'sub git'), join(dir, 'sub-01', '.git'))
+
+    // Saved outside the app: not sent, also not once it was taken out again.
+    const before = git(p.server, '--git-dir=.', 'rev-parse', 'analysis/a')
+    git(dir, '-c', 'advice.addEmbeddedRepo=false', 'add', 'sub-01')
+    git(dir, 'commit', '-qm', 'by hand')
+    const refusedSend = async () => {
+      const result = await send(dir)
+      assert.equal(result.userError?.code, 'REMOVED_FROM_RAW', result.userError?.message ?? result.stderr)
+      assert.match(result.userError.message, /^Not sent: sub-01 /)
+      assert.equal(git(p.server, '--git-dir=.', 'rev-parse', 'analysis/a'), before)
+    }
+    await refusedSend()
+    git(dir, 'rm', '-q', '--cached', 'sub-01')
+    git(dir, 'commit', '-qm', 'out again')
+    await refusedSend()
+  })
+}
+
+test('a folder taken out of a subject is named too', { skip }, async () => {
+  const p = await rawProject({
+    server: false,
+    before: async (p) => {
+      datalad(p.sub, 'create', '-c', 'text2git', '-d', '.', 'ses-1')
+      await put(p.sub, 'ses-1/run.txt')
+      datalad(p.raw, 'save', '-d', '.', '-r', '-m', 'session')
+    }
+  })
+  const dir = await working(p)
+  await removeSubject(p, 'ses-1', p.sub)
+  datalad(p.raw, 'save', '-d', '.', '-m', 'without the session')
+  assert.deepEqual(messages(await get(dir)), ['sub-01/ses-1 is no longer in the raw data. It is still in this folder and is not saved or sent.'])
+  const refused = await adapter.runCommand('save', { projectPath: dir, message: 'x', paths: ['sub-01'] })
+  assert.equal(refused.ok, false)
+})
+
+test('a subject on no branch is moved without touching its own nested folders', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  git(join(dir, 'sub-01'), 'checkout', '-q', '--detach')
+  await moreRaw(p)
+  const calls = []
+  class Spy extends ProcessRunner {
+    async run(command, args, options) {
+      if (args.includes('--detach')) calls.push(args)
+      return super.run(command, args, options)
+    }
+  }
+  assert.deepEqual(await getNewRawData(new DataLadAdapter({ runner: new Spy() }), dir), { ok: true, warnings: [] })
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].includes('submodule.recurse=false'), calls[0].join(' '))
+  assert.equal(git(join(dir, 'sub-01'), 'rev-parse', 'HEAD'), recordedIn(dir, 'sub-01'))
+})
+
+// Conflicts are predicted before git-annex merges. Should that ever miss one, files it renamed are not passed over.
+test('files git-annex renamed by itself are reported', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p, { adjusted: true })
+  await put(dir, 'clash.dat', Buffer.from([0, 9, 9, 9]))
+  assert.equal((await save(dir, 'mine')).ok, true)
+  await put(p.raw, 'clash.dat', BINARY)
+  datalad(p.raw, 'save', '-m', 'theirs')
+  git(p.raw, 'push', '-q', 'origin', 'main')
+  datalad(p.raw, 'push', '--to', 'origin')
+  class Blind extends ProcessRunner {
+    async run(command, args, options) {
+      const result = await super.run(command, args, options)
+      return args.includes('merge-tree') ? { ...result, failed: false, exitCode: 0 } : result
+    }
+  }
+  const result = await getNewRawData(new DataLadAdapter({ runner: new Blind() }), dir)
+  assert.equal(result.ok, false)
+  assert.match(messages(result)[0], /renamed files by itself: .*clash\.variant-/)
+})

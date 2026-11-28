@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, checkSend, inAnalysis, watchRun, endNewRawDataMerge } from './analysis.js'
+import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, checkSend, inAnalysis, watchRun, mergesRawData, readjust } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -750,12 +750,14 @@ export class DataLadAdapter {
     let raw
     let notSent = null
     let checkRun = null
+    let ofRawData = false
     if (commandName === 'update') {
       raw = await this.#update(request, runOptions)
       if (raw.refused) {
         return raw.refused
       }
     } else {
+      ofRawData = commandName === 'finishMerge' && await mergesRawData(this.runner, request.projectPath)
       const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
       const commandSpec = this.#buildCommand(commandName, request, saveScope)
       // The git calls of the checks around a command end with Stop too.
@@ -804,12 +806,13 @@ export class DataLadAdapter {
     }
 
     if (!result.failed && !notSent) {
-      const newRawData = commandName === 'finishMerge' || commandName === 'abortMerge'
-        ? await endNewRawDataMerge(this.runner, request.projectPath, { cancelled: commandName === 'abortMerge' })
-        : null
-      warnings.push(...(newRawData ?? []))
-      if (!newRawData && (commandName === 'merge' || commandName === 'finishMerge')) {
+      if (ofRawData) {
+        warnings.push({ message: 'Choose Get new raw data again to finish bringing in the subject folders.' })
+      } else if (commandName === 'merge' || commandName === 'finishMerge') {
         warnings.push(...(await this.syncSubdatasets(request.projectPath)))
+      }
+      if ((commandName === 'finishMerge' || commandName === 'abortMerge') && !(await readjust(this.runner, request.projectPath))) {
+        warnings.push({ message: 'The folder could not be set back to how it was. Choose Get new raw data again.' })
       }
       return buildCommandResult(commandName, result, null, warnings)
     }

@@ -276,22 +276,15 @@ export async function readjust(runner, repo) {
   return true
 }
 
-// After finishing or cancelling a merge: what to tell the person; null if it was not one of new raw data.
-export async function endNewRawDataMerge(runner, repo, { cancelled }) {
+// Is the open merge one of raw data? Asked before it is finished.
+export async function mergesRawData(runner, repo) {
   const git = (...args) => runner.run('git', ['-C', repo, ...args])
-  if ((await git('config', '--local', '--get', 'worldline.rawfrom')).failed) {
-    return null
+  const note = async (key) => {
+    const found = await git('config', '--local', '--get', `worldline.${key}`)
+    return found.failed ? '' : found.stdout.trim()
   }
-  const warnings = []
-  if (cancelled) {
-    await git('config', '--local', '--unset', 'worldline.rawfrom')
-  } else {
-    warnings.push({ message: 'Choose Get new raw data again to finish bringing in the subject folders.' })
-  }
-  if (!(await readjust(runner, repo))) {
-    warnings.push({ message: 'The folder could not be set back to how it was. Choose Get new raw data again.' })
-  }
-  return warnings
+  const raw = await note('rawbranch')
+  return Boolean(raw && await note('rawfolder')) && !(await git('merge-base', '--is-ancestor', 'MERGE_HEAD', `refs/remotes/origin/${raw}`)).failed
 }
 
 // The history guard: results never reach the raw data, whatever the branch is called now and whether it is
@@ -1002,6 +995,48 @@ const notCurrent = (paths) => {
     ? null
     : { code: 'RAW_NOT_CURRENT', message: `${listed(found)} ${one ? 'is' : 'are'} not at the raw data's version yet. Get new raw data first.` }
 }
+// Nested folders the raw data recorded and records no longer, participants taken out for one. git leaves such a folder
+// in the analysis folder, where the next save would make it the analysis's own and Send would upload it.
+async function removedFromRaw(runner, top, rawBranch, base, files) {
+  const own = `refs/heads/${rawBranch}` // still holds what a rewritten raw history no longer says
+  const history = await must(runner, top, 'log', '-m', '--format=', '--raw', '-z', '--no-abbrev', '--no-renames',
+    '--ignore-submodules=none', '--end-of-options', base, ...(await exists(gitIn(runner, top), own) ? [own] : []), '--')
+  const ever = [...history.matchAll(/:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [ADT]\0([^\0]+)/g)]
+    .filter(([, before, after]) => before === '160000' || after === '160000').map(([, , , path]) => path)
+  return [...new Set(ever)].filter((path) => rawUnder(files, path).length === 0)
+}
+
+const within = (path, folder) => fold(path) === fold(folder) || fold(path).startsWith(`${fold(folder)}/`)
+const gone = (paths) => {
+  const found = tidy(paths)
+  const [is, it] = found.length === 1 ? ['is', 'it'] : ['are', 'they']
+  return found.length === 0
+    ? null
+    : { code: 'REMOVED_FROM_RAW', message: `${listed(found)} ${is} no longer in the raw data, so ${it} cannot be saved or sent. Move ${found.length === 1 ? 'it' : 'them'} out of this project folder, or save only your other files.` }
+}
+const notSentGone = (paths) => {
+  const found = tidy(paths)
+  const [is, it] = found.length === 1 ? ['is', 'it'] : ['are', 'them']
+  return {
+    code: 'REMOVED_FROM_RAW',
+    message: `Not sent: ${listed(found)} ${is} no longer in the raw data but saved in this analysis. Ask whoever looks after the project to take ${it} out before sending.`
+  }
+}
+
+// Which of those folders are still here with something in them.
+export async function leftFromRaw(runner, repo, rawBranch) {
+  const top = await topOf(runner, repo)
+  const base = await rawBase(runner, top, (await checkedOut(runner, top)).tip, await rawRefs(runner, top, rawBranch))
+  const removed = await removedFromRaw(runner, top, rawBranch, base, await addRawFiles(new Map(), runner, top, base))
+  const found = []
+  for (const path of removed) {
+    if ((await lstat(join(top, path)).catch(() => null)) && !(await isEmptyFolder(join(top, path)))) {
+      found.push(path)
+    }
+  }
+  return found
+}
+
 const STAYS = { code: 'ANALYSIS_STAYS', message: 'This folder is for one analysis and stays on it. Open the raw data folder or another analysis instead.' }
 const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
 
@@ -1141,9 +1176,27 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
 
   const base = await rawBase(runner, top, tip, refs)
   const files = await addRawFiles(new Map(), runner, top, base)
+  const removed = await removedFromRaw(runner, top, info.rawBranch, base, files)
+  // What saving `selected` would take from folders that left the raw data. Run saves whatever there is.
+  const savesRemoved = async (selected) => {
+    if (removed.length === 0) {
+      return null
+    }
+    const entries = await statusEntries(runner, top)
+    if (!entries) {
+      throw new Error('The changed files could not be read.')
+    }
+    const saved = entries.filter(({ mode, path }) => mode !== '000000' && isSelected(selected, path))
+    return gone(removed.filter((folder) => saved.some(({ path }) => overlaps(folder, path))))
+  }
   if (commandName === 'save') {
     const given = request.paths ?? []
-    const { changed, behind } = await unsavedViolations(runner, top, base, files, given.length > 0 ? place(prefix, given) : null)
+    const selected = given.length > 0 ? place(prefix, given) : null
+    const refusal = await savesRemoved(selected)
+    if (refusal) {
+      return refusal
+    }
+    const { changed, behind } = await unsavedViolations(runner, top, base, files, selected)
     return readOnly(changed) ?? notCurrent(behind)
   }
   if (commandName === 'restoreFileFromCommit') {
@@ -1168,6 +1221,12 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
   const placed = place(prefix, targets)
   if (!placed) {
     return cannotTell('Name files from inside the project folder, not with a full path.')
+  }
+  const taken = commandName === 'run'
+    ? await savesRemoved(null)
+    : gone(removed.filter((folder) => placed.some((path) => overlaps(folder, path))))
+  if (taken) {
+    return taken
   }
   const found = placed.flatMap((path) => commandName === 'run' ? rawMatching(files, path) : rawUnder(files, path))
   // Run also writes where it runs.
@@ -1286,9 +1345,14 @@ async function readOnlyRefusal(runner, commandName, request) {
       } else {
         // The command happens in a repository inside the analysis folder: not allowed in one of the raw data's.
         const refs = await rawRefs(runner, root, info.rawBranch)
-        const files = await addRawFiles(new Map(), runner, root, await rawBase(runner, root, `refs/heads/${info.current}`, refs))
-        const raw = rawAt(files, inner.replace(/\/$/, ''))
-        refusal = readOnly(raw ? [raw] : [])
+        const base = await rawBase(runner, root, `refs/heads/${info.current}`, refs)
+        const files = await addRawFiles(new Map(), runner, root, base)
+        const at = inner.replace(/\/$/, '')
+        const raw = rawAt(files, at)
+        const left = WRITES.has(commandName)
+          ? (await removedFromRaw(runner, root, info.rawBranch, base, files)).filter((folder) => within(at, folder))
+          : []
+        refusal = gone(left) ?? readOnly(raw ? [raw] : [])
       }
       if (refusal) {
         return refusal
@@ -1457,6 +1521,24 @@ async function resultFolders(runner, top, info) {
   return found
 }
 
+// Folders that left the raw data and are part of what would be sent: recorded now, staged, or in a save on the way.
+async function sendsRemoved(runner, top, info, refs, tips) {
+  const base = await rawBase(runner, top, `refs/heads/${info.current}`, refs)
+  const removed = await removedFromRaw(runner, top, info.rawBranch, base, await addRawFiles(new Map(), runner, top, base))
+  if (removed.length === 0) {
+    return []
+  }
+  const sent = await names(runner, top, '--cached', '--diff-filter=d', 'HEAD')
+  for (const tip of tips) {
+    sent.push(...(await must(runner, top, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tip)).split('\0'))
+  }
+  // Merges are not listed: what they bring from the raw data is not the analysis's own.
+  sent.push(...(await must(runner, top, 'log', '-z', '--format=', '--name-only', '--no-renames', '--diff-filter=d',
+    '--ignore-submodules=none', '--end-of-options', ...tips, ...refs.map((ref) => `^${ref}`), '--')).split('\0'))
+  const found = sent.map((path) => path.replace(/^\n+/, ''))
+  return removed.filter((folder) => found.some((path) => path && within(path, folder)))
+}
+
 // Sending from an analysis folder: no raw file may differ from the raw data. {refusal}, or how to send.
 async function checkAnalysisSend(runner, commandName, request, { root, info }) {
   await assertPlainSendSettings(runner, root)
@@ -1472,6 +1554,10 @@ async function checkAnalysisSend(runner, commandName, request, { root, info }) {
   }
   if (violations.length > 0) {
     return { refusal: rawChanged(violations) }
+  }
+  const taken = await sendsRemoved(runner, root, info, refs, commandName === 'pushTags' ? others : [`refs/heads/${info.current}`, ...others, 'HEAD'])
+  if (taken.length > 0) {
+    return { refusal: notSentGone(taken) }
   }
   return { top: root, results: await resultFolders(runner, root, info) }
 }
@@ -1590,9 +1676,12 @@ export async function checkSend(runner, commandName, request) {
       } else if (info.kind === 'analysis') {
         // A folder inside an analysis, sent on its own: not one of the raw data's, nor holding a copy of it with saves.
         const refs = await rawRefs(runner, root, info.rawBranch)
-        const files = await addRawFiles(new Map(), runner, root, await rawBase(runner, root, `refs/heads/${info.current}`, refs))
-        const raw = rawAt(files, inner.replace(/\/$/, ''))
-        refusal = raw ? rawChanged([raw]) : null
+        const base = await rawBase(runner, root, `refs/heads/${info.current}`, refs)
+        const files = await addRawFiles(new Map(), runner, root, base)
+        const at = inner.replace(/\/$/, '')
+        const raw = rawAt(files, at)
+        const left = (await removedFromRaw(runner, root, info.rawBranch, base, files)).filter((folder) => within(at, folder))
+        refusal = left.length > 0 ? notSentGone(left) : raw ? rawChanged([raw]) : null
         if (!refusal) {
           await resultFolders(runner, root, info)
         }

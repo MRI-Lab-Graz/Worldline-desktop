@@ -10,7 +10,7 @@ import { DataLadAdapter as RealAdapter } from '../src/datalad/adapter.js'
 // is tested with real git in analysis-guard-real-git.test.js.
 class DataLadAdapter extends RealAdapter {
   constructor(options) {
-    super({ analysisGate: async () => null, sendPlan: async () => null, runWatch: async () => async () => null, ...options })
+    super({ analysisGate: async () => null, sendCheck: async () => null, runWatch: async () => async () => null, ...options })
   }
 }
 

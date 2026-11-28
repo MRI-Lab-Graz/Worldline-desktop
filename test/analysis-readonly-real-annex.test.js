@@ -221,7 +221,12 @@ test('the analysis stays on its branch and takes no merge', async () => {
 
 test('raw files are not unlocked or restored, raw folders do not become datasets, run may not write them', async () => {
   const r = await analysisFolder()
+  // A version of these files that is not the raw data's (restoring the raw data's own version is allowed).
+  r.git('checkout', '-q', '-b', 'other-version')
+  await r.commit('participants.tsv', 'changed\n')
+  await r.commit('code/a.py', 'changed\n')
   const commitHash = r.git('rev-parse', 'HEAD')
+  r.git('checkout', '-q', 'analysis/a')
   for (const [name, path] of [['participants.tsv', 'participants.tsv'], ['participants.tsv', 'Participants.TSV'], ['code/a.py', 'code'], ['sub-01', 'sub-01/anat/t1.txt']]) {
     await r.kept([name], 'unlock', { paths: [path] })
     await r.kept([name], 'restoreFileFromCommit', { paths: ['new.txt', path], commitHash })

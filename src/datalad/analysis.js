@@ -1,6 +1,6 @@
 // Raw data and analyses, kept apart. Labels and branch names come from downloaded repositories: untrusted.
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
-import { lstat, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, readlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
@@ -813,6 +813,71 @@ async function reallyChanged(runner, top, entries) {
   return kept
 }
 
+// Which of these raw files are on disk exactly as the raw data has them, whatever the branch says by now.
+async function asInRaw(runner, top, base, paths, adjusted) {
+  if (paths.length === 0) {
+    return new Set()
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'worldline-index-'))
+  const git = async (...args) => {
+    const result = await runner.run('git', ['-C', top, ...args], { timeoutMs: WRITE_TIMEOUT_MS, env: { GIT_INDEX_FILE: join(dir, 'index') } })
+    if (result.failed) {
+      throw new Error('Git could not compare this folder with the raw data.')
+    }
+    return result.stdout
+  }
+  try {
+    await git('read-tree', base) // an index of its own: the folder's one is not touched
+    const differ = new Set()
+    for (let start = 0; start < paths.length; start += 100) { // Windows limits the command line
+      for (const path of (await git('diff', '--name-only', '-z', '--no-renames', '--', ...paths.slice(start, start + 100))).split('\0')) {
+        differ.add(path)
+      }
+    }
+    // An adjusted branch (Windows) holds annexed files unlocked: the same content is the same version.
+    for (const path of adjusted ? [...differ].filter((path) => paths.includes(path)) : []) {
+      if (await holdsSameContent(runner, top, base, path)) {
+        differ.delete(path)
+      }
+    }
+    return new Set(paths.filter((path) => !differ.has(path)))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+// Hashing backends built into git-annex. The name comes from the repository, and others can run programs.
+const HASH_BACKEND = /^(MD5|SHA(1|224|256|384|512)|SHA3_(224|256|384|512)|SKEIN(256|512)|BLAKE2(B|BP|S|SP)_?\d+)E?$/
+
+// Does the file at `path` hold what the annex link recorded in `commit` stands for?
+async function holdsSameContent(runner, top, commit, path) {
+  const entry = /^120000 blob ([0-9a-f]+)\t/.exec(await must(runner, top, '--literal-pathspecs', 'ls-tree', '--full-tree', commit, '--', path))
+  const key = entry && annexKey('120000', (await smallBlobs(runner, top, [entry[1]])).get(entry[1]))
+  const file = join(top, path)
+  const info = key && await lstat(file).catch(() => null)
+  if (!info) {
+    return false
+  }
+  if (info.isSymbolicLink()) {
+    return annexKey('120000', slashed(await readlink(file))) === key
+  }
+  if (!info.isFile()) {
+    return false
+  }
+  if (info.size <= LABEL_MAX_BYTES) {
+    const text = await readFile(file, 'utf8')
+    if ((annexKey('100644', text) ?? annexKey('120000', text)) === key) {
+      return true
+    }
+  }
+  const [backend] = key.split('-')
+  if (!HASH_BACKEND.test(backend)) {
+    return false
+  }
+  const made = await runner.run('git', ['-C', top, 'annex', 'calckey', `--backend=${backend}`, file], { timeoutMs: WRITE_TIMEOUT_MS })
+  return !made.failed && made.stdout.trim() === key
+}
+
 // Raw files that saving `selected` (null: everything) would add to, change or delete: {changed, behind}. behind:
 // nested folders the person did not touch, which only still hold an earlier version of the raw data.
 async function unsavedViolations(runner, top, base, files, selected) {
@@ -823,7 +888,15 @@ async function unsavedViolations(runner, top, base, files, selected) {
   const found = []
   const behind = []
   const touched = entries.filter(({ path }) => rawAt(files, path) && isSelected(selected, path))
-  for (const { path, nested, staged, flags } of await reallyChanged(runner, top, touched)) {
+  const changed = await reallyChanged(runner, top, touched)
+  // A change that is being undone: the raw file itself, on disk and (git-annex stages a restored file itself) in the
+  // index exactly the raw data's version.
+  const itself = ({ path }) => files.get(fold(path))?.path === path && !files.get(fold(path)).nested
+  const { adjusted } = await checkedOut(runner, top)
+  const staged = new Set(changed.some((entry) => entry.staged && itself(entry)) ? await stagedDiffering(runner, top, base, adjusted) : [])
+  const undoing = (entry) => itself(entry) && !(entry.staged && staged.has(entry.path))
+  const restored = await asInRaw(runner, top, base, changed.filter(undoing).map(({ path }) => path), adjusted)
+  for (const { path, nested, staged, flags } of changed.filter((entry) => !(undoing(entry) && restored.has(entry.path)))) {
     const unchanged = nested && !staged && flags === 'SC..' && await isBehind(runner, top, base, path)
     ;(unchanged ? behind : found).push(rawAt(files, path))
   }
@@ -864,13 +937,14 @@ async function checkedOut(runner, repo) {
 
 // Every file that belongs to the raw data and is changed, deleted or replaced here, saved or not; also whatever is
 // new or changed inside its nested folders. Throws if that cannot be told.
-export async function rawViolations(runner, repo, rawBranch) {
+// behind: false leaves out nested folders that only still hold an earlier version of the raw data.
+export async function rawViolations(runner, repo, rawBranch, { behind = true } = {}) {
   const top = await topOf(runner, repo)
   const { tip, adjusted } = await checkedOut(runner, top)
   const base = await rawBase(runner, top, tip, await rawRefs(runner, top, rawBranch))
   const files = await addRawFiles(new Map(), runner, top, base)
   const unsaved = await unsavedViolations(runner, top, base, files, null)
-  const found = [...await committedViolations(runner, top, files, base, tip), ...unsaved.changed, ...unsaved.behind]
+  const found = [...await committedViolations(runner, top, files, base, tip), ...unsaved.changed, ...(behind ? unsaved.behind : [])]
   if (adjusted) {
     // Saves made by hand on the adjusted branch have not reached the branch underneath yet.
     const own = (await must(runner, top, 'rev-list', '-1', '--grep=^git-annex adjusted branch$', 'HEAD')).trim()
@@ -906,9 +980,11 @@ const annexKey = (mode, text) => (mode === '120000' ? LINK : POINTER).exec(text 
 
 // Where the index does not hold what `commit` holds (changed, deleted, other type). An adjusted branch holds annexed
 // files unlocked: a pointer file standing for the same content as the commit's link is no difference there.
-async function stagedDiffering(runner, top, commit, adjusted) {
-  const listed = (await must(runner, top, 'diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--ignore-submodules=none',
-    '--diff-filter=DMT', commit, '--')).split('\0')
+const stagedDiffering = (runner, top, commit, adjusted) => rawDiffering(runner, top, adjusted, '--cached', '--diff-filter=DMT', commit)
+
+// The same between whatever `diff` compares.
+async function rawDiffering(runner, top, adjusted, ...diff) {
+  const listed = (await must(runner, top, 'diff', '--raw', '-z', '--no-abbrev', '--no-renames', '--ignore-submodules=none', ...diff, '--')).split('\0')
   const changes = []
   for (let i = 0; i + 1 < listed.length; i += 2) {
     const [modeBefore, modeAfter, before, after, status] = listed[i].slice(1).split(' ')
@@ -1034,13 +1110,23 @@ async function analysisFolderRefusal(runner, commandName, request, { top, prefix
     const { changed, behind } = await unsavedViolations(runner, top, base, files, given.length > 0 ? place(prefix, given) : null)
     return readOnly(changed) ?? notCurrent(behind)
   }
+  if (commandName === 'restoreFileFromCommit') {
+    // Putting a raw file back to exactly the raw data's version is how a change to it is undone.
+    const placed = place(prefix, request.paths)
+    if (!placed) {
+      return cannotTell('Name files from inside the project folder, not with a full path.')
+    }
+    const { adjusted } = await checkedOut(runner, top)
+    const differs = new Set((await rawDiffering(runner, top, adjusted, '--end-of-options', base, request.commitHash)).map(fold))
+    return readOnly(placed.flatMap((path) => rawUnder(files, path))
+      .filter((path) => files.get(fold(path)).nested || differs.has(fold(path))))
+  }
   const targets = {
     run: request.outputs ?? [],
     createSubdataset: [request.relativePath],
     nestSubdataset: [request.relativePath],
     nestSubdatasets: request.relativePaths,
     unlock: request.paths,
-    restoreFileFromCommit: request.paths,
     addIgnorePatterns: request.paths // the .gitignore files it would write
   }[commandName]
   const placed = place(prefix, targets)
@@ -1289,12 +1375,15 @@ async function rawIds(runner, top, refs) {
 // Throws {refusal} for one that must not be sent.
 async function resultFolders(runner, top, info) {
   const refs = await rawRefs(runner, top, info.rawBranch)
-  const tip = `refs/heads/${info.current}`
   const files = new Map()
-  for (const commit of [await rawBase(runner, top, tip, refs), ...refs]) {
+  for (const commit of [await rawBase(runner, top, `refs/heads/${info.current}`, refs), ...refs]) {
     await addRawFiles(files, runner, top, commit)
   }
   const ids = await rawIds(runner, top, refs)
+  // Every version of a nested dataset the raw data has ever recorded: a folder that holds one is a copy of it.
+  const history = await must(runner, top, 'log', '-m', '--format=', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none',
+    '--end-of-options', ...refs, '--')
+  const recorded = new Set([...history.matchAll(/^:\d+ 160000 [0-9a-f]+ ([0-9a-f]+) /gm)].map(([, version]) => version))
   const look = async (path, depth) => {
     if (depth > MAX_NESTED_DEPTH) {
       throw new Error('The nested folders are too deep to check.')
@@ -1311,7 +1400,9 @@ async function resultFolders(runner, top, info) {
     }
     await assertPlainSendSettings(runner, dir)
     const id = await gitIn(runner, dir)('config', '-f', '.datalad/config', '--get', 'datalad.dataset.id')
-    if (!id.failed && ids.has(id.stdout.trim()) && await hasOwnSaves(runner, dir)) {
+    const copy = (!id.failed && ids.has(id.stdout.trim())) ||
+      (await must(runner, dir, 'rev-list', (await checkedOut(runner, dir)).tip)).split(/\r?\n/).some((version) => recorded.has(version))
+    if (copy && await hasOwnSaves(runner, dir)) {
       const message = `Not sent: ${path} is a copy of raw data with its own saves. ${NOT_SENT_COPY}`
       throw Object.assign(new Error(message), { refusal: { code: 'RAW_CHANGED', message } })
     }
@@ -1321,7 +1412,8 @@ async function resultFolders(runner, top, info) {
     return true
   }
   const found = []
-  for (const path of gitlinks(await must(runner, top, 'ls-tree', '-r', '-z', '--full-tree', tip))) {
+  // From the index, like the trust check: what that never looked at is not sent.
+  for (const path of gitlinks(await must(runner, top, 'ls-files', '-s', '-z'))) {
     if (!rawAt(files, path) && await look(path, 0)) {
       found.push(path)
     }
@@ -1329,10 +1421,11 @@ async function resultFolders(runner, top, info) {
   return found
 }
 
-// Sending from an analysis folder: no raw file may differ from the raw data.
-async function analysisSendRefusal(runner, commandName, request, { root, info }) {
+// Sending from an analysis folder: no raw file may differ from the raw data. {refusal}, or how to send.
+async function checkAnalysisSend(runner, commandName, request, { root, info }) {
   await assertPlainSendSettings(runner, root)
-  const violations = await rawViolations(runner, root, info.rawBranch)
+  // A raw subject that is only behind is not sent and changes nothing on the server.
+  const violations = await rawViolations(runner, root, info.rawBranch, { behind: false })
   const refs = await rawRefs(runner, root, info.rawBranch)
   const others = commandName === 'pushTags'
     ? request.tagNames.map((name) => `refs/tags/${name}^{commit}`)
@@ -1342,10 +1435,40 @@ async function analysisSendRefusal(runner, commandName, request, { root, info })
     violations.push(...await committedViolations(runner, root, await addRawFiles(new Map(), runner, root, base), base, tip))
   }
   if (violations.length > 0) {
-    return rawChanged(violations)
+    return { refusal: rawChanged(violations) }
   }
-  await resultFolders(runner, root, info)
-  return null
+  return { top: root, results: await resultFolders(runner, root, info) }
+}
+
+// What a send would add that the server's side does not have, as the arguments of one or more diffs; [] for nothing.
+// A file counts only if every one of them shows it. server: that server's raw data, if it has it.
+async function unsentDiffs(runner, root, info, tip, server) {
+  if (server) {
+    return [[`${server}...${tip}`]]
+  }
+  // That server has no raw data yet: measure from what any server has.
+  const listed = (await must(runner, root, 'rev-list', '--boundary', '--not', '--remotes', '--not', '--end-of-options', tip))
+    .split(/\r?\n/).filter(Boolean)
+  if (listed.length === 0) {
+    return []
+  }
+  const bases = listed.filter((line) => line.startsWith('-')).map((line) => line.slice(1))
+  if (bases.length === 0) {
+    // No server has any of it: measure from where the analyses began.
+    const git = gitIn(runner, root)
+    const analyses = []
+    for (const name of info.analyses) {
+      analyses.push(await exists(git, `refs/heads/${name}`) ? `refs/heads/${name}` : `refs/remotes/origin/${name}`)
+    }
+    const began = await git('merge-base', '--octopus', '--end-of-options', tip, ...analyses)
+    if (began.failed && began.exitCode !== 1) {
+      throw new Error('The history of this branch could not be read.')
+    }
+    bases.push(began.failed
+      ? EMPTY_TREE[(await must(runner, root, 'rev-parse', '--verify', '--end-of-options', tip)).trim().length]
+      : began.stdout.trim())
+  }
+  return bases.map((base) => [base, tip])
 }
 
 // Sending from the raw data (or any other branch) of a project with analyses: judged by what the server does not have.
@@ -1385,10 +1508,13 @@ async function rawSendRefusal(runner, commandName, request, { root, info }) {
     if (!dataset) {
       continue
     }
-    const empty = from ? null : EMPTY_TREE[(await must(runner, root, 'rev-parse', '--verify', '--end-of-options', tip)).trim().length]
-    const added = await must(runner, root, '--no-literal-pathspecs', 'diff', '--name-only', '--no-renames', '--diff-filter=d',
-      '--ignore-submodules=none', '--end-of-options', ...(from ? [`${from}...${tip}`] : [empty, tip]), '--', ':(top,icase)derivatives')
-    if (added.trim()) {
+    let added = null
+    for (const diff of await unsentDiffs(runner, root, info, tip, from)) {
+      const found = (await must(runner, root, '--no-literal-pathspecs', 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=d',
+        '--ignore-submodules=none', '--end-of-options', ...diff, '--', ':(top,icase)derivatives')).split('\0').filter(Boolean)
+      added = added ? added.filter((path) => found.includes(path)) : found
+    }
+    if (added?.length > 0) {
       return SEND_DERIVATIVES
     }
   }
@@ -1402,22 +1528,29 @@ async function rawSendRefusal(runner, commandName, request, { root, info }) {
   return null
 }
 
-// Judged in the repository that is sent and in every one around it.
-async function sendRefusal(runner, commandName, request) {
-  if (!SENDS.has(commandName)) {
-    return null
-  }
+// The check in front of every send, judged in the repository that is sent and in every one around it, once, so that
+// what was checked is what is sent. null: no analyses, send as ever. {refusal}: send nothing. {results: null}: `push
+// -r` of the whole project; {top, results}: an analysis, then each result folder on its own.
+export async function checkSend(runner, commandName, request) {
   try {
     const { levels, involved } = await sendLevels(runner, request.projectPath)
-    for (const [depth, level] of (involved ? levels : []).entries()) {
+    if (!involved) {
+      return null
+    }
+    let plan = { results: null }
+    for (const [depth, level] of levels.entries()) {
       const { root, inner, info } = level
       let refusal = null
       if (info.kind === 'unknown') {
         refusal = sendUnknown(info.reason)
       } else if (info.analyses.length === 0) {
         continue
+      } else if (depth === 0 && info.kind === 'analysis') {
+        const checked = await checkAnalysisSend(runner, commandName, request, level)
+        refusal = checked.refusal
+        plan = checked
       } else if (depth === 0) {
-        refusal = await (info.kind === 'analysis' ? analysisSendRefusal : rawSendRefusal)(runner, commandName, request, level)
+        refusal = await rawSendRefusal(runner, commandName, request, level)
       } else if (info.kind === 'analysis') {
         // A folder inside an analysis, sent on its own: not one of the raw data's, nor holding a copy of it with saves.
         const refs = await rawRefs(runner, root, info.rawBranch)
@@ -1431,27 +1564,22 @@ async function sendRefusal(runner, commandName, request) {
         refusal = SEND_DERIVATIVES
       }
       if (refusal) {
-        return refusal
+        return { refusal }
       }
     }
+    return plan
   } catch (error) {
-    return error.refusal ?? sendUnknown(error.message)
+    return { refusal: error.refusal ?? sendUnknown(error.message) }
   }
-  return null
 }
 
-// How to send, once the gate has agreed. null: no analyses, send as ever. results: null for `push -r` of the whole
-// project; in an analysis the result folders, each sent on its own after the analysis itself.
-export async function planSend(runner, projectPath) {
-  const { levels, involved } = await sendLevels(runner, projectPath)
-  if (!involved) {
-    return null
+// Is this folder, or one around it, an analysis? Cannot tell: yes.
+export async function inAnalysis(runner, folder) {
+  try {
+    return (await sendLevels(runner, folder)).levels.some(({ info }) => info.kind === 'analysis' || info.kind === 'unknown')
+  } catch {
+    return true
   }
-  const [{ root, info } = {}] = levels
-  if (levels.some((level) => level.info.kind === 'unknown')) {
-    return { unknown: true, results: null }
-  }
-  return info.kind === 'analysis' ? { top: root, results: await resultFolders(runner, root, info) } : { results: null }
 }
 
 // Run & record cannot be checked before it commits. Call before the run; the returned function, after it, gives the
@@ -1459,15 +1587,20 @@ export async function planSend(runner, projectPath) {
 export async function watchRun(runner, projectPath) {
   const checks = []
   const unchecked = 'Worldline could not check whether this run changed the raw data. Send checks again.'
+  let levels
   try {
-    const { levels } = await sendLevels(runner, projectPath)
+    ({ levels } = await sendLevels(runner, projectPath))
+  } catch {
+    return async () => null // not known to have analyses; Send checks
+  }
+  try {
     for (const [depth, { root, info }] of levels.entries()) {
       if (info.kind === 'analysis') {
         checks.push(async () => {
-          const found = await rawViolations(runner, root, info.rawBranch)
+          const found = await rawViolations(runner, root, info.rawBranch, { behind: false })
           return found.length === 0 ? null : `This run changed raw data (${listed(found)}). It cannot be sent. Undo it in History.`
         })
-      } else if (depth === 0 && await keepsDerivativesOut(runner, root)) {
+      } else if (depth === 0 && info.analyses.length > 0 && await keepsDerivativesOut(runner, root)) {
         const before = (await must(runner, root, 'rev-parse', '--verify', 'HEAD')).trim()
         checks.push(async () => {
           const added = await must(runner, root, '--no-literal-pathspecs', 'diff', '--name-only', '--no-renames', '--diff-filter=d',
@@ -1502,7 +1635,6 @@ export async function analysisRefusal(runner, commandName, request) {
   return (await historyRefusal(runner, commandName, request)) ??
     (await readOnlyRefusal(runner, commandName, request)) ??
     (await nestedProjectRefusal(runner, commandName, request)) ??
-    (await sendRefusal(runner, commandName, request)) ??
     derivativesRefusal(runner, commandName, request)
 }
 

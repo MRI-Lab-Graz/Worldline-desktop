@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, planSend, watchRun } from './analysis.js'
+import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, checkSend, inAnalysis, watchRun } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -179,9 +179,9 @@ function macPrivatePython() {
 
 // For a project with analyses: only the branch being sent goes, under its own name, and nested folders only when
 // named. The project's own settings cannot change that (a branch set to follow the raw data would be sent into it).
-const SAFE_SEND_ENV = Object.fromEntries([['push.default', 'current'], ['push.recurseSubmodules', 'no'], ['submodule.recurse', 'false']]
+const SAFE_SEND_ENV = Object.fromEntries([['push.default', 'current'], ['push.recurseSubmodules', 'no'], ['submodule.recurse', 'false'], ['push.followTags', 'false']]
   .flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])
-  .concat([['GIT_CONFIG_COUNT', '3']]))
+  .concat([['GIT_CONFIG_COUNT', '4']]))
 
 // A nested folder without that remote makes `datalad push -r` fail although everything else is sent (it carries on).
 // Returns those folders only when that is the one thing that went wrong; anything unexpected stays a failure.
@@ -208,14 +208,14 @@ function onlyMissingNestedRemote(result, remoteName, folder = '') {
 
 export class DataLadAdapter {
   #analysisGate
-  #planSend
+  #checkSend
   #watchRun
 
-  // analysisGate, sendPlan, runWatch: replaced only by tests that pin a command's own git calls; the app always uses
+  // analysisGate, sendCheck, runWatch: replaced only by tests that pin a command's own git calls; the app always uses
   // the defaults.
-  constructor({ runner, privatePython = macPrivatePython(), analysisGate = analysisRefusal, sendPlan = planSend, runWatch = watchRun } = {}) {
+  constructor({ runner, privatePython = macPrivatePython(), analysisGate = analysisRefusal, sendCheck = checkSend, runWatch = watchRun } = {}) {
     this.#analysisGate = analysisGate
-    this.#planSend = sendPlan
+    this.#checkSend = sendCheck
     this.#watchRun = runWatch
     this.runner = runner ?? new ProcessRunner()
     this.privatePython = privatePython
@@ -758,11 +758,28 @@ export class DataLadAdapter {
     } else {
       const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
       const commandSpec = this.#buildCommand(commandName, request, saveScope)
-      const plan = commandName === 'push' || commandName === 'pushTags' ? await this.#planSend(this.runner, request.projectPath) : null
+      // The git calls of the checks around a command end with Stop too.
+      const look = { signal: runOptions.signal }
+      const checking = { run: (command, args, options) => this.runner.run(command, args, { ...options, signal: look.signal }) }
+      const sends = commandName === 'push' || commandName === 'pushTags'
+      const plan = sends ? await this.#checkSend(checking, commandName, request) : null
+      if (sends && runOptions.signal?.aborted) {
+        const stopped = { ...commandSpec, exitCode: 130, stdout: '', stderr: '', failed: true, cancelled: true }
+        return buildCommandResult(commandName, stopped, mapCommandError(commandName, stopped))
+      }
+      if (plan?.refusal) {
+        return this.#refusalResult(commandName, plan.refusal)
+      }
       if (plan) {
         commandSpec.options.env = SAFE_SEND_ENV
       }
-      checkRun = commandName === 'run' ? await this.#watchRun(this.runner, request.projectPath) : null
+      const watched = commandName === 'run' ? await this.#watchRun(checking, request.projectPath) : null
+      checkRun = watched && (() => {
+        if (look.signal?.aborted) {
+          look.signal = undefined // a stopped run is still looked at
+        }
+        return watched()
+      })
       if (commandName === 'push' && plan?.results) {
         ({ raw, notSent } = await this.#sendAnalysis(commandSpec, plan, request.remoteName, runOptions))
       } else {
@@ -840,7 +857,11 @@ export class DataLadAdapter {
   // The finished refusal of the analysis gate, or null to go ahead.
   async #refused(commandName, request) {
     const refusal = await this.#analysisGate(this.runner, commandName, request)
-    return refusal && buildCommandResult(
+    return refusal && this.#refusalResult(commandName, refusal)
+  }
+
+  #refusalResult(commandName, refusal) {
+    return buildCommandResult(
       commandName,
       { command: 'git', args: [], exitCode: 1, stdout: '', stderr: refusal.message, failed: true },
       { ...refusal, title: ANALYSIS_REFUSAL_TITLE, technicalDetails: '' }
@@ -961,8 +982,7 @@ export class DataLadAdapter {
     assertSafeRemoteName(remoteName)
     const result = { created: [], exists: [], refused: [], pointed: [], kept: [] }
     // An analysis sends no raw subject, so no server folder is made and no subject is repointed from here.
-    const plan = await this.#planSend(this.runner, projectPath)
-    if (plan?.results || plan?.unknown) return { ...result, skipped: 'analysis' }
+    if (await inAnalysis(this.runner, projectPath)) return { ...result, skipped: 'analysis' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }

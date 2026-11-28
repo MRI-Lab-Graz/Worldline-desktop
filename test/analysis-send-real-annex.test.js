@@ -8,7 +8,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
-import { startAnalysis } from '../src/datalad/analysis.js'
+import { analysisRefusal, rawViolations, startAnalysis } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 
 const config = join(mkdtempSync(join(tmpdir(), 'dlad-send-config-')), 'gitconfig')
@@ -331,3 +331,221 @@ test('on adjusted branches: results are sent, and raw data still refuses new der
   await refused(raw, await raw.send(raw.raw), 'DERIVATIVES_IN_RAW')
   assert.equal(refs(raw.server), before)
 })
+
+test('a state that changes between the check and the send is refused, never sent as a whole', { skip }, async () => {
+  const p = await analysisProject()
+  // The earlier checks agree; then the folder is on no branch any more.
+  const adapter = new DataLadAdapter({
+    runner: p.runner,
+    analysisGate: async (...args) => {
+      const refusal = await analysisRefusal(...args)
+      git(p.dir, 'checkout', '-q', '--detach')
+      return refusal
+    }
+  })
+  await refused(p, await adapter.runCommand('push', { projectPath: p.dir, remoteName: 'origin' }), 'SEND_UNKNOWN')
+  p.untouched()
+})
+
+test('a git failure while checking is a refusal, and Stop reaches the checks', { skip }, async () => {
+  const p = await analysisProject()
+  const failing = new Spy()
+  const run = failing.run.bind(failing)
+  failing.run = (command, args, options) => {
+    if (args.includes('ls-files')) throw new Error('boom')
+    return run(command, args, options)
+  }
+  const thrown = await new DataLadAdapter({ runner: failing }).runCommand('push', { projectPath: p.dir, remoteName: 'origin' })
+  assert.equal(thrown.userError?.code, 'SEND_UNKNOWN')
+  assert.deepEqual(failing.pushes, [])
+  const stop = new AbortController()
+  const signals = []
+  const watching = new Spy()
+  const watched = watching.run.bind(watching)
+  watching.run = (command, args, options = {}) => {
+    if (args.includes('^remote\\..*\\.(push|mirror)$')) {
+      signals.push(options.signal)
+      stop.abort()
+    }
+    return watched(command, args, options)
+  }
+  const stopped = await new DataLadAdapter({ runner: watching }).runCommand('push', { projectPath: p.dir, remoteName: 'origin' }, { signal: stop.signal })
+  assert.equal(signals[0], stop.signal)
+  assert.equal(stopped.cancelled, true)
+  assert.deepEqual(watching.pushes, [])
+  p.untouched()
+})
+
+test('a first send to a new server takes old derivatives/ files along', { skip }, async () => {
+  const p = await rawProject({ bids: true, analysis: false })
+  await commit(p.raw, 'derivatives/old.txt')
+  git(p.raw, 'push', '-q', 'origin', 'main')
+  assert.equal((await startAnalysis(new ProcessRunner(), p.raw, { name: 'analysis/a' })).ok, true)
+  const backup = await bare(join(p.root, 'backup'))
+  git(p.raw, 'remote', 'add', 'backup', backup)
+  const first = await p.send(p.raw, { remoteName: 'backup' })
+  assert.equal(first.ok, true, JSON.stringify(first.userError) + first.stdout)
+  const other = await bare(join(p.root, 'other'))
+  git(p.raw, 'remote', 'add', 'other', other)
+  await commit(p.raw, 'derivatives/new.txt')
+  p.runner.pushes.length = 0
+  await refused(p, await p.send(p.raw, { remoteName: 'other' }), 'DERIVATIVES_IN_RAW')
+})
+
+test('a project never sent anywhere: only derivatives/ added since the analyses began are refused', { skip }, async () => {
+  const p = await rawProject({ bids: true, analysis: false })
+  for (const dir of [p.raw, join(p.raw, 'sub-01')]) git(dir, 'remote', 'remove', 'origin')
+  await commit(p.raw, 'derivatives/old.txt')
+  assert.equal((await startAnalysis(new ProcessRunner(), p.raw, { name: 'analysis/a' })).ok, true)
+  assert.equal((await startAnalysis(new ProcessRunner(), p.raw, { name: 'analysis/b' })).ok, true)
+  await commit(p.raw, 'notes.txt')
+  git(p.raw, 'remote', 'add', 'origin', await bare(join(p.root, 'new')))
+  const first = await p.adapter.runCommand('push', { projectPath: p.raw, remoteName: 'origin' })
+  assert.equal(first.ok, true, JSON.stringify(first.userError) + first.stdout)
+  git(p.raw, 'remote', 'remove', 'origin')
+  await commit(p.raw, 'derivatives/new.txt')
+  git(p.raw, 'remote', 'add', 'origin', await bare(join(p.root, 'newer')))
+  p.runner.pushes.length = 0
+  await refused(p, await p.send(p.raw), 'DERIVATIVES_IN_RAW')
+})
+
+test('git settings do not send tags along', { skip }, async () => {
+  const p = await analysisProject()
+  await commit(p.dir, 'summary.txt')
+  git(p.dir, 'tag', '-a', '-m', 'v', 'kept-here')
+  git(p.dir, 'config', 'push.followTags', 'true')
+  const result = await p.send(p.dir)
+  assert.equal(result.ok, true, result.stdout + result.stderr)
+  assert.equal(has_(p.server, 'refs/tags/kept-here'), false)
+})
+
+test('no server folders are made from a folder anywhere inside an analysis', { skip }, async () => {
+  const p = await analysisProject()
+  const { folder } = await resultFolder(p)
+  datalad(folder, 'create', '-d', '.', 'sub-09')
+  git(folder, 'remote', 'set-url', 'origin', 'ssh://lab/data/study')
+  let asked = 0
+  const result = await p.adapter.prepareSubjectRemotes(folder, {
+    remoteName: 'origin', favorites: ['ssh://lab/data'], runSsh: async () => { asked += 1; return { code: 0, stdout: '' } }
+  })
+  assert.equal(result.skipped, 'analysis')
+  assert.equal(asked, 0)
+})
+
+test('without analyses a run is not followed by a warning, even when git fails', { skip }, async () => {
+  const p = await rawProject({ analysis: false, bids: true })
+  const runner = new ProcessRunner()
+  const run = runner.run.bind(runner)
+  runner.run = (command, args, options) => args.includes('--show-prefix') ? Promise.reject(new Error('boom')) : run(command, args, options)
+  // Without the gate in front, the only look around is the one for the warning.
+  const result = await new DataLadAdapter({ runner, analysisGate: async () => null }).runCommand('run', { projectPath: p.raw, message: 'r', command: 'echo a > r.txt' })
+  assert.equal(result.ok, true, result.stderr)
+  assert.deepEqual(result.warnings.filter((w) => /raw data/.test(w.message)), [])
+})
+
+test('the result folders sent are those the index lists, as the trust check sees them', { skip }, async () => {
+  const p = await analysisProject()
+  await resultFolder(p)
+  git(p.dir, 'rm', '-q', '--cached', join('derivatives', 'fs'))
+  const result = await p.send(p.dir)
+  assert.equal(result.ok, true, JSON.stringify(result.userError) + result.stdout)
+  assert.deepEqual(p.runner.pushes.map(({ args }) => args.includes('-r')), [false])
+})
+
+test('a copy of raw data is known by its history, whatever its dataset id says', { skip }, async () => {
+  const p = await analysisProject()
+  const { folder } = await resultFolder(p)
+  git(folder, 'clone', '-q', p.serverSub, 'input')
+  const input = join(folder, 'input')
+  git(input, 'config', '-f', '.datalad/config', 'datalad.dataset.id', 'something-else')
+  git(input, 'commit', '-qam', 'another id')
+  git(folder, '-c', 'advice.addEmbeddedRepo=false', 'add', 'input')
+  git(folder, 'commit', '-qm', 'input')
+  datalad(p.dir, 'save', '-d', '.', '-m', 'input')
+  await refused(p, await p.send(p.dir), 'RAW_CHANGED')
+  p.untouched()
+})
+
+test('a raw change made by a run can be restored from History, saved, and then sent', { skip }, async () => {
+  const p = await analysisProject()
+  const before = git(p.dir, 'rev-parse', 'HEAD')
+  const run = (command) => p.adapter.runCommand('run', { projectPath: p.dir, message: 'r', command })
+  assert.equal((await run('echo more >> participants.tsv')).ok, true)
+  await refused(p, await p.send(p.dir), 'RAW_CHANGED')
+  const restore = (commitHash, paths) => p.adapter.runCommand('restoreFileFromCommit', { projectPath: p.dir, commitHash, paths })
+  const save = () => p.adapter.runCommand('save', { projectPath: p.dir, message: 'undo' })
+  // Anything but exactly the raw data's version stays refused.
+  assert.equal((await restore(git(p.dir, 'rev-parse', 'HEAD'), ['participants.tsv'])).userError?.code, 'RAW_IS_READ_ONLY')
+  await put(p.dir, 'participants.tsv', 'something else\n')
+  assert.equal((await save()).userError?.code, 'RAW_IS_READ_ONLY')
+  const restored = await restore(before, ['participants.tsv'])
+  assert.equal(restored.ok, true, JSON.stringify(restored.userError))
+  const saved = await save()
+  assert.equal(saved.ok, true, JSON.stringify(saved.userError) + saved.stderr)
+  const sent = await p.send(p.dir)
+  assert.equal(sent.ok, true, JSON.stringify(sent.userError) + sent.stdout)
+  p.untouched()
+})
+
+test('a deleted raw file can be restored and saved; nothing inside a raw nested folder is restored', { skip }, async () => {
+  const p = await analysisProject()
+  const before = git(p.dir, 'rev-parse', 'HEAD')
+  git(p.dir, 'rm', '-q', 'participants.tsv')
+  git(p.dir, 'commit', '-qm', 'deleted')
+  const restored = await p.adapter.runCommand('restoreFileFromCommit', { projectPath: p.dir, commitHash: before, paths: ['participants.tsv'] })
+  assert.equal(restored.ok, true, JSON.stringify(restored.userError))
+  const saved = await p.adapter.runCommand('save', { projectPath: p.dir, message: 'undo' })
+  assert.equal(saved.ok, true, JSON.stringify(saved.userError) + saved.stderr)
+  assert.deepEqual(await rawViolations(new ProcessRunner(), p.dir, 'main'), [])
+  // Inside a raw nested folder nothing is restored from here.
+  const nested = await p.adapter.runCommand('restoreFileFromCommit', { projectPath: p.dir, commitHash: before, paths: ['sub-01/anat.txt'] })
+  assert.equal(nested.userError?.code, 'RAW_IS_READ_ONLY')
+})
+
+test('a raw subject folder that is only behind does not stop Send', { skip }, async () => {
+  const p = await rawProject({ analysis: false })
+  await put(p.raw, 'sub-01/second.txt')
+  datalad(p.raw, 'save', '-d', '.', '-r', '-m', 'second')
+  datalad(p.raw, 'push', '-r', '--to', 'origin')
+  assert.equal((await startAnalysis(new ProcessRunner(), p.raw, { name: 'analysis/a' })).ok, true)
+  git(p.raw, 'push', '-q', 'origin', 'analysis/a')
+  const dir = join(p.root, 'analysis')
+  git(p.root, 'clone', '-q', p.server, dir)
+  git(p.root, 'clone', '-q', p.serverSub, join(dir, 'sub-01'))
+  git(dir, 'checkout', '-q', 'analysis/a')
+  git(join(dir, 'sub-01'), 'reset', '-q', '--hard', 'HEAD~1')
+  const before = { server: refs(p.server), sub: refs(p.serverSub) }
+  const result = await p.send(dir)
+  assert.equal(result.ok, true, JSON.stringify(result.userError) + result.stdout)
+  assert.deepEqual({ server: refs(p.server), sub: refs(p.serverSub) }, before)
+  const run = await p.adapter.runCommand('run', { projectPath: dir, message: 'r', command: 'echo a > r.txt' })
+  assert.deepEqual(run.warnings.filter((w) => /raw data/.test(w.message)), [])
+})
+
+for (const [adjusted, from] of [[false, 'HEAD'], [true, 'HEAD'], [true, 'HEAD~1']]) {
+  test(`an annexed raw file can be restored and saved${adjusted ? ` on an adjusted branch (Windows) from ${from}` : ''}`, { skip }, async () => {
+    const p = await rawProject({ analysis: false })
+    await put(p.raw, '.gitattributes', `${'* annex.backend=MD5E'}\n*.bin annex.largefiles=anything\n`)
+    await put(p.raw, 'scan.bin', 'original\n')
+    datalad(p.raw, 'save', '-d', '.', '-m', 'scan')
+    assert.equal((await startAnalysis(new ProcessRunner(), p.raw, { name: 'analysis/a' })).ok, true)
+    git(p.raw, 'config', 'worldline.rawbranch', 'main')
+    git(p.raw, 'checkout', '-q', 'analysis/a')
+    if (adjusted) git(p.raw, 'annex', 'adjust', '--unlock')
+    const before = git(p.raw, 'rev-parse', from)
+    await rm(join(p.raw, 'scan.bin'))
+    await put(p.raw, 'scan.bin', 'changed\n')
+    datalad(p.raw, 'save', '-d', '.', '-m', 'changed outside the app')
+    assert.deepEqual(await rawViolations(new ProcessRunner(), p.raw, 'main'), ['scan.bin'])
+    // Content that is not the raw data's stays refused, saved or restored.
+    await rm(join(p.raw, 'scan.bin'))
+    await put(p.raw, 'scan.bin', 'neither\n')
+    assert.equal((await p.adapter.runCommand('save', { projectPath: p.raw, message: 'x' })).userError?.code, 'RAW_IS_READ_ONLY')
+    git(p.raw, 'checkout', '-q', '--', 'scan.bin')
+    const restored = await p.adapter.runCommand('restoreFileFromCommit', { projectPath: p.raw, commitHash: before, paths: ['scan.bin'] })
+    assert.equal(restored.ok, true, JSON.stringify(restored.userError) + restored.stderr)
+    const saved = await p.adapter.runCommand('save', { projectPath: p.raw, message: 'undo' })
+    assert.equal(saved.ok, true, JSON.stringify(saved.userError) + saved.stderr)
+    assert.deepEqual(await rawViolations(new ProcessRunner(), p.raw, 'main'), [])
+  })
+}

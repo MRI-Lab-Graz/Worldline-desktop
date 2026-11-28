@@ -258,6 +258,42 @@ const touchesLabel = async (git, ...revisions) => (await labelInLog(git, ...revi
 const beyond = (ref, raw) => [ref, ...(raw ? [`^${raw}`] : [])]
 const addsLabel = (git, ref, raw) => touchesLabel(git, ...beyond(ref, raw))
 
+// Would merging `ref` bring in work of an analysis? A git failure counts as yes.
+export const bringsAnalysisWork = (runner, repo, ref) => touchesLabel(gitIn(runner, repo), ref, '^HEAD')
+
+// "Get new raw data" notes two things in the analysis folder's own settings: rawfrom (where it stood, until every
+// subject folder has followed) and readjust (a conflict is merged off git-annex's adjusted branch, Windows).
+export async function readjust(runner, repo) {
+  const git = (...args) => runner.run('git', ['-C', repo, ...args])
+  if ((await git('config', '--local', '--get', 'worldline.readjust')).failed) {
+    return true
+  }
+  // --force: the old adjusted branch is replaced. Nothing was only on it when the folder left it.
+  if ((await git('annex', 'adjust', '--unlock', '--force')).failed) {
+    return false
+  }
+  await git('config', '--local', '--unset', 'worldline.readjust')
+  return true
+}
+
+// After finishing or cancelling a merge: what to tell the person; null if it was not one of new raw data.
+export async function endNewRawDataMerge(runner, repo, { cancelled }) {
+  const git = (...args) => runner.run('git', ['-C', repo, ...args])
+  if ((await git('config', '--local', '--get', 'worldline.rawfrom')).failed) {
+    return null
+  }
+  const warnings = []
+  if (cancelled) {
+    await git('config', '--local', '--unset', 'worldline.rawfrom')
+  } else {
+    warnings.push({ message: 'Choose Get new raw data again to finish bringing in the subject folders.' })
+  }
+  if (!(await readjust(runner, repo))) {
+    warnings.push({ message: 'The folder could not be set back to how it was. Choose Get new raw data again.' })
+  }
+  return warnings
+}
+
 // The history guard: results never reach the raw data, whatever the branch is called now and whether it is
 // still marked. History is what counts: a commit outside the raw branch that touched a label. And once the raw
 // branch holds one itself (merged outside the app), leaving its history out would let everything through.
@@ -703,7 +739,7 @@ async function innerUntouched(runner, dir, depth = 0) {
 const holdsDatasets = async (dir) => Boolean(await lstat(join(dir, '.gitmodules')).catch(() => null))
 
 // Empty apart from the files macOS and Windows drop everywhere.
-const isEmptyFolder = (dir) => readdir(dir).then((found) => found.every((name) => IGNORED_FILE_NAMES.has(name)), () => false)
+export const isEmptyFolder = (dir) => readdir(dir).then((found) => found.every((name) => IGNORED_FILE_NAMES.has(name)), () => false)
 
 // Windows: a nested dataset sits on an adjusted branch, one commit of git-annex's own above the version recorded for
 // it. Plumbing only: `git log` could run programs named in the dataset's settings.
@@ -954,7 +990,7 @@ export async function rawViolations(runner, repo, rawBranch, { behind = true } =
 }
 
 // Up to five names, and how many more.
-const listed = (paths) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
+export const listed = (paths) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
 const readOnly = (paths) => {
   const found = tidy(paths)
   return found.length === 0 ? null : { code: 'RAW_IS_READ_ONLY', message: `The raw data is read-only here: ${listed(found)}. Change it in the raw data folder.` }
@@ -964,7 +1000,7 @@ const notCurrent = (paths) => {
   const one = found.length === 1
   return found.length === 0
     ? null
-    : { code: 'RAW_NOT_CURRENT', message: `${listed(found)} ${one ? 'is' : 'are'} not at the raw data's version yet. Get updates for ${one ? 'it' : 'them'} first.` }
+    : { code: 'RAW_NOT_CURRENT', message: `${listed(found)} ${one ? 'is' : 'are'} not at the raw data's version yet. Get new raw data first.` }
 }
 const STAYS = { code: 'ANALYSIS_STAYS', message: 'This folder is for one analysis and stays on it. Open the raw data folder or another analysis instead.' }
 const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })

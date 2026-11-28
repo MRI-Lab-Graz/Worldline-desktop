@@ -5,7 +5,11 @@ import { lstat, mkdir, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { localPath } from '../gui/folder-trust.js'
 import { isCopyableRemoteUrl, isSafeRelativeSubdatasetPath } from './adapter.js'
-import { LABEL_FILE, analysisInfo, findRawBranch, isAnalysisBranchName, parseLabel } from './analysis.js'
+import {
+  LABEL_FILE, analysisInfo, analysisRefusal, bringsAnalysisWork, findRawBranch, isAdjustedCommitOn, isAnalysisBranchName,
+  isEmptyFolder, listed, parseLabel, readjust
+} from './analysis.js'
+import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 import { redactUrlCredentials } from './redact.js'
 
@@ -193,6 +197,12 @@ async function realFolder(top, path) {
 const gitlinks = (listing) => [...listing.matchAll(/(?<=^|\0)160000 (?:commit )?([0-9a-f]+)(?: \d)?\t([^\0]+)/g)]
   .map(([, recorded, path]) => ({ recorded, path }))
 
+// git also tries "<path>.git" when <path> is no repository itself, and that could be a link to anywhere.
+async function isRepository(dir) {
+  const at = (name) => lstat(join(dir, name)).catch(() => null)
+  return Boolean((await at('.git'))?.isDirectory() || ((await at('HEAD'))?.isFile() && (await at('objects'))?.isDirectory()))
+}
+
 // Where a nested folder that the raw data folder cannot give comes from: {url, env}, or null. What .gitmodules says is
 // the dataset's own text: only a folder below the parent's address, or a plain server address.
 async function addressInside(parentUrl, path, declared) {
@@ -200,7 +210,7 @@ async function addressInside(parentUrl, path, declared) {
   if (below !== null) {
     // In a server that is a folder, a link below it could lead anywhere on this computer.
     const folder = localPath(parentUrl, '.')
-    if (!isSafeRelativeSubdatasetPath(below) || (folder !== null && !(await realFolder(folder, below)))) {
+    if (!isSafeRelativeSubdatasetPath(below) || (folder !== null && !((await realFolder(folder, below)) && (await isRepository(join(folder, below)))))) {
       return null
     }
     return { url: `${parentUrl.replace(/[\\/]+$/, '')}/${below}` }
@@ -231,7 +241,8 @@ async function cloneNested({ runner, runOptions, run }, { url, env }, target, re
 
 // Installs the nested folders of `target`: from `source` (the same folder in the raw data) where it has the recorded
 // version, else from the address. rawPaths: those of the raw data; one of them that was never installed stays so.
-async function installNested(copy, { target, source, url, rawPaths, prefix = '', depth = 0 }) {
+// only: just these paths.
+async function installNested(copy, { target, source, url, rawPaths, only, prefix = '', depth = 0 }) {
   const { runner, run, missed } = copy
   const links = gitlinks(await run(target, ['ls-files', '-s', '-z']))
   if (links.length === 0) {
@@ -247,7 +258,7 @@ async function installNested(copy, { target, source, url, rawPaths, prefix = '',
   const nameOf = new Map([...(await settings('path'))].map(([name, path]) => [path, name]))
   const urls = await settings('url')
 
-  for (const { path, recorded } of links) {
+  for (const { path, recorded } of links.filter((link) => !only || only.has(link.path))) {
     const label = `${prefix}${path}`
     const dir = join(target, path)
     if (depth >= MAX_NESTED_DEPTH || !isSafeRelativeSubdatasetPath(path) || !(await realFolder(target, path))) {
@@ -269,7 +280,7 @@ async function installNested(copy, { target, source, url, rawPaths, prefix = '',
         missed.push(label) // never quietly pointed at the folder here instead of its server
         continue
       }
-      origin = await copyRepo(copy, { source: from, target: dir, server, branches: branch ? [[branch, recorded]] : [], head: branch, tip: recorded })
+      origin = await copyRepo(copy, { source: from, target: dir, server, branches: branch ? [[branch, recorded]] : [], head: branch, tip: recorded, wanted: [recorded] })
     } else if (!there && rawPaths?.has(path)) {
       continue
     } else {
@@ -386,4 +397,281 @@ export async function createAnalysisFolder(adapter, projectPath, branch, runOpti
   }
   const reason = copy.missed.length > 0 ? `Not downloaded: ${copy.missed.join(', ')}.` : undefined
   return { ok: true, path, created: true, ...(reason ? { reason } : {}) }
+}
+
+// Get new raw data: the raw data branch from the analysis folder's origin into the analysis, nested folders included.
+// Never the other way, and never data content.
+
+const refused = (message) => ({ ok: false, warnings: [{ message }] })
+const STOPPED_EARLY = 'Stopped. Nothing was brought in.'
+const STOPPED_LATE = 'Stopped. The new raw data came in, but not every subject folder. Choose Get new raw data again.'
+const NO_RECURSE = ['-c', 'submodule.recurse=false']
+const lastLine = (result) => redactUrlCredentials((result.stderr || result.stdout).trim().split(/\r?\n/).at(-1))
+const holds = async (git, commit, ref) => !(await git('merge-base', '--is-ancestor', commit, ref)).failed
+
+// Unsaved, new and ignored files: {state, path}. null: cannot tell. Nested folders are looked at one by one.
+async function unsaved(git) {
+  const status = await git('--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored',
+    '--ignore-submodules=all')
+  return status.failed
+    ? null
+    : status.stdout.split('\0').filter(Boolean)
+      .map((entry) => ({ state: entry.slice(0, 2), path: entry.slice(3).replace(/\/$/, '') }))
+      .filter(({ path }) => !IGNORED_FILE_NAMES.has(basename(path)))
+}
+
+// Is one of these the other, or inside it? Any case: Windows keeps "A" and "a" in one file.
+const overlap = (a, b) => {
+  const [one, other] = [a.toLowerCase(), b.toLowerCase()]
+  return one === other || one.startsWith(`${other}/`) || other.startsWith(`${one}/`)
+}
+
+// One installed nested folder to the version `recorded`: 'ok', 'left' (own saves or changes) or 'missed'.
+async function moveNested({ runner, runOptions }, dir, recorded) {
+  const git = lookIn(runner, dir)
+  const head = (await answer(git, 'symbolic-ref', '-q', 'HEAD'))?.replace(/^refs\/heads\//, '')
+  const adjusted = head && ADJUSTED_BRANCH_PATTERN.exec(head)?.[1]
+  const version = await answer(git, 'rev-parse', '--verify', '-q', adjusted ? `refs/heads/${adjusted}` : 'HEAD')
+  const own = !version || (adjusted && !(await isAdjustedCommitOn(runner, dir, version)))
+  if (!own && version === recorded) {
+    return 'ok'
+  }
+  const changes = own ? null : await unsaved(git)
+  if (!changes || changes.some(({ state }) => state !== '!!')) {
+    return 'left'
+  }
+  const fetch = (...what) => runner.run('git', ['-C', dir, 'fetch', '-q', '--no-tags', '--no-recurse-submodules', 'origin', ...what], runOptions)
+  await fetch('+refs/heads/*:refs/remotes/origin/*', '^refs/heads/adjusted/*')
+  const here = async () => (await answer(git, 'cat-file', '-t', recorded)) === 'commit'
+  if (!(await here()) && ((await fetch(recorded)).failed || !(await here()))) {
+    return 'missed'
+  }
+  const brings = await git('diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', version, recorded, '--')
+  // git writes over ignored files without asking.
+  const written = brings.failed ? null : brings.stdout.split('\0').filter(Boolean)
+  if (!written || !(await holds(git, version, recorded)) || changes.some(({ path }) => written.some((other) => overlap(path, other)))) {
+    return 'left'
+  }
+  // A plain fast-forward. git-annex does it on its adjusted branch, where git itself cannot.
+  const args = adjusted
+    ? [...NO_RECURSE, 'annex', 'merge', recorded]
+    : head ? [...NO_RECURSE, 'merge', '-q', '--ff-only', recorded] : ['checkout', '-q', '--detach', recorded]
+  const moved = await git(...args)
+  return !moved.failed && (await answer(git, 'rev-parse', adjusted ? `refs/heads/${adjusted}` : 'HEAD')) === recorded ? 'ok' : 'left'
+}
+
+// Brings the nested folders of `target` to the recorded versions and installs the new ones. only: just these paths.
+// before: the commit of `target` from before the merge, which says what is new (null: all of it; one that was there
+// and is not installed stays so).
+async function updateNested(copy, { target, source, url, only, before, prefix = '', depth = 0 }) {
+  const { runner, runOptions, run, missed, left } = copy
+  const git = lookIn(runner, target)
+  const earlier = before === null ? '' : before ? await answer(git, 'ls-tree', '-r', '-z', '--full-tree', before) : null
+  const old = earlier === null ? null : new Map(gitlinks(earlier).map((link) => [link.path, link.recorded]))
+  for (const { path, recorded } of gitlinks(await run(target, ['ls-files', '-s', '-z']))) {
+    if (only && !only.has(path)) {
+      continue
+    }
+    if (runOptions.signal?.aborted) {
+      throw new Error('Stopped.')
+    }
+    const label = `${prefix}${path}`
+    const dir = join(target, path)
+    if (depth >= MAX_NESTED_DEPTH || !isSafeRelativeSubdatasetPath(path) || !(await realFolder(target, path))) {
+      missed.push(label)
+      continue
+    }
+    if (!(await lstat(join(dir, '.git')).catch(() => null))) {
+      if (old && !old.has(path)) {
+        // Only into an empty folder: nothing of the person's is ever written over.
+        if (await isEmptyFolder(dir)) {
+          await installNested(copy, { target, source, url, only: new Set([path]), prefix, depth })
+        } else {
+          missed.push(label)
+        }
+      }
+      continue
+    }
+    const state = await moveNested(copy, dir, recorded)
+    if (state !== 'ok') {
+      ;(state === 'left' ? left : missed).push(label)
+      continue
+    }
+    await updateNested(copy, {
+      target: dir, source: source && join(source, path), url: (await answer(lookIn(runner, dir), 'remote', 'get-url', 'origin')) ?? '',
+      before: old ? old.get(path) ?? null : undefined, prefix: `${label}/`, depth: depth + 1
+    })
+  }
+}
+
+// Saves of the raw data folder that its server does not have: they cannot come from there.
+async function unsentWarning(runner, rawFolder, raw, url) {
+  if (await sameFolder(url, rawFolder)) {
+    return []
+  }
+  const server = await addressOf(runner, rawFolder, raw).catch(() => null)
+  const count = server && Number(await answer(lookIn(runner, rawFolder), 'rev-list', '--count', `refs/heads/${raw}`, '--not', `--remotes=${server.remote}`))
+  if (!count) {
+    return []
+  }
+  const [saves, are, they] = count === 1 ? ['save', 'is', 'it is'] : ['saves', 'are', 'they are']
+  return [{ message: `${count} ${saves} in your raw data folder ${are} not sent yet, so ${they} not included.` }]
+}
+
+// Merges the fetched commit `id` into the analysis branch: null when done, else the result to give back.
+async function mergeRawData(adapter, dir, { branch, adjusted, tip, id, raw }, runOptions) {
+  const { runner } = adapter
+  const git = lookIn(runner, dir)
+  if (await bringsAnalysisWork(runner, dir, id)) {
+    return refused('The raw data holds analysis work, so nothing was brought in.')
+  }
+  const refusal = await analysisRefusal(runner, 'update', { projectPath: dir, incoming: [{ ref: id, name: `refs/remotes/origin/${raw}` }] })
+  if (refusal) {
+    return refused(refusal.message)
+  }
+  const incoming = await git('diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', `${tip}...${id}`, '--')
+  const changes = await unsaved(git)
+  // Exit 1: the two do not fit together; the names of the files follow the new tree.
+  const trial = await git('merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', tip, id)
+  if (incoming.failed || !changes || (trial.failed && trial.exitCode !== 1)) {
+    return refused('Nothing was brought in: this folder could not be compared with the new raw data.')
+  }
+  const touched = incoming.stdout.split('\0').filter(Boolean)
+  // git writes over ignored files without asking, so those count too. A conflict on an adjusted branch means leaving
+  // that branch, which wants everything saved.
+  const leaves = adjusted && trial.failed
+  const inTheWay = changes.filter(({ state, path }) =>
+    (state !== '!!' && (leaves || (state[0] !== ' ' && state !== '??'))) || touched.some((other) => overlap(path, other)))
+  if (inTheWay.length > 0) {
+    return refused(`Nothing was brought in. Save your work first: ${listed(inTheWay.map(({ path }) => path))}.`)
+  }
+  if (runOptions.signal?.aborted) {
+    return refused(STOPPED_EARLY)
+  }
+
+  const set = (key, value) => git('config', '--local', `worldline.${key}`, value)
+  if ((await answer(git, 'config', '--local', '--get', 'worldline.rawfrom')) === null) {
+    await set('rawfrom', tip)
+  }
+  // No Stop signal from here on: a merge killed halfway leaves a folder nobody can tidy up in the app.
+  const message = `Merge remote-tracking branch 'origin/${raw}'`
+  let merged
+  if (adjusted && !leaves) {
+    merged = await git(...NO_RECURSE, 'annex', 'merge', id) // merges into the branch underneath and into the adjusted one
+  } else {
+    // On a conflict git-annex would rename files by itself and leave nothing to finish or cancel, and a merge saved on
+    // the adjusted branch cannot be carried back. So that merge happens on the analysis branch itself.
+    if (leaves) {
+      await set('readjust', 'true')
+      const left = await git(...NO_RECURSE, 'checkout', '-q', branch)
+      if (left.failed) {
+        return refused(`Nothing was brought in: ${lastLine(left)}`)
+      }
+    }
+    merged = await git(...NO_RECURSE, 'merge', '--no-edit', '--ff', '-m', message, id)
+  }
+  if ((await answer(git, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')) !== null) {
+    const unmerged = await answer(git, 'diff', '--name-only', '-z', '--diff-filter=U') ?? ''
+    const files = listed(unmerged.split('\0').filter(Boolean))
+    return {
+      ok: true,
+      conflicts: true,
+      warnings: [{ message: `Your results and the new raw data both have: ${files}. Keep the raw data's version, or cancel the merge, rename your files, save and try again.` }]
+    }
+  }
+  const came = await holds(git, id, `refs/heads/${branch}`)
+  if (!came) {
+    await git('config', '--local', '--unset', 'worldline.rawfrom')
+  }
+  if (!(await readjust(runner, dir)) || !came || merged.failed) {
+    return refused(`${came ? 'The new raw data came in, but the folder could not be updated' : 'Nothing was brought in'}: ${lastLine(merged)}`)
+  }
+  return null
+}
+
+// {ok, warnings, conflicts?}. conflicts: a merge is open, to be finished or cancelled like any other.
+export async function getNewRawData(adapter, folder, runOptions = {}) {
+  const { runner } = adapter
+  const dir = resolve(folder)
+  const git = lookIn(runner, dir)
+  const note = (key) => answer(git, 'config', '--local', '--get', `worldline.${key}`)
+  const rawFolder = (await answer(git, 'rev-parse', '--show-prefix')) === '' ? await note('rawfolder') : null
+  if (!rawFolder || (await note('ready')) !== 'true') {
+    return refused('Open an analysis folder first.')
+  }
+  const info = await analysisInfo(runner, dir)
+  const branch = info.current
+  // The folder made for this analysis, found the way "Open" finds it: no other one.
+  if (info.kind !== 'analysis' || !(await sameFolder(dir, folderPath(rawFolder, branch)))) {
+    return refused('This folder is not on its analysis any more, so nothing was brought in.')
+  }
+  for (const open of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
+    if ((await answer(git, 'rev-parse', '-q', '--verify', open)) !== null) {
+      return refused('A merge is unfinished here. Finish the merge or cancel it first.')
+    }
+  }
+  if (!(await readjust(runner, dir))) {
+    return refused('The folder could not be set back to how it was.')
+  }
+
+  const raw = info.rawBranch
+  if (runOptions.signal?.aborted) {
+    return refused(STOPPED_EARLY)
+  }
+  // The raw data branch and git-annex's records of where files are (a pattern, so that none is no error). Nothing else.
+  const fetched = await runner.run('git', ['-C', dir, 'fetch', '-q', '--no-tags', '--no-recurse-submodules', 'origin',
+    `+refs/heads/${raw}:refs/remotes/origin/${raw}`, '+refs/heads/git-annex*:refs/remotes/origin/git-annex*'], runOptions)
+  if (runOptions.signal?.aborted) {
+    return refused(STOPPED_EARLY)
+  }
+  const id = fetched.failed ? null : await answer(git, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${raw}^{commit}`)
+  if (!id) {
+    return refused(`The new raw data could not be fetched: ${lastLine(fetched)}`)
+  }
+
+  const head = (await answer(git, 'symbolic-ref', '-q', 'HEAD'))?.replace(/^refs\/heads\//, '') ?? ''
+  const adjusted = ADJUSTED_BRANCH_PATTERN.test(head)
+  if (adjusted && !head.endsWith('(unlocked)')) {
+    return refused('This folder is on a kind of branch that cannot take new raw data here.')
+  }
+  const tipNow = () => answer(git, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`)
+  // Saves made by hand on the adjusted branch go to the analysis branch first, or they would not be compared.
+  if (adjusted && !(await isAdjustedCommitOn(runner, dir, await tipNow())) &&
+    (await git(...NO_RECURSE, 'annex', 'merge', `refs/heads/${branch}`)).failed) {
+    return refused('Nothing was brought in: your saves could not be put in order. Save your work, then try again.')
+  }
+  const tip = await tipNow()
+  const url = await answer(git, 'remote', 'get-url', 'origin') ?? ''
+  const unsent = await unsentWarning(runner, rawFolder, raw, url)
+
+  if (!(await holds(git, id, tip))) {
+    const result = await mergeRawData(adapter, dir, { branch, adjusted, tip, id, raw }, runOptions)
+    if (result) {
+      return { ...result, warnings: [...result.warnings, ...unsent] }
+    }
+  }
+  if (runOptions.signal?.aborted) {
+    return refused(STOPPED_LATE)
+  }
+
+  // The copy itself ends before a Stop counts, so that no folder is left half made; a download can be stopped.
+  const copy = { runner, runOptions, run: steps(runner, {}), missed: [], left: [] }
+  try {
+    const only = new Set(gitlinks(await copy.run(dir, ['ls-tree', '-r', '-z', '--full-tree', id])).map((link) => link.path))
+    await updateNested(copy, { target: dir, source: rawFolder, url, only, before: (await note('rawfrom')) ?? tip })
+  } catch (error) {
+    return refused(runOptions.signal?.aborted ? STOPPED_LATE : `The new raw data came in, but not every subject folder: ${error.message}`)
+  }
+  const warnings = []
+  const { left, missed } = copy
+  if (left.length > 0) {
+    const have = left.length === 1 ? 'It has its' : 'They have their'
+    warnings.push({ message: `Not updated: ${listed(left)}. ${have} own saves or unsaved changes.` })
+  }
+  if (missed.length > 0) {
+    warnings.push({ message: `Not downloaded: ${listed(missed)}.` })
+  } else {
+    await git('config', '--local', '--unset', 'worldline.rawfrom') // fails if there was nothing new
+  }
+  return { ok: true, warnings: [...warnings, ...unsent] }
 }

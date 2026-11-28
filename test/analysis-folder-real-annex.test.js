@@ -7,7 +7,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
-import { analysisFolderName, createAnalysisFolder, planAnalysisFolder } from '../src/datalad/analysis-folder.js'
+import { analysisFolderName, createAnalysisFolder, getNewRawData, planAnalysisFolder } from '../src/datalad/analysis-folder.js'
 import { analysisInfo, analysisRefusal, startAnalysis } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 import { findExecVectors } from '../src/gui/folder-trust.js'
@@ -470,4 +470,370 @@ test('a server address with a password is not copied', { skip }, async () => {
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'The server address of this project cannot be copied (it holds a password or is not a plain address).')
   await missing(p.folder)
+})
+
+// Task 7 leftovers.
+test('a recorded version that only an adjusted branch reaches does not stop creation', { skip }, async () => {
+  const p = await rawProject()
+  // What a parent saved by hand can record: git-annex's own commit, on no branch but the adjusted one.
+  adjust(p.sub)
+  git(p.raw, 'add', 'sub-01')
+  git(p.raw, 'commit', '-qm', 'records the adjusted commit')
+  git(p.raw, 'branch', '-q', '-f', 'analysis/a', git(p.raw, 'commit-tree', '-p', 'main', '-m', 'mark', git(p.raw, 'merge-tree', '--write-tree', `--merge-base=main~1`, 'main', 'analysis/a')))
+  const recorded = git(p.raw, 'rev-parse', 'main:sub-01')
+  assert.equal(git(p.sub, 'branch', '--contains', recorded, '--format=%(refname:short)'), 'adjusted/main(unlocked)')
+  const dir = await created(p)
+  assert.equal(git(join(dir, 'sub-01'), 'rev-parse', 'refs/heads/main'), recorded)
+})
+
+test('a folder of a server that is no repository is never taken for the repository beside it', { skip }, async () => {
+  const p = await sentResults()
+  const there = join(p.server, 'derivatives', 'fs')
+  await rename(there, join(p.root, 'private'))
+  await mkdir(there)
+  await symlink(join(p.root, 'private'), `${there}.git`, 'junction')
+  const result = await create(p)
+  assert.deepEqual([result.ok, result.reason], [true, 'Not downloaded: derivatives/fs.'])
+  assert.deepEqual(await readdir(join(result.path, 'derivatives', 'fs')), [])
+})
+
+// Get new raw data.
+
+// New raw data arrives: a file, a changed subject and a new subject, saved in the raw data folder and (usually) sent.
+async function moreRaw(p, { send = true, subject = 'sub-02' } = {}) {
+  await put(p.raw, 'new.txt')
+  await put(p.raw, 'sub-01/more.txt')
+  datalad(p.raw, 'create', '-c', 'text2git', '-d', '.', subject)
+  await put(p.raw, `${subject}/a.txt`)
+  await put(p.raw, `${subject}/scan.dat`, BINARY)
+  datalad(p.raw, 'save', '-d', '.', '-r', '-m', 'more raw')
+  if (p.server) {
+    const there = await bare(join(p.server, subject))
+    git(join(p.raw, subject), 'remote', 'add', 'origin', there)
+    if (send) datalad(p.raw, 'push', '-r', '--to', 'origin')
+  }
+}
+
+// An analysis folder with a saved result; adjusted: as on Windows.
+async function working(p, { adjusted = false } = {}) {
+  const dir = await created(p)
+  if (adjusted) {
+    adjust(join(dir, 'sub-01'))
+    adjust(dir)
+  }
+  await put(dir, 'result.txt')
+  const saved = await adapter.runCommand('save', { projectPath: dir, message: 'a result' })
+  assert.equal(saved.ok, true, saved.stderr)
+  return dir
+}
+
+const get = (dir, options) => getNewRawData(adapter, dir, options)
+const refs = (repo) => git(repo, '--git-dir=.', 'for-each-ref', '--format=%(refname) %(objectname)')
+const rawRefsOf = (p) => [p.server, p.serverSub].map((repo) => refs(repo).split('\n').filter((line) => /refs\/heads\/main /.test(line)).join())
+const messages = (result) => result.warnings.map((warning) => warning.message)
+const save = (dir, message) => adapter.runCommand('save', { projectPath: dir, message })
+const send = (dir) => adapter.runCommand('push', { projectPath: dir, remoteName: 'origin' })
+const recordedIn = (dir, path) => git(dir, 'rev-parse', `HEAD:${path}`)
+const atRecorded = (dir, path) => assert.equal(tipOf(join(dir, path)), recordedIn(dir, path), path)
+
+async function arrived(dir, subject = 'sub-02') {
+  assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'new.txt\n')
+  assert.equal(await readFile(join(dir, 'sub-01', 'more.txt'), 'utf8'), 'sub-01/more.txt\n')
+  assert.equal(await readFile(join(dir, subject, 'a.txt'), 'utf8'), `${subject}/a.txt\n`)
+  assert.equal(await readFile(join(dir, 'result.txt'), 'utf8'), 'result.txt\n')
+  atRecorded(dir, 'sub-01')
+  atRecorded(dir, subject)
+  // Never data content.
+  await assert.rejects(readFile(join(dir, subject, 'scan.dat')).then((data) => assert.deepEqual(data, BINARY)))
+}
+
+for (const adjusted of [false, true]) {
+  const how = adjusted ? 'on adjusted branches' : 'on plain branches'
+  for (const server of [true, false]) {
+    test(`new raw data arrives ${how}, ${server ? 'from the server' : 'from the raw data folder'}`, { skip }, async () => {
+      const p = await rawProject({ server })
+      const dir = await working(p, { adjusted })
+      await moreRaw(p)
+      const before = await snapshot(p.raw)
+      const there = server && rawRefsOf(p)
+      assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+      await arrived(dir)
+      assert.deepEqual(await snapshot(p.raw), before)
+      assert.equal(branchOf(dir), 'analysis/a')
+      assert.equal(git(dir, 'symbolic-ref', '--short', 'HEAD').startsWith('adjusted/'), adjusted)
+      assert.deepEqual(await findExecVectors(dir), [])
+      assert.equal(git(join(dir, 'sub-02'), 'remote', 'get-url', 'origin'), server ? join(p.server, 'sub-02') : join(p.raw, 'sub-02'))
+      assert.deepEqual((await adapter.getWorkingTreeStatus(dir)).files, [])
+      // The new data can be had on request.
+      datalad(join(dir, 'sub-02'), 'get', '--', 'scan.dat')
+      assert.deepEqual(await readFile(join(dir, 'sub-02', 'scan.dat')), BINARY)
+      await put(dir, 'second.txt')
+      assert.equal((await save(dir, 'second')).ok, true)
+      assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+      if (server) {
+        const sent = await send(dir)
+        assert.equal(sent.ok, true, sent.stdout + sent.stderr)
+        assert.deepEqual(rawRefsOf(p), there)
+        assert.equal(git(p.server, '--git-dir=.', 'rev-parse', 'analysis/a'), git(dir, 'rev-parse', 'analysis/a'))
+      }
+    })
+  }
+
+  for (const keep of ['theirs', 'abort']) {
+    test(`a result that collides with new raw data is a merge to ${keep === 'abort' ? 'cancel' : 'finish'}, ${how}`, { skip }, async () => {
+      const p = await rawProject()
+      const dir = await working(p, { adjusted })
+      await put(dir, 'new.txt', 'my own\n')
+      assert.equal((await save(dir, 'mine')).ok, true)
+      const before = git(dir, 'rev-parse', 'analysis/a')
+      await moreRaw(p)
+      const result = await get(dir)
+      assert.deepEqual([result.ok, result.conflicts], [true, true], messages(result).join())
+      assert.match(messages(result).join(), /new\.txt/)
+      const status = await adapter.getWorkingTreeStatus(dir)
+      assert.equal(status.mergeInProgress, true)
+      assert.equal((await get(dir)).ok, false, 'not while a merge is open')
+      if (keep === 'abort') {
+        const aborted = await adapter.runCommand('abortMerge', { projectPath: dir })
+        assert.equal(aborted.ok, true, aborted.stderr)
+        assert.equal(git(dir, 'rev-parse', 'analysis/a'), before)
+        assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'my own\n')
+      } else {
+        await adapter.resolveConflict(dir, 'new.txt', 'theirs')
+        const finished = await adapter.runCommand('finishMerge', { projectPath: dir })
+        assert.equal(finished.ok, true, finished.stderr)
+        assert.deepEqual(messages(finished), ['Choose Get new raw data again to finish bringing in the subject folders.'])
+        assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+        await arrived(dir)
+        const sent = await send(dir)
+        assert.equal(sent.ok, true, sent.stdout + sent.stderr)
+      }
+      assert.equal(git(dir, 'symbolic-ref', '--short', 'HEAD').startsWith('adjusted/'), adjusted)
+      assert.deepEqual((await adapter.getWorkingTreeStatus(dir)).files, [])
+    })
+  }
+}
+
+test('keeping the result instead of the new raw file is refused', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await put(dir, 'new.txt', 'my own\n')
+  await save(dir, 'mine')
+  await moreRaw(p)
+  assert.equal((await get(dir)).conflicts, true)
+  await adapter.resolveConflict(dir, 'new.txt', 'ours')
+  assert.equal((await adapter.runCommand('finishMerge', { projectPath: dir })).userError?.code, 'RAW_IS_READ_ONLY')
+})
+
+test('raw saves not yet sent are mentioned and not brought in', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await put(p.raw, 'unsent.txt')
+  datalad(p.raw, 'save', '-m', 'one')
+  assert.deepEqual(messages(await get(dir)), ['1 save in your raw data folder is not sent yet, so it is not included.'])
+  await put(p.raw, 'unsent-2.txt')
+  datalad(p.raw, 'save', '-m', 'two')
+  assert.deepEqual(messages(await get(dir)), ['2 saves in your raw data folder are not sent yet, so they are not included.'])
+  await missing(join(dir, 'unsent.txt'))
+})
+
+test('only the raw data branch comes in', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p, { adjusted: true })
+  const extra = git(dir, 'commit-tree', 'main^{tree}', '-p', 'analysis/a', '-m', 'EXTRA')
+  git(dir, 'update-ref', 'refs/heads/synced/analysis/a', extra)
+  git(p.server, '--git-dir=.', 'update-ref', 'refs/heads/other', git(p.server, '--git-dir=.', 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'OTHER'))
+  await moreRaw(p)
+  assert.equal((await get(dir)).ok, true)
+  assert.doesNotMatch(git(dir, 'log', '--format=%s', 'analysis/a'), /EXTRA|OTHER/)
+  assert.equal(git(dir, 'for-each-ref', 'refs/remotes/origin/other'), '')
+})
+
+test('a subject with its own saves or changes is left alone and named', { skip }, async () => {
+  for (const kind of ['saved', 'unsaved']) {
+    const p = await rawProject()
+    const dir = await working(p)
+    const sub = join(dir, 'sub-01')
+    await put(sub, 'own.txt')
+    if (kind === 'saved') datalad(sub, 'save', '-m', 'own')
+    const before = tipOf(sub)
+    await moreRaw(p)
+    const result = await get(dir)
+    assert.equal(result.ok, true, kind)
+    assert.deepEqual(messages(result), ['Not updated: sub-01. It has its own saves or unsaved changes.'], kind)
+    assert.equal(tipOf(sub), before)
+    assert.equal(await readFile(join(sub, 'own.txt'), 'utf8'), 'own.txt\n')
+    assert.equal(await readFile(join(dir, 'sub-02', 'a.txt'), 'utf8'), 'sub-02/a.txt\n')
+  }
+})
+
+test('an ignored file is never written over by new raw data', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await moreRaw(p)
+  const ignore = (repo, name) => appendFile(join(repo, '.git', 'info', 'exclude'), `${name}\n`)
+  await ignore(dir, 'new.txt')
+  await put(dir, 'new.txt', 'mine\n')
+  assert.deepEqual(messages(await get(dir)), ['Nothing was brought in. Save your work first: new.txt.'])
+  await rename(join(dir, 'new.txt'), join(p.root, 'kept'))
+  await ignore(join(dir, 'sub-01'), 'more.txt')
+  await put(dir, 'sub-01/more.txt', 'mine\n')
+  assert.deepEqual(messages(await get(dir)), ['Not updated: sub-01. It has its own saves or unsaved changes.'])
+  assert.equal(await readFile(join(dir, 'sub-01', 'more.txt'), 'utf8'), 'mine\n')
+})
+
+test('new subjects the raw data folder does not have come from the server; folders left out stay so', { skip }, async () => {
+  const p = await rawProject({
+    before: async (p) => {
+      datalad(p.raw, 'create', '-c', 'text2git', '-d', '.', 'sub-00')
+      datalad(p.raw, 'save', '-d', '.', '-r', '-m', 'zero')
+      git(join(p.raw, 'sub-00'), 'remote', 'add', 'origin', await bare(join(p.server, 'sub-00')))
+      datalad(p.raw, 'push', '-r', '--to', 'origin')
+      await rename(join(p.raw, 'sub-00'), join(p.root, 'sub-00 away'))
+      await mkdir(join(p.raw, 'sub-00'))
+    }
+  })
+  const dir = await working(p)
+  await moreRaw(p)
+  datalad(join(p.raw, 'sub-02'), 'create', '-c', 'text2git', '-d', '.', 'ses-1')
+  await put(p.raw, 'sub-02/ses-1/run.txt')
+  datalad(p.raw, 'save', '-d', '.', '-r', '-m', 'session')
+  await bare(join(p.server, 'sub-02', 'ses-1'))
+  git(join(p.raw, 'sub-02', 'ses-1'), 'remote', 'add', 'origin', join(p.server, 'sub-02', 'ses-1'))
+  datalad(p.raw, 'push', '-r', '--to', 'origin')
+  await rename(join(p.raw, 'sub-02'), join(p.root, 'sub-02 away'))
+  await mkdir(join(p.raw, 'sub-02'))
+  assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+  assert.equal(await readFile(join(dir, 'sub-02', 'ses-1', 'run.txt'), 'utf8'), 'sub-02/ses-1/run.txt\n')
+  assert.equal(git(join(dir, 'sub-02'), 'remote', 'get-url', 'origin'), `${p.server}/sub-02`)
+  atRecorded(dir, 'sub-02')
+  assert.deepEqual(await readdir(join(dir, 'sub-00')), [])
+})
+
+test('a session new inside a subject that moved is installed', { skip }, async () => {
+  const p = await rawProject({ server: false })
+  const dir = await working(p, { adjusted: true })
+  datalad(p.sub, 'create', '-c', 'text2git', '-d', '.', 'ses-1')
+  await put(p.sub, 'ses-1/run.txt')
+  datalad(p.raw, 'save', '-d', '.', '-r', '-m', 'session')
+  assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+  assert.equal(await readFile(join(dir, 'sub-01', 'ses-1', 'run.txt'), 'utf8'), 'ses-1/run.txt\n')
+})
+
+test('a new subject that cannot be downloaded is named, and the next try brings it', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await moreRaw(p)
+  await rename(join(p.raw, 'sub-02'), join(p.root, 'sub-02 away'))
+  await mkdir(join(p.raw, 'sub-02'))
+  await rename(join(p.server, 'sub-02'), join(p.root, 'server sub-02 away'))
+  const result = await get(dir)
+  assert.deepEqual([result.ok, messages(result)], [true, ['Not downloaded: sub-02.']])
+  await rename(join(p.root, 'server sub-02 away'), join(p.server, 'sub-02'))
+  assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+  atRecorded(dir, 'sub-02')
+})
+
+test('a folder of results where a new subject belongs is never overwritten', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await put(dir, 'sub-02/mine.txt')
+  await moreRaw(p)
+  const before = git(dir, 'rev-parse', 'HEAD')
+  const result = await get(dir)
+  assert.equal(result.ok, false)
+  assert.deepEqual(messages(result), ['Nothing was brought in. Save your work first: sub-02/mine.txt.'])
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), before)
+  assert.equal(await readFile(join(dir, 'sub-02', 'mine.txt'), 'utf8'), 'sub-02/mine.txt\n')
+})
+
+test('unsaved work the new raw data would touch stops it; other unsaved work stays', { skip }, async () => {
+  for (const adjusted of [false, true]) {
+    const p = await rawProject()
+    const dir = await working(p, { adjusted })
+    await moreRaw(p)
+    await put(dir, 'new.txt', 'unsaved\n')
+    const before = git(dir, 'rev-parse', 'analysis/a')
+    const refused = await get(dir)
+    assert.deepEqual([refused.ok, messages(refused)], [false, ['Nothing was brought in. Save your work first: new.txt.']])
+    assert.equal(git(dir, 'rev-parse', 'analysis/a'), before)
+    await rename(join(dir, 'new.txt'), join(dir, 'other.txt'))
+    assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+    assert.equal(await readFile(join(dir, 'other.txt'), 'utf8'), 'unsaved\n')
+    await arrived(dir)
+  }
+})
+
+test('only a real analysis folder on its analysis gets new raw data', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  await moreRaw(p)
+  const NOT = 'Open an analysis folder first.'
+  assert.deepEqual(await get(p.raw), { ok: false, warnings: [{ message: NOT }] })
+  assert.deepEqual(await get(join(dir, 'sub-01')), { ok: false, warnings: [{ message: NOT }] })
+  git(dir, 'config', 'worldline.ready', 'false')
+  assert.deepEqual(await get(dir), { ok: false, warnings: [{ message: NOT }] })
+  git(dir, 'config', 'worldline.ready', 'true')
+  const before = git(dir, 'rev-parse', 'HEAD')
+  git(dir, 'rm', '-q', '.worldline-analysis.json')
+  git(dir, 'commit', '-qm', 'mark gone')
+  assert.equal((await get(dir)).ok, false)
+  git(dir, 'reset', '-q', '--hard', before)
+  git(dir, 'checkout', '-q', '-b', 'side')
+  assert.equal((await get(dir)).ok, false)
+  git(dir, 'checkout', '-q', 'analysis/a')
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), before)
+  await missing(join(dir, 'new.txt'))
+})
+
+test('raw data that holds analysis work is not brought in', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p)
+  assert.deepEqual(await startAnalysis(runner, p.raw, { name: 'analysis/b' }), { ok: true, branch: 'analysis/b' })
+  git(p.raw, 'merge', '-q', '--no-edit', 'analysis/b')
+  git(p.raw, 'push', '-q', 'origin', 'main')
+  const before = git(dir, 'rev-parse', 'HEAD')
+  const result = await get(dir)
+  assert.equal(result.ok, false)
+  assert.match(messages(result)[0], /analysis work/)
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), before)
+})
+
+test('a subject only behind is moved, as the save message asks', { skip }, async () => {
+  const p = await rawProject()
+  const dir = await working(p, { adjusted: true })
+  await moreRaw(p)
+  git(dir, 'fetch', '-q', 'origin', 'main')
+  git(dir, '-c', 'submodule.recurse=false', 'annex', 'merge', 'refs/remotes/origin/main')
+  await put(dir, 'second.txt')
+  const refused = await save(dir, 'second')
+  assert.equal(refused.userError?.message, "sub-01 is not at the raw data's version yet. Get new raw data first.")
+  assert.deepEqual(await get(dir), { ok: true, warnings: [] })
+  const saved = await save(dir, 'second')
+  assert.equal(saved.ok, true, saved.userError?.message ?? saved.stderr)
+})
+
+test('Stop before the merge changes nothing; Stop after it says what is missing, and the next try finishes', { skip }, async () => {
+  const stopAt = async (word) => {
+    const p = await rawProject()
+    const dir = await working(p)
+    await moreRaw(p)
+    const stop = new AbortController()
+    class Stopping extends ProcessRunner {
+      async run(command, args, options) {
+        const result = await super.run(command, args, options)
+        if (args.includes(word)) stop.abort()
+        return result
+      }
+    }
+    const result = await getNewRawData(new DataLadAdapter({ runner: new Stopping() }), dir, { signal: stop.signal })
+    return { dir, result }
+  }
+  const early = await stopAt('fetch')
+  assert.deepEqual(early.result, { ok: false, warnings: [{ message: 'Stopped. Nothing was brought in.' }] })
+  await missing(join(early.dir, 'new.txt'))
+  const late = await stopAt('merge')
+  assert.deepEqual([late.result.ok, messages(late.result)], [false, ['Stopped. The new raw data came in, but not every subject folder. Choose Get new raw data again.']])
+  assert.deepEqual(await get(late.dir), { ok: true, warnings: [] })
+  await arrived(late.dir)
 })

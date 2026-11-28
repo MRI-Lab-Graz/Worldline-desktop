@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, checkSend, inAnalysis, watchRun } from './analysis.js'
+import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, checkSend, inAnalysis, watchRun, endNewRawDataMerge } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -804,7 +804,11 @@ export class DataLadAdapter {
     }
 
     if (!result.failed && !notSent) {
-      if (commandName === 'merge' || commandName === 'finishMerge') {
+      const newRawData = commandName === 'finishMerge' || commandName === 'abortMerge'
+        ? await endNewRawDataMerge(this.runner, request.projectPath, { cancelled: commandName === 'abortMerge' })
+        : null
+      warnings.push(...(newRawData ?? []))
+      if (!newRawData && (commandName === 'merge' || commandName === 'finishMerge')) {
         warnings.push(...(await this.syncSubdatasets(request.projectPath)))
       }
       return buildCommandResult(commandName, result, null, warnings)

@@ -563,7 +563,7 @@ async function subjectBehind(adjusted) {
   return r
 }
 const behind = (message) => ({ code: 'RAW_NOT_CURRENT', message })
-const BEHIND = "sub-01 is not at the raw data's version yet. Get updates for it first."
+const BEHIND = "sub-01 is not at the raw data's version yet. Get new raw data first."
 
 for (const adjusted of [false, true]) {
   test(`a subject folder that is only behind is said to need updates (${adjusted ? 'adjusted' : 'plain'})`, async () => {

@@ -31,6 +31,9 @@ import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
+import {
+  branchRows, branchesToOffer, displayName, markConfirmText, markedText, newAnalysisProblem, rawDataBanner
+} from './analysis-view.js'
 import { DIFF_DEFAULT_LINES, DIFF_MAX_LINES, renderDiffHtml } from './diff-view.js'
 import { linesOf, defaultRunMessage, computeRunGating } from './run-dialog.js'
 import { identityMissingResult, shouldBlockForIdentity } from './identity-guard.js'
@@ -66,6 +69,7 @@ const state = {
   currentBranch: null,
   detachedHead: false,
   localBranches: [],
+  analysis: null, // api.analysisInfo of the open project, or null
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -218,6 +222,12 @@ const elements = {
   createBranchButton: document.getElementById('create-branch'),
   newBranchNameInput: document.getElementById('new-branch-name'),
   branchStatus: document.getElementById('branch-status'),
+  newAnalysisName: document.getElementById('new-analysis-name'),
+  startAnalysisButton: document.getElementById('start-analysis'),
+  analysisList: document.getElementById('analysis-list'),
+  analysisStatus: document.getElementById('analysis-status'),
+  analysisFolderNote: document.getElementById('analysis-folder-note'),
+  getRawDataButton: document.getElementById('get-raw-data'),
   workingTreeSummary: document.getElementById('working-tree-summary'),
   changedFilesOutput: document.getElementById('changed-files-output'),
   changedFilesRefreshButton: document.getElementById('changed-files-refresh'),
@@ -1533,13 +1543,15 @@ elements.refreshBranchesButton.addEventListener('click', async () => {
   await refreshBranchList(projectPath)
 })
 
-elements.switchBranchButton.addEventListener('click', async () => {
+elements.switchBranchButton.addEventListener('click', () =>
+  switchToBranch(elements.branchSelect.value.trim(), elements.switchBranchButton))
+
+async function switchToBranch(branchName, button) {
   const projectPath = readProjectPath()
   if (!projectPath) {
     return
   }
 
-  const branchName = elements.branchSelect.value.trim()
   if (!branchName) {
     setBranchStatus('Select a branch before switching.', 'error')
     setLastActionState('Select a branch before switching.', 'error')
@@ -1551,13 +1563,241 @@ elements.switchBranchButton.addEventListener('click', async () => {
     return
   }
 
-  const result = await runWorkflowCommand('switchBranch', { projectPath, branchName }, elements.switchBranchButton)
+  const result = await runWorkflowCommand('switchBranch', { projectPath, branchName }, button)
   if (!result?.ok) {
     return
   }
 
   setBranchStatus(`Switched to ${branchName}.`, 'success')
   await refreshBranchList(projectPath)
+}
+
+// A run the person can Stop, listed with the other running commands.
+async function trackedRun(label, call) {
+  const runId = createRunId()
+  trackRun(runId, label)
+  try {
+    return await call(runId)
+  } finally {
+    untrackRun(runId)
+  }
+}
+
+// These save something too. Same rule and dialog as Save.
+async function identityMissingForAnalysis() {
+  if (!shouldBlockForIdentity('save', state.gitIdentity)) return false
+  await refreshGitIdentity()
+  if (!shouldBlockForIdentity('save', state.gitIdentity)) return false
+  setAnalysisStatus(identityMissingResult('save').userError.message)
+  openIdentityDialog()
+  return true
+}
+
+function setAnalysisStatus(message) {
+  elements.analysisStatus.textContent = message
+}
+
+// Warnings in full: in the panel's status line and, one per line, under "Details of last action".
+function reportAnalysis(headline, messages, tone) {
+  setAnalysisStatus([headline, ...messages].join(' '))
+  setLastActionState(headline, tone)
+  elements.commandOutput.replaceChildren(...[headline, ...messages].map((line) => {
+    const paragraph = document.createElement('p')
+    paragraph.className = 'analysis-text'
+    paragraph.textContent = line
+    return paragraph
+  }))
+}
+
+function renderAnalysisList() {
+  const info = state.analysis
+  elements.analysisList.replaceChildren(...branchRows(info).map((row) => {
+    const item = document.createElement('li')
+    const name = document.createElement('span')
+    name.className = 'analysis-name'
+    name.textContent = row.label
+    const what = document.createElement('span')
+    what.className = 'hint-inline'
+    what.textContent = row.what
+    const mark = document.createElement('label')
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = row.switchState === 'on' || (row.switchState === 'disabled' && info.analyses.includes(row.name))
+    box.disabled = row.switchState === 'disabled'
+    box.dataset.branch = row.name
+    box.setAttribute('aria-label', `Analysis: ${row.label}`)
+    mark.append(box, 'Analysis')
+    item.append(name, what, mark)
+    if (row.action) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'button button-ghost button-inline'
+      button.textContent = row.action
+      button.dataset.branch = row.name
+      button.dataset.action = row.action
+      button.setAttribute('aria-label', `${row.action} ${row.label}`)
+      item.append(button)
+    }
+    return item
+  }))
+  applyAnalysisLock()
+}
+
+// An analysis folder stays on its analysis. Also called after a busy button is switched on again.
+function applyAnalysisLock() {
+  const info = state.analysis
+  const locked = Boolean(info?.inAnalysisFolder)
+  elements.analysisFolderNote.hidden = !locked
+  elements.getRawDataButton.hidden = !locked
+  elements.newAnalysisName.disabled = locked
+  elements.startAnalysisButton.disabled = locked || !info
+  elements.createBranchButton.disabled = locked
+  elements.newBranchNameInput.disabled = locked
+  elements.branchSelect.disabled = locked
+  elements.timeMachineBranchFromHereButton.disabled = locked
+  elements.timeMachineBranchName.disabled = locked
+  elements.timeMachineBranchFromHereButton.title = locked ? 'This folder is for one analysis and stays on it.' : ''
+  if (locked) elements.switchBranchButton.disabled = true
+}
+
+// Opens the analysis in its own folder and makes that the current project.
+async function openAnalysisBranch(branch, button) {
+  const projectPath = readProjectPath()
+  if (!projectPath) {
+    return
+  }
+  const label = displayName(branch)
+  setButtonBusy(button, true)
+  try {
+    setAnalysisStatus(`Opening ${label}…`)
+    const result = await trackedRun(`Open analysis ${label}`, (runId) => api.openAnalysis(projectPath, branch, runId))
+    if (result.cancelled) {
+      setAnalysisStatus('Nothing was created. Choose Open to try again.')
+      return
+    }
+    if (!result.ok) {
+      reportAnalysis('Could not open the analysis.', [result.reason], 'error')
+      return
+    }
+    if (readProjectPath() !== projectPath) {
+      return // another project was opened meanwhile: stay there
+    }
+    await openRecentProject(result.path)
+    setAnalysisStatus('')
+    if (result.reason) {
+      reportAnalysis('The analysis is open, but not everything is there.', [result.reason], 'warning')
+    }
+  } catch (error) {
+    reportAnalysis('Could not open the analysis.', [friendlyIpcError(error)], 'error')
+  } finally {
+    setButtonBusy(button, false)
+    applyAnalysisLock()
+  }
+}
+
+elements.startAnalysisButton.addEventListener('click', async () => {
+  const projectPath = readProjectPath()
+  const name = elements.newAnalysisName.value.trim()
+  if (!projectPath) {
+    return
+  }
+  const problem = newAnalysisProblem(name)
+  if (problem) {
+    setAnalysisStatus(problem)
+    return
+  }
+  if (await identityMissingForAnalysis()) {
+    return
+  }
+  setButtonBusy(elements.startAnalysisButton, true)
+  let result
+  try {
+    result = await api.startAnalysis(projectPath, name)
+  } catch (error) {
+    result = { ok: false, reason: friendlyIpcError(error) }
+  } finally {
+    setButtonBusy(elements.startAnalysisButton, false)
+  }
+  if (!result.ok) {
+    reportAnalysis('The analysis was not started.', [result.reason], 'error')
+    return
+  }
+  elements.newAnalysisName.value = 'analysis/'
+  await refreshBranchList(projectPath)
+  await openAnalysisBranch(result.branch, elements.startAnalysisButton)
+})
+
+elements.analysisList.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action]')
+  if (!button) {
+    return
+  }
+  if (button.dataset.action === 'Open') {
+    await openAnalysisBranch(button.dataset.branch, button)
+  } else {
+    await switchToBranch(button.dataset.branch, button)
+  }
+})
+
+elements.analysisList.addEventListener('change', async (event) => {
+  const box = event.target.closest('input[data-branch]')
+  const projectPath = readProjectPath()
+  if (!box || !projectPath) {
+    return
+  }
+  const { branch } = box.dataset
+  const on = box.checked
+  if (!on && !window.confirm(markConfirmText(branch))) {
+    box.checked = true
+    return
+  }
+  if (await identityMissingForAnalysis()) {
+    box.checked = !on
+    return
+  }
+  box.disabled = true
+  try {
+    const result = await api.markAnalysis(projectPath, branch, on)
+    if (result.ok) {
+      setAnalysisStatus(markedText(on))
+    } else {
+      reportAnalysis('The switch was not changed.', [result.reason], 'error')
+    }
+  } catch (error) {
+    reportAnalysis('The switch was not changed.', [friendlyIpcError(error)], 'error')
+  }
+  await refreshBranchList(projectPath)
+  // The list was rebuilt: the keyboard stays on the same switch.
+  elements.analysisList.querySelector(`input[data-branch="${CSS.escape(branch)}"]`)?.focus()
+})
+
+elements.getRawDataButton.addEventListener('click', async () => {
+  const projectPath = readProjectPath()
+  if (!projectPath || await identityMissingForAnalysis()) {
+    return
+  }
+  setButtonBusy(elements.getRawDataButton, true)
+  try {
+    setAnalysisStatus('Getting new raw data…')
+    const result = await trackedRun('Get new raw data', (runId) => api.getNewRawData(projectPath, runId))
+    const headline = result.conflicts
+      ? 'New raw data: some files need a decision.'
+      : result.ok ? 'New raw data is in this analysis.' : 'New raw data was not brought in completely.'
+    const tone = result.ok && !result.conflicts && result.warnings.length === 0 ? 'success' : result.ok ? 'warning' : 'error'
+    reportAnalysis(headline, result.warnings.map((warning) => warning.message), tone)
+    await refreshBranchList(projectPath)
+    await refreshWorkingTreeStatus(projectPath)
+    await refreshFileBrowser(projectPath)
+    void refreshLastCommitMeta(projectPath)
+    void refreshProjectHealth(projectPath, { fresh: true })
+    if (result.conflicts) {
+      showHome({ focus: true }) // the banner lives on the project page, not in Tools
+    }
+  } catch (error) {
+    reportAnalysis('New raw data was not brought in.', [friendlyIpcError(error)], 'error')
+  } finally {
+    setButtonBusy(elements.getRawDataButton, false)
+  }
 })
 
 elements.mergeBranchButton.addEventListener('click', async () => {
@@ -3110,7 +3350,9 @@ async function refreshBranchList(projectPath) {
     elements.switchBranchButton.disabled = true
     state.currentBranch = null
     state.localBranches = []
+    state.analysis = null
     renderMergeBranchSelect()
+    renderAnalysisList()
     setBranchStatus('Load a project to manage branches.', 'idle')
     return
   }
@@ -3119,7 +3361,10 @@ async function refreshBranchList(projectPath) {
   setBranchStatus('Loading branches...', 'idle')
 
   try {
-    const branchSnapshot = await api.listBranches(projectPath)
+    const [branchSnapshot, analysis] = await Promise.all([
+      api.listBranches(projectPath),
+      api.analysisInfo(projectPath).catch(() => null) // the list stays empty; the main process still guards every command
+    ])
     if (!isLatestRequestToken('branches', requestToken)) {
       return
     }
@@ -3128,7 +3373,9 @@ async function refreshBranchList(projectPath) {
     state.currentBranch = branchSnapshot.currentBranch || null
     state.detachedHead = Boolean(branchSnapshot.detachedHead)
     state.localBranches = branchNames
+    state.analysis = analysis
     renderMergeBranchSelect()
+    renderAnalysisList()
     elements.branchSelect.innerHTML = ''
 
     if (branchNames.length === 0) {
@@ -3141,7 +3388,8 @@ async function refreshBranchList(projectPath) {
       return
     }
 
-    for (const branchName of branchNames) {
+    const offered = branchesToOffer(branchNames, analysis)
+    for (const branchName of offered) {
       const option = document.createElement('option')
       option.value = branchName
       option.textContent = branchName
@@ -3150,7 +3398,7 @@ async function refreshBranchList(projectPath) {
 
     const currentBranch = branchSnapshot.currentBranch?.trim()
     if (currentBranch && branchNames.includes(currentBranch)) {
-      elements.branchSelect.value = currentBranch
+      if (offered.includes(currentBranch)) elements.branchSelect.value = currentBranch
       setBranchStatus(`Current branch: ${currentBranch}`, 'success')
     } else if (branchSnapshot.detachedHead) {
       setBranchStatus('Detached HEAD detected. Choose a branch to switch.', 'error')
@@ -3160,11 +3408,14 @@ async function refreshBranchList(projectPath) {
 
     elements.switchBranchButton.disabled = false
     renderMergeBanner()
+    if (analysis?.inAnalysisFolder || offered.length === 0) elements.switchBranchButton.disabled = true
   } catch (error) {
     if (!isLatestRequestToken('branches', requestToken)) {
       return
     }
 
+    state.analysis = null
+    renderAnalysisList()
     elements.branchSelect.innerHTML = ''
     const fallbackOption = document.createElement('option')
     fallbackOption.value = ''
@@ -3843,15 +4094,16 @@ elements.useSuggestionButton.addEventListener('click', () => {
 })
 
 function renderMergeBranchSelect() {
-  const candidates = mergeCandidates(state.localBranches, state.currentBranch)
+  const candidates = branchesToOffer(mergeCandidates(state.localBranches, state.currentBranch), state.analysis)
   const chosen = mergeSelection(candidates, elements.mergeBranchSelect.value)
   elements.mergeBranchSelect.innerHTML = candidates.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('')
   elements.mergeBranchSelect.value = chosen
   elements.mergeBranchButton.disabled = candidates.length === 0
+  elements.mergeBranchSelect.disabled = Boolean(state.analysis?.inAnalysisFolder)
 }
 
 function renderMergeBanner() {
-  const model = mergeBannerModel(state.workingTreeSnapshot, state.currentBranch)
+  const model = rawDataBanner(mergeBannerModel(state.workingTreeSnapshot, state.currentBranch), state.workingTreeSnapshot, state.analysis)
   elements.mergeBanner.hidden = !model.visible
   if (!model.visible) {
     return
@@ -3860,13 +4112,14 @@ function renderMergeBanner() {
   elements.mergeSummary.textContent = model.summary
   elements.mergeFinishButton.disabled = !model.canFinish
   elements.mergeConflictList.innerHTML = model.conflicts
-    .map(
-      (file) =>
-        `<li><span>${escapeHtml(file.path)}</span> ` +
-        `<button type="button" class="button button-ghost button-inline" data-side="ours" data-path="${escapeHtml(file.path)}">${escapeHtml(file.oursLabel)}</button> ` +
-        `<button type="button" class="button button-ghost button-inline" data-side="theirs" data-path="${escapeHtml(file.path)}">${escapeHtml(file.theirsLabel)}</button> ` +
-        `<button type="button" class="button button-ghost button-inline" data-side="manual" data-path="${escapeHtml(file.path)}">I fixed it myself</button></li>`
-    )
+    .map((file) => {
+      const choice = (side, label) =>
+        `<button type="button" class="button button-ghost button-inline" data-side="${side}" data-path="${escapeHtml(file.path)}">${escapeHtml(label)}</button>`
+      const buttons = model.rawOnly
+        ? [choice('theirs', file.theirsLabel)]
+        : [choice('ours', file.oursLabel), choice('theirs', file.theirsLabel), choice('manual', 'I fixed it myself')]
+      return `<li><span>${escapeHtml(file.path)}</span> ${buttons.join(' ')}</li>`
+    })
     .join('')
 }
 

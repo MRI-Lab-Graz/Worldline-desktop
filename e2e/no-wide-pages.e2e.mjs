@@ -24,11 +24,13 @@ test.before(async () => {
   await writeFile(join(project, `${longName}.tsv`), `id\t${'y'.repeat(500)}\n`)
   git('add', '.')
   git('commit', '-q', '-m', `${'z'.repeat(400)} ${'word '.repeat(100)}`)
+  git('branch', `analysis/${'longbranchname'.repeat(8)}`)
   await writeFile(join(project, `${longName}.tsv`), `id\t${'q'.repeat(500)}\n`)
   app = await launchApp({ trustedPaths: [project] })
   await app.openProject(project)
   await app.page.click('.show-diff-button')
   await app.page.waitForSelector('.diff-cell-changed', { timeout: 30_000 })
+  await app.page.waitForSelector('#analysis-list li', { state: 'attached', timeout: 30_000 })
   // The smallest window the app allows.
   await app.page.setViewportSize({ width: 980, height: 640 })
 })

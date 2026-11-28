@@ -27,6 +27,7 @@ import { createAppUpdateChecks, createBusyCounter, runUnlessBusy } from './updat
 import { parseVersion, repairEnvDir } from '../datalad/validator-update.js'
 import { skipNotice } from '../datalad/tool-notices.js'
 import { listSshFolders, runSsh } from './ssh-browse.js'
+import { createAnalysisActions } from './analysis-actions.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -200,6 +201,8 @@ function requireAuthorizedRoot(targetPath) {
     throw new Error('This folder is not part of an opened project.')
   }
 }
+
+const analysisActions = createAnalysisActions({ adapter, trustGate, confirm: confirmNative, run: runWithHandle })
 
 function createMainWindow() {
   const mainWindow = new BrowserWindow({
@@ -739,6 +742,32 @@ handle('adapter:setSourceAccepts', async (_event, payload = {}) => {
 handle('adapter:clearSourceAccepts', async (_event, projectPath) => {
   requireAuthorizedRoot(projectPath)
   return adapter.clearSourceAccepts(projectPath)
+})
+
+// Analyses (spec: raw data and analyses, kept apart). Names are checked in analysis-actions.js.
+handle('analysis:info', async (_event, projectPath) => {
+  requireAuthorizedRoot(projectPath)
+  return analysisActions.info(projectPath)
+})
+
+handle('analysis:start', async (_event, projectPath, name) => {
+  requireAuthorizedRoot(projectPath)
+  return analysisActions.start(projectPath, name)
+})
+
+handle('analysis:mark', async (_event, projectPath, branch, on) => {
+  requireAuthorizedRoot(projectPath)
+  return analysisActions.mark(projectPath, branch, on)
+})
+
+handle('analysis:open', async (event, projectPath, branch, runId) => {
+  requireAuthorizedRoot(projectPath)
+  return analysisActions.open(event, projectPath, branch, runId)
+})
+
+handle('analysis:getRaw', async (event, projectPath, runId) => {
+  requireAuthorizedRoot(projectPath)
+  return analysisActions.getRaw(event, projectPath, runId)
 })
 
 handle('watch:setActiveProject', async (event, projectPath = null) => {

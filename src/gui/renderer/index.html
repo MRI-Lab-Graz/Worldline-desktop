@@ -651,6 +651,30 @@
             </label>
 
             <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
+            <p id="analysis-folder-note" class="hint-inline analysis-text" hidden>
+              This folder is for one analysis and stays on it. To switch, merge or start another analysis, open the raw data
+              folder.
+            </p>
+          </section>
+
+          <section class="status-box" aria-labelledby="analysis-title">
+            <div class="section-head branch-head">
+              <h3 id="analysis-title">New analysis</h3>
+              <button id="get-raw-data" class="button button-ghost button-inline" type="button" hidden>Get new raw data</button>
+            </div>
+            <p class="lede-small">
+              It starts from the current raw data, is marked automatically, and opens in its own folder. Results never go
+              into the raw data.
+            </p>
+            <label class="field">
+              <span>Name of the analysis</span>
+              <div class="field-row">
+                <input id="new-analysis-name" type="text" value="analysis/" maxlength="200" spellcheck="false" />
+                <button id="start-analysis" class="button button-primary button-inline" type="button">Start analysis</button>
+              </div>
+            </label>
+            <p id="analysis-status" class="hint-inline analysis-text" role="status"></p>
+            <ul id="analysis-list" class="analysis-list" aria-label="All branches"></ul>
           </section>
 
           <section class="status-box" aria-labelledby="ignore-rules-title">

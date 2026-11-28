@@ -826,6 +826,34 @@ h2 {
   border-color: rgba(170, 93, 51, 0.34);
 }
 
+/* Analyses: branch names can be very long, so everything wraps. */
+.analysis-text {
+  overflow-wrap: anywhere;
+}
+
+.analysis-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.analysis-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0.3rem 0;
+  border-top: 1px solid rgba(188, 175, 152, 0.4);
+  overflow-wrap: anywhere;
+}
+
+.analysis-name {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
 .status-box {
   margin: 0 0 12px 0;
   border: 1px solid rgba(188, 175, 152, 0.5);

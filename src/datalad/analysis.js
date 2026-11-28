@@ -1,5 +1,7 @@
 // Raw data and analyses, kept apart. Labels and branch names come from downloaded repositories: untrusted.
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
@@ -142,4 +144,120 @@ export async function analysisInfo(runner, repo) {
   }
   const kind = current === rawBranch ? 'raw' : analyses.includes(current) ? 'analysis' : 'other'
   return { rawBranch, current, kind, analyses, branches }
+}
+
+// The history guard: results never reach the raw data, whatever the branch is called now and whether it is
+// still marked. History is what counts: a commit outside the raw branch that touched a label.
+export async function hasAnalysisHistory(runner, repo, ref, rawBranch) {
+  const git = gitIn(runner, repo)
+  const raw = []
+  for (const name of rawBranch ? [`refs/heads/${rawBranch}`, `refs/remotes/origin/${rawBranch}`] : []) {
+    if (!(await git('rev-parse', '-q', '--verify', name)).failed) {
+      // A "raw branch" that carries its own analysis label is not the raw data: nothing is left out then.
+      if ((await isLabelled(git, name, rawBranch, null)) === false) {
+        raw.push(`^${name}`)
+      }
+      break
+    }
+  }
+  // ':(top)' so that a project opened below the top of its repository still sees the label.
+  const log = await git('--no-literal-pathspecs', 'log', '--full-history', '-1', '--format=%H', ref, ...raw, '--', `:(top,literal)${LABEL_FILE}`)
+  return log.failed || log.stdout.trim() !== ''
+}
+
+const INTO_RAW = { code: 'ANALYSIS_INTO_RAW', message: 'This holds analysis results. They never go into the raw data. Open the analysis instead.' }
+const cannotTell = (reason) => ({
+  code: 'ANALYSIS_UNKNOWN',
+  message: `Worldline cannot tell whether this would put analysis results into the raw data, so nothing was changed. ${reason}`
+})
+
+// Saving while a merge is open concludes it, so these are asked about then.
+const CONCLUDES_MERGE = new Set(['save', 'run', 'createSubdataset'])
+const GUARDED = new Set(['merge', 'finishMerge', 'switchBranch', 'createBranchAt', 'restoreFileFromCommit', ...CONCLUDES_MERGE])
+
+// Every commit an open merge brings in (more than one for an octopus). null: cannot tell.
+async function mergeHeads(git, repo) {
+  const where = await git('rev-parse', '--git-path', 'MERGE_HEAD')
+  if (where.failed) {
+    return null
+  }
+  try {
+    const text = await readFile(resolve(repo, where.stdout.replace(/\r?\n$/, '')), 'utf8')
+    return text.split(/\r?\n/).filter(Boolean).map((ref) => ({ ref }))
+  } catch (error) {
+    return error.code === 'ENOENT' ? [] : null
+  }
+}
+
+// What git will act on for a name the app was given, as [{ref, name?}]; [] if git will find nothing, null: cannot tell.
+async function targets(git, name, { checkout }) {
+  // FETCH_HEAD can stand for several commits, "a...b" for a third one: neither is judged by looking one up.
+  if (name === 'FETCH_HEAD' || name.startsWith('-') || name.includes('...')) {
+    return null
+  }
+  // checkout takes the local branch of that name before anything else; merge and restore do not.
+  if (checkout && !(await git('show-ref', '--verify', '-q', `refs/heads/${name}`)).failed) {
+    return [{ ref: `refs/heads/${name}`, name: `refs/heads/${name}` }]
+  }
+  const found = await git('rev-parse', '--verify', '-q', name)
+  if (!found.failed) {
+    const full = await git('rev-parse', '--symbolic-full-name', name)
+    return full.failed ? null : [{ ref: found.stdout.trim(), name: full.stdout.trim() }]
+  }
+  if (found.exitCode !== 1) {
+    return null
+  }
+  if (!checkout) {
+    return []
+  }
+  // Nothing of that name here: checkout makes a branch from the server's one.
+  const remotes = await git('for-each-ref', '--format=%(refname)', 'refs/remotes')
+  return remotes.failed
+    ? null
+    : remotes.stdout.split(/\r?\n/).filter((ref) => ref.endsWith(`/${name}`)).map((ref) => ({ ref, name: ref }))
+}
+
+// The single gate every command of the app passes: null to go ahead, else {code, message}.
+export async function analysisRefusal(runner, commandName, request) {
+  if (!GUARDED.has(commandName)) {
+    return null
+  }
+  const repo = request.projectPath
+  const git = gitIn(runner, repo)
+  let incoming
+  if (CONCLUDES_MERGE.has(commandName) || commandName === 'finishMerge') {
+    incoming = await mergeHeads(git, repo)
+    if (incoming?.length === 0 && commandName !== 'finishMerge') {
+      return null
+    }
+  }
+
+  const info = await analysisInfo(runner, repo)
+  if (info.kind === 'unknown') {
+    return cannotTell(info.reason)
+  }
+  if (info.kind === 'analysis') {
+    return null
+  }
+
+  if (commandName === 'merge') {
+    incoming = await targets(git, request.branchName, { checkout: false })
+  } else if (commandName === 'switchBranch' || commandName === 'createBranchAt') {
+    incoming = await targets(git, commandName === 'switchBranch' ? request.branchName : request.startPoint, { checkout: true })
+  } else if (commandName === 'restoreFileFromCommit') {
+    incoming = await targets(git, request.commitHash, { checkout: false })
+  }
+  if (!incoming) {
+    return cannotTell('What was chosen could not be looked up. Choose a branch or save point from the list.')
+  }
+
+  // A mark known only from the server is not in the local history yet. Any case: Windows keeps one file for both.
+  const analyses = new Set(info.analyses.map((name) => name.toLowerCase()))
+  for (const { ref, name } of incoming) {
+    const branch = /^refs\/(?:heads|remotes\/[^/]+)\/(.+)$/.exec(name ?? '')?.[1]
+    if ((branch && analyses.has(baseBranch(branch).toLowerCase())) || await hasAnalysisHistory(runner, repo, ref, info.rawBranch)) {
+      return INTO_RAW
+    }
+  }
+  return null
 }

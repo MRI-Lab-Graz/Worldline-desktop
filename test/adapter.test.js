@@ -4,7 +4,15 @@ import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, basename, parse } from 'node:path'
-import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { DataLadAdapter as RealAdapter } from '../src/datalad/adapter.js'
+
+// These tests pin each command's own git and datalad calls with a fake runner. The analysis gate in front of them
+// is tested with real git in analysis-guard-real-git.test.js.
+class DataLadAdapter extends RealAdapter {
+  constructor(options) {
+    super({ analysisGate: async () => null, ...options })
+  }
+}
 
 class FakeRunner {
   constructor() {

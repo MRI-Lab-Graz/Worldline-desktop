@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
-import { mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
+import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
+import { analysisRefusal } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
@@ -145,7 +146,11 @@ function onlyMissingNestedRemote(result, remoteName) {
 }
 
 export class DataLadAdapter {
-  constructor({ runner, privatePython = macPrivatePython() } = {}) {
+  #analysisGate
+
+  // analysisGate: replaced only by tests that pin a command's own git calls; the app always uses the default.
+  constructor({ runner, privatePython = macPrivatePython(), analysisGate = analysisRefusal } = {}) {
+    this.#analysisGate = analysisGate
     this.runner = runner ?? new ProcessRunner()
     this.privatePython = privatePython
   }
@@ -650,6 +655,16 @@ export class DataLadAdapter {
     }
 
     assertCommandRequest(commandName, request)
+
+    // Before anything else, so that no path around it exists: analysis results never reach the raw data.
+    const refusal = await this.#analysisGate(this.runner, commandName, request)
+    if (refusal) {
+      return buildCommandResult(
+        commandName,
+        { command: 'git', args: [], exitCode: 1, stdout: '', stderr: refusal.message, failed: true },
+        { ...refusal, title: ANALYSIS_REFUSAL_TITLE, technicalDetails: '' }
+      )
+    }
 
     if (commandName === 'nestSubdataset') {
       return this.#nestSubdataset(request, runOptions)

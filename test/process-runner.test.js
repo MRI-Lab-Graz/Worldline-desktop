@@ -636,3 +636,14 @@ test('ProcessRunner runs a command once when retryOnLock is false, even if its o
   assert.equal(result.failed, true)
   assert.equal(await readFile(counterFile, 'utf8'), '1')
 })
+
+test('ProcessRunner feeds input to the command and can hand back its bytes unchanged', async () => {
+  const echo = ['-e', 'process.stdin.pipe(process.stdout)']
+  const text = await new ProcessRunner().run(process.execPath, echo, { input: 'a\nübung\n' })
+  assert.equal(text.stdout, 'a\nübung\n')
+  const bytes = await new ProcessRunner().run(process.execPath, echo, { input: 'ü', encoding: 'latin1' })
+  assert.equal(bytes.stdout, Buffer.from('ü').toString('latin1'))
+  // A command that never reads its input must not fail the caller.
+  const ignored = await new ProcessRunner().run(process.execPath, ['-e', ''], { input: 'x'.repeat(1_000_000) })
+  assert.equal(ignored.failed, false, ignored.stderr)
+})

@@ -280,13 +280,35 @@ test('when the folder cannot be told apart, merge, switch and restore are refuse
   for (const [commandName, request] of [
     ['merge', { branchName: 'feature' }],
     ['finishMerge', {}],
-    ['switchBranch', { branchName: 'main' }],
+    ['switchBranch', { branchName: 'feature' }],
+    ['switchBranch', { branchName: 'analysis/a' }],
+    ['switchBranch', { branchName: commitHash }],
+    ['switchBranch', { branchName: 'refs/heads/main' }], // that would stay off every branch
     ['createBranchAt', { branchName: 'x', startPoint: commitHash }],
     ['restoreFileFromCommit', { commitHash, paths: ['raw.txt'] }]
   ]) {
     const result = await refused(r, commandName, request, 'ANALYSIS_UNKNOWN')
-    assert.match(result.userError.message, /not on any branch/)
+    assert.match(result.userError.message, /not on any branch\. Switch back to main first\./)
   }
+  await allowed(r, 'switchBranch', { branchName: 'main' })
+  assert.equal(r.git('rev-parse', '--symbolic-full-name', 'HEAD'), 'refs/heads/main')
+})
+
+test('the way back to the raw data stays open when something else cannot be told, also on an adjusted branch', async () => {
+  const r = await withAnalysis()
+  r.git('branch', 'adjusted/main(unlocked)', 'main')
+  r.git('checkout', '-q', '-b', 'analysis/big')
+  await r.commit(LABEL_FILE, '/annex/objects/SHA256E-s10--ab.json\n')
+  await refused(r, 'switchBranch', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
+  await allowed(r, 'switchBranch', { branchName: 'adjusted/main(unlocked)' })
+  await allowed(r, 'switchBranch', { branchName: 'main' })
+})
+
+test('no way back is offered to a raw data branch that holds analysis work', async () => {
+  const r = await withAnalysis()
+  r.git('merge', '-q', '--no-edit', 'analysis/a')
+  r.git('checkout', '-q', '--detach', 'HEAD~1')
+  await refused(r, 'switchBranch', { branchName: 'main' }, 'ANALYSIS_UNKNOWN')
 })
 
 test('an unreadable label refuses even though no analysis is listed', async () => {
@@ -305,7 +327,7 @@ test('history git cannot read counts as analysis history', async () => {
   const failing = { run: (command, args, options) => args.includes('log') ? Promise.resolve({ failed: true, exitCode: 128, stdout: '', stderr: 'boom' }) : runner.run(command, args, options) }
   r.git('branch', 'feature')
   const refusal = await analysisRefusal(failing, 'merge', { projectPath: r.dir, branchName: 'feature' })
-  assert.equal(refusal?.code, 'ANALYSIS_INTO_RAW')
+  assert.equal(refusal?.code, 'ANALYSIS_UNKNOWN')
 })
 
 // A "server" that is somebody's folder with an analysis checked out gives that analysis as its default branch.
@@ -313,10 +335,71 @@ test('an analysis named as the raw data branch does not hide its own history', a
   const r = await withAnalysis({ rawConfig: null })
   r.git('update-ref', 'refs/remotes/origin/analysis/a', 'analysis/a')
   r.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/analysis/a')
-  await refused(r, 'merge', { branchName: 'analysis/a' })
-  await refused(r, 'switchBranch', { branchName: 'analysis/a' })
+  await refused(r, 'merge', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
+  await refused(r, 'switchBranch', { branchName: 'analysis/a' }, 'ANALYSIS_UNKNOWN')
+})
+
+// Someone merged an analysis outside the app: leaving the raw branch's history out would now let everything through.
+test('once the raw data holds analysis work, nothing more is brought in and the reason is said', async () => {
+  const r = await withAnalysis()
+  r.git('merge', '-q', '--no-edit', 'analysis/a')
+  r.git('checkout', '-q', 'analysis/a')
+  await r.commit('result2.txt', 'two\n')
+  const hash = r.git('rev-parse', 'HEAD')
+  r.git('branch', 'child')
+  r.git('checkout', '-q', 'main')
+  for (const [commandName, request] of [
+    ['merge', { branchName: hash }],
+    ['merge', { branchName: 'child' }],
+    ['switchBranch', { branchName: 'child' }],
+    ['restoreFileFromCommit', { commitHash: hash, paths: ['result2.txt'] }]
+  ]) {
+    const result = await refused(r, commandName, request, 'ANALYSIS_UNKNOWN')
+    assert.match(result.userError.message, /The raw data already holds analysis work/)
+  }
+  assert.equal(await hasAnalysisHistory(runner, r.dir, 'refs/heads/main', 'main'), true)
+})
+
+for (const [head, what] of [['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']]) {
+  test(`an unfinished ${what} is not concluded while an analysis exists`, async () => {
+    const r = await withAnalysis()
+    await r.commit('raw.txt', 'second\n')
+    await writeFile(join(r.dir, '.git', head), `${r.git('rev-parse', 'analysis/a')}\n`)
+    for (const [commandName, request] of [
+      ['save', { message: 'x' }], ['run', { message: 'x', command: 'echo x' }], ['finishMerge', {}], ['createSubdataset', { relativePath: 'new' }]
+    ]) {
+      const result = await refused(r, commandName, request, 'ANALYSIS_UNKNOWN')
+      assert.match(result.userError.message, /cherry-pick or revert/)
+    }
+    // Also when the folder is on the analysis itself.
+    r.git('checkout', '-q', 'analysis/a')
+    await writeFile(join(r.dir, '.git', head), `${r.git('rev-parse', 'main')}\n`)
+    assert.equal((await analysisRefusal(runner, 'save', { projectPath: r.dir }))?.code, 'ANALYSIS_UNKNOWN')
+  })
+
+  test(`an unfinished ${what} in a project without an analysis is left to git`, async () => {
+    const r = await makeRepo()
+    await writeFile(join(r.dir, '.git', head), `${r.git('rev-parse', 'HEAD')}\n`)
+    for (const commandName of ['save', 'run', 'finishMerge', 'createSubdataset']) {
+      assert.equal(await analysisRefusal(runner, commandName, { projectPath: r.dir }), null)
+    }
+  })
+}
+
+test('names given to git cannot be read as options', async () => {
+  const r = await withAnalysis()
   r.git('branch', 'feature')
-  await allowed(r, 'switchBranch', { branchName: 'feature' })
+  const calls = []
+  const recording = { run: (command, args, options) => { calls.push(args); return runner.run(command, args, options) } }
+  assert.equal(await analysisRefusal(recording, 'merge', { projectPath: r.dir, branchName: 'feature' }), null)
+  assert.equal(await analysisRefusal(recording, 'switchBranch', { projectPath: r.dir, branchName: 'main~0' }), null)
+  const named = calls.filter((args) => (args.includes('rev-parse') && !args.includes('--git-path')) || args.includes('log'))
+  assert.ok(named.length >= 4)
+  for (const args of named) {
+    const end = args.indexOf('--end-of-options')
+    assert.ok(end > 0, args.join(' '))
+    assert.ok(!args.slice(0, end).some((arg) => /feature|main/.test(arg) && arg !== r.dir), args.join(' '))
+  }
 })
 
 test('commands that bring nothing in are not asked about', async () => {
@@ -324,4 +407,190 @@ test('commands that bring nothing in are not asked about', async () => {
   for (const commandName of ['abortMerge', 'get', 'createBranch', 'discardChanges', 'cloneInstall']) {
     assert.equal(await analysisRefusal(silent, commandName, { projectPath: '/nowhere' }), null)
   }
+})
+
+const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }
+const noDatalad = !has('datalad', ['--version']) && 'datalad is needed'
+const noAnnex = (noDatalad || !has('git', ['annex', 'version'])) && 'git-annex and datalad are needed'
+
+// A bare server holding main and analysis/a, the person's folder (`r`) and a colleague who uses plain git.
+async function withServer({ annex = false } = {}) {
+  const r = await withAnalysis()
+  const base = await mkdtemp(join(tmpdir(), 'dlad-guard-server-'))
+  const server = join(base, 'server')
+  const at = (cwd) => (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+  at(base)('clone', '-q', '--bare', r.dir, server)
+  r.git('remote', 'set-url', 'origin', server)
+  if (annex) r.git('annex', 'init', '-q')
+  r.git('fetch', '-q', 'origin')
+  const other = join(base, 'colleague')
+  at(base)('clone', '-q', server, other)
+  const colleague = at(other)
+  colleague('config', 'user.email', 'bo@example.org')
+  colleague('config', 'user.name', 'Bo')
+  colleague('config', 'commit.gpgsign', 'false')
+  const send = async (branch, name, text = `${name}\n`) => {
+    colleague('checkout', '-q', branch)
+    await writeFile(join(other, name), text)
+    colleague('add', '--', name)
+    colleague('commit', '-qm', name)
+    colleague('push', '-q', 'origin', branch)
+  }
+  // The colleague merges the analysis outside the app and sends the result as `branch`.
+  const pollute = (branch = 'main') => {
+    colleague('checkout', '-q', 'main')
+    colleague('merge', '-q', '--no-edit', 'origin/analysis/a')
+    colleague('push', '-q', 'origin', `main:${branch}`)
+  }
+  return { ...r, server, colleague, send, pollute }
+}
+
+// On Windows `git annex init` has already done this.
+const adjust = (r) => { if (!r.git('branch', '--show-current').startsWith('adjusted/')) r.git('annex', 'adjust', '--unlock') }
+
+async function updateRefused(r, code = 'ANALYSIS_INTO_RAW') {
+  const where = () => [r.git('rev-parse', '--symbolic-full-name', 'HEAD'), r.git('rev-parse', 'HEAD'), r.git('for-each-ref', 'refs/heads'), r.git('status', '--porcelain')]
+  const before = where()
+  const result = await r.run('update')
+  assert.equal(result.ok, false, `update ran: ${result.stdout}`)
+  assert.equal(result.userError?.code, code, result.stdout + result.stderr)
+  assert.deepEqual(where(), before)
+  await missing(r, 'result.txt')
+}
+
+test('Get updates does not bring merged analysis results into the raw data', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  r.pollute() // not fetched here yet: the check has to fetch first
+  await updateRefused(r)
+  // And the way is not open afterwards either.
+  r.git('checkout', '-q', 'analysis/a')
+  await r.commit('result2.txt', 'two\n')
+  r.git('checkout', '-q', 'main')
+  await refused(r, 'merge', { branchName: 'analysis/a' })
+  await refused(r, 'merge', { branchName: r.git('rev-parse', 'analysis/a') })
+})
+
+test('Get updates on an ordinary branch does not bring analysis results either', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  r.colleague('push', '-q', 'origin', 'main:feature')
+  r.git('fetch', '-q', 'origin')
+  r.git('checkout', '-q', 'feature')
+  r.pollute('feature')
+  await updateRefused(r)
+})
+
+test('Get updates merges exactly the commit that was checked', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  await r.send('main', 'good.txt')
+  r.colleague('checkout', '-q', '-b', 'bad', 'origin/analysis/a')
+  r.colleague('push', '-q', 'origin', 'bad')
+  r.git('fetch', '-q', 'origin')
+  const bad = r.git('rev-parse', 'origin/bad')
+  // Something else moves the server's branch after the check and before the merge.
+  const moving = {
+    run: (command, args, options) => {
+      if (args.includes('merge') && !args.includes('merge-base')) r.git('update-ref', 'refs/remotes/origin/main', bad)
+      return runner.run(command, args, options)
+    }
+  }
+  const result = await new DataLadAdapter({ runner: moving }).runCommand('update', { projectPath: r.dir })
+  assert.equal(result.ok, true, result.stdout + result.stderr)
+  assert.equal(await readFile(join(r.dir, 'good.txt'), 'utf8'), 'good.txt\n')
+  await missing(r, 'result.txt')
+})
+
+test('Get updates still brings ordinary changes, merges them with own saves and reports conflicts', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  await r.send('main', 'theirs.txt')
+  await allowed(r, 'update')
+  assert.equal(await readFile(join(r.dir, 'theirs.txt'), 'utf8'), 'theirs.txt\n')
+
+  await r.commit('mine.txt', 'mine\n')
+  await r.send('main', 'more.txt')
+  await allowed(r, 'update')
+  assert.equal(await readFile(join(r.dir, 'more.txt'), 'utf8'), 'more.txt\n')
+  assert.equal(r.git('log', '-1', '--format=%s'), 'Merge remote-tracking branch \'origin/main\'')
+
+  await allowed(r, 'update') // nothing new
+
+  await r.commit('raw.txt', 'mine\n')
+  await r.send('main', 'raw.txt', 'theirs\n')
+  const result = await r.run('update')
+  assert.equal(result.ok, false)
+  assert.equal(result.userError.code, 'MERGE_CONFLICT', result.stdout + result.stderr)
+  assert.ok(r.git('rev-parse', 'MERGE_HEAD'))
+})
+
+test('Get updates without a server does nothing; for a branch the server lacks it says so', { skip: noDatalad }, async () => {
+  const alone = await makeRepo()
+  alone.git('remote', 'remove', 'origin')
+  await allowed(alone, 'update')
+
+  const r = await withServer()
+  r.git('checkout', '-q', '-b', 'only-here')
+  const result = await r.run('update')
+  assert.equal(result.ok, false)
+  assert.match(result.stderr, /Could not determine update target/)
+})
+
+test('Stop between fetching and merging is reported as stopped, and nothing is merged', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  await r.send('main', 'theirs.txt')
+  const stop = new AbortController()
+  const stopping = {
+    run: (command, args, options) => {
+      if (args.includes('--get-regexp')) stop.abort()
+      return runner.run(command, args, options)
+    }
+  }
+  const head = r.git('rev-parse', 'HEAD')
+  const result = await new DataLadAdapter({ runner: stopping }).runCommand('update', { projectPath: r.dir }, { signal: stop.signal })
+  assert.equal(result.userError?.code, 'CANCELLED', result.stderr)
+  assert.equal(r.git('rev-parse', 'HEAD'), head)
+})
+
+test('Get updates in an analysis brings that analysis', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  r.git('checkout', '-q', 'analysis/a')
+  await r.send('analysis/a', 'newer.txt')
+  await allowed(r, 'update')
+  assert.equal(await readFile(join(r.dir, 'newer.txt'), 'utf8'), 'newer.txt\n')
+})
+
+test('Get updates is refused when the folder is on no branch', { skip: noDatalad }, async () => {
+  const r = await withServer()
+  r.git('checkout', '-q', '--detach')
+  await updateRefused(r, 'ANALYSIS_UNKNOWN')
+})
+
+// git-annex also merges "synced/<branch>", where others' saves land when they use git-annex to send.
+test('Get updates judges the synced branch git-annex would merge too', { skip: noAnnex }, async () => {
+  const r = await withServer({ annex: true })
+  r.git('branch', 'synced/main', 'analysis/a')
+  await updateRefused(r)
+})
+
+for (const where of ['the branch', 'the synced branch']) {
+  test(`Get updates on an adjusted branch does not bring results from ${where} of the server`, { skip: noAnnex }, async () => {
+    const r = await withServer({ annex: true })
+    adjust(r)
+    r.pollute(where === 'the branch' ? 'main' : 'synced/main')
+    await updateRefused(r)
+  })
+}
+
+test('Get updates on an adjusted branch keeps own saves and brings ordinary changes from both server branches', { skip: noAnnex }, async () => {
+  const r = await withServer({ annex: true })
+  adjust(r)
+  await r.commit('mine.txt', 'mine\n')
+  r.colleague('push', '-q', 'origin', 'main:synced/main')
+  r.colleague('checkout', '-q', '-b', 'synced/main')
+  await r.send('synced/main', 'synced.txt')
+  await r.send('main', 'theirs.txt')
+  await allowed(r, 'update')
+  for (const name of ['mine.txt', 'theirs.txt', 'synced.txt']) {
+    assert.equal(r.git('show', `main:${name}`).trim().length > 0, true, name)
+    await access(join(r.dir, name))
+  }
+  assert.equal(r.git('branch', '--show-current'), 'adjusted/main(unlocked)')
 })

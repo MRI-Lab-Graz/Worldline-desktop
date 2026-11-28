@@ -207,7 +207,7 @@ test('a folder git cannot read is unknown, never plain raw data', async () => {
 test('a label git cannot read is unknown, never ignored', async () => {
   const r = await makeRepo()
   await r.branch('analysis/a', label('analysis/a'))
-  const failing = { run: (command, args, options) => args.includes('show') ? Promise.resolve({ failed: true, exitCode: 128, stdout: '', stderr: 'boom' }) : runner.run(command, args, options) }
+  const failing = { run: (command, args, options) => args.includes('cat-file') ? Promise.resolve({ failed: true, exitCode: 128, stdout: '', stderr: 'boom' }) : runner.run(command, args, options) }
   const info = await analysisInfo(failing, r.dir)
   assert.equal(info.kind, 'unknown')
   assert.ok(info.reason)
@@ -267,6 +267,28 @@ test('a label saved by DataLad with default settings is unknown, never ignored',
   const info = await analysisInfo(runner, dir)
   assert.equal(info.kind, 'unknown', JSON.stringify(info))
   assert.ok(info.reason)
+})
+
+// Windows starts processes slowly: the number of git calls must not grow with the number of branches.
+test('many branches cost no more git calls than a few', async () => {
+  const r = await makeRepo()
+  await r.branch('analysis/a', label('analysis/a'))
+  await r.branch('analysis/Über', label('analysis/Über'))
+  for (let i = 0; i < 30; i += 1) r.git('branch', `feature-${i}`)
+  let calls = 0
+  const counting = { run: (command, args, options) => { calls += 1; return runner.run(command, args, options) } }
+  const info = await analysisInfo(counting, r.dir)
+  assert.deepEqual(info.analyses, ['analysis/a', 'analysis/Über'])
+  assert.ok(calls <= 8, `${calls} git calls`)
+})
+
+// A label is read by its size in bytes: text beyond ASCII must not shift what follows it.
+test('labels with non-ASCII text are all read', async () => {
+  const r = await makeRepo()
+  for (const name of ['ü-1', 'ü-2', 'ü-3']) {
+    await r.branch(name, JSON.stringify({ analysis: name, rawBranch: 'main', note: `Nie in „main“ übernehmen – ${name} 🙂` }))
+  }
+  assert.deepEqual((await r.info()).analyses, ['ü-1', 'ü-2', 'ü-3'])
 })
 
 // folder-trust.js uses analysis.js, so analysis.js must not lead back to it.

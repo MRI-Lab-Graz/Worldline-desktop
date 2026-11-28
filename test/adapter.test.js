@@ -1076,9 +1076,10 @@ test('runCommand routes get without explicit paths to datalad get on the whole d
   assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'get', '-d', '.'])
 })
 
-test('runCommand routes update through datalad update --merge', async () => {
+test('runCommand fetches updates through datalad update, without letting it merge', async () => {
   const runner = new FakeRunner()
-  runner.set('datalad', ['-C', '/tmp/project', 'update', '--merge'], {
+  runner.set('git', ['-C', '/tmp/project', 'config', '--get-regexp', '^remote\\..*\\.url$'], { exitCode: 1, failed: true }) // no server
+  runner.set('datalad', ['-C', '/tmp/project', 'update'], {
     exitCode: 0,
     stdout: 'update ok\n',
     stderr: '',
@@ -1089,7 +1090,7 @@ test('runCommand routes update through datalad update --merge', async () => {
   const result = await adapter.runCommand('update', { projectPath: '/tmp/project' })
 
   assert.equal(result.ok, true)
-  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'update', '--merge'])
+  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'update'])
 })
 
 test('runCommand routes disconnectRemote through datalad siblings remove', async () => {

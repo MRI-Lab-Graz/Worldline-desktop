@@ -20,6 +20,51 @@ import {
 
 const NEST_WORKERS = 4
 
+// What "Get updates" merges into the branch, chosen as `datalad update --merge` chooses it: the server's copy of
+// the branch, plus the "synced/" branches git-annex merges with it. Returns {incoming, adjusted, problem?}.
+async function updateSources(git) {
+  const head = await git('symbolic-ref', '-q', 'HEAD')
+  const current = head.failed ? null : head.stdout.trim().replace(/^refs\/heads\//, '')
+  const adjusted = ADJUSTED_BRANCH_PATTERN.test(current ?? '')
+  const branch = ADJUSTED_BRANCH_PATTERN.exec(current ?? '')?.[1] ?? current
+  const none = (problem) => ({ incoming: [], adjusted, problem })
+
+  const listed = await git('config', '--get-regexp', '^remote\\..*\\.url$')
+  if (listed.failed && listed.exitCode !== 1) {
+    return none('The servers of this folder could not be read.')
+  }
+  const remotes = [...(listed.failed ? '' : listed.stdout).matchAll(/^remote\.(.+)\.url /gm)].map((match) => match[1])
+  if (remotes.length === 0) {
+    return none() // no server: nothing to get
+  }
+  if (!branch) {
+    return none('Could not determine update target: this folder is on no branch.')
+  }
+  let remote = remotes[0]
+  let target = `refs/remotes/${remote}/${branch}`
+  if (remotes.length > 1) {
+    remote = (await git('config', '--get', `branch.${branch}.remote`)).stdout?.trim()
+    if (!remotes.includes(remote)) {
+      return none('Multiple siblings, please specify from which to update.')
+    }
+    const upstream = await git('rev-parse', '--verify', '-q', '--symbolic-full-name', '--end-of-options', `${branch}@{upstream}`)
+    target = upstream.failed ? null : upstream.stdout.trim()
+  }
+
+  const annex = !(await git('config', '--get', 'annex.uuid')).failed
+  const names = [target, adjusted && `refs/remotes/${remote}/synced/${branch}`, annex && `refs/heads/synced/${branch}`]
+  const incoming = []
+  for (const name of names.filter(Boolean)) {
+    const found = await git('rev-parse', '--verify', '-q', '--end-of-options', name)
+    if (!found.failed) {
+      incoming.push({ ref: found.stdout.trim(), name })
+    } else if (name === target && !adjusted) {
+      return none(`Could not determine update target: the server has no branch "${branch}".`)
+    }
+  }
+  return { incoming, adjusted }
+}
+
 // One plain folder name directly in the project. Never a name git or DataLad use themselves: ".git." and "git~1" reach
 // .git on Windows.
 function isPlainNestName(relativePath) {
@@ -657,13 +702,10 @@ export class DataLadAdapter {
     assertCommandRequest(commandName, request)
 
     // Before anything else, so that no path around it exists: analysis results never reach the raw data.
-    const refusal = await this.#analysisGate(this.runner, commandName, request)
-    if (refusal) {
-      return buildCommandResult(
-        commandName,
-        { command: 'git', args: [], exitCode: 1, stdout: '', stderr: refusal.message, failed: true },
-        { ...refusal, title: ANALYSIS_REFUSAL_TITLE, technicalDetails: '' }
-      )
+    // ('update' asks after fetching, when it knows what it would merge.)
+    const refused = commandName !== 'update' && await this.#refused(commandName, request)
+    if (refused) {
+      return refused
     }
 
     if (commandName === 'nestSubdataset') {
@@ -680,12 +722,20 @@ export class DataLadAdapter {
       }
     }
 
-    const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
-    const commandSpec = this.#buildCommand(commandName, request, saveScope)
-    const raw = await this.runner.run(commandSpec.command, commandSpec.args, {
-      ...commandSpec.options,
-      ...runOptions
-    })
+    let raw
+    if (commandName === 'update') {
+      raw = await this.#update(request, runOptions)
+      if (raw.refused) {
+        return raw.refused
+      }
+    } else {
+      const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
+      const commandSpec = this.#buildCommand(commandName, request, saveScope)
+      raw = await this.runner.run(commandSpec.command, commandSpec.args, {
+        ...commandSpec.options,
+        ...runOptions
+      })
+    }
     // What the page shows (and a pasted bug report carries) never includes a URL password or token.
     const result = {
       ...raw,
@@ -716,6 +766,50 @@ export class DataLadAdapter {
     }
 
     return buildCommandResult(commandName, result, mapCommandError(commandName, result), warnings)
+  }
+
+  // The finished refusal of the analysis gate, or null to go ahead.
+  async #refused(commandName, request) {
+    const refusal = await this.#analysisGate(this.runner, commandName, request)
+    return refusal && buildCommandResult(
+      commandName,
+      { command: 'git', args: [], exitCode: 1, stdout: '', stderr: refusal.message, failed: true },
+      { ...refusal, title: ANALYSIS_REFUSAL_TITLE, technicalDetails: '' }
+    )
+  }
+
+  // "Get updates": DataLad only fetches. What to merge is then looked up, checked, and merged by commit id, so that
+  // nothing unchecked can slip in between. Not recursive: nested folders are left alone.
+  async #update({ projectPath }, runOptions) {
+    const run = (command, args) => this.runner.run(command, args, { cwd: projectPath, ...runOptions })
+    const git = (...args) => run('git', ['-C', projectPath, ...args])
+    // Looking up is quick and must not be cut short: Stop then takes effect at the merge, and is reported as such.
+    const look = (...args) => this.runner.run('git', ['-C', projectPath, ...args])
+    const fetched = await run('datalad', ['-C', projectPath, 'update'])
+    if (fetched.failed) {
+      return fetched
+    }
+    const { incoming, adjusted, problem } = await updateSources(look)
+    const refused = await this.#refused('update', { projectPath, incoming })
+    if (refused) {
+      return { refused }
+    }
+    if (problem) {
+      return { ...fetched, exitCode: 1, failed: true, stderr: `${fetched.stderr}\n${problem}`.trim() }
+    }
+    let result = fetched
+    for (const { ref, name } of incoming) {
+      const label = name.replace(/^refs\/remotes\//, "remote-tracking branch '").replace(/^refs\/heads\//, "branch '")
+      const merged = adjusted
+        ? await git('annex', 'merge', ref) // merges into the branch underneath and into the adjusted one
+        : await git('merge', '--no-edit', '-m', `Merge ${label}'`, ref)
+      result = { ...merged, stdout: result.stdout + merged.stdout, stderr: result.stderr + merged.stderr }
+      if (merged.failed) {
+        result.stderr += merged.stdout // git reports conflicts on stdout
+        break
+      }
+    }
+    return result
   }
 
   async #mergeInProgress(projectPath, runOptions) {
@@ -2070,14 +2164,6 @@ export class DataLadAdapter {
             command.replaceAll('{', '{{').replaceAll('}', '}}')
           ],
           options: { cwd: projectPath, retryOnLock: false }
-        }
-      }
-      case 'update': {
-        const projectPath = request.projectPath
-        return {
-          command: 'datalad',
-          args: ['-C', projectPath, 'update', '--merge'],
-          options: { cwd: projectPath }
         }
       }
       case 'push': {

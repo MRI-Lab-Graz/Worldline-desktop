@@ -102,6 +102,8 @@ export class ProcessRunner {
 
   async #runOnce(command, args, options) {
     const { signal, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onOutput, onData, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = options
+    // input: written to the command's stdin. encoding: of stdout ('latin1' keeps one character per byte).
+    const { input, encoding = 'utf8' } = options
 
     // Bare names are looked up on PATH ourselves: Windows would otherwise try the
     // (dataset-controlled) cwd first.
@@ -172,11 +174,16 @@ export class ProcessRunner {
       const child = spawn(exe ?? command, args, {
         cwd: options.cwd,
         env: childEnv(options.env),
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         shell: false,
         // POSIX: lead our own process group so cancel/timeout can signal the whole tree.
         detached: process.platform !== 'win32'
       })
+
+      if (input !== undefined) {
+        child.stdin.on('error', () => {}) // the command may end without reading it: its exit code says what happened
+        child.stdin.end(input)
+      }
 
       signal?.addEventListener('abort', onAbort, { once: true })
 
@@ -225,7 +232,7 @@ export class ProcessRunner {
 
       child.stdout.on('data', (chunk) => {
         if (accept(chunk)) {
-          stdout += String(chunk)
+          stdout += chunk.toString(encoding)
           report(chunk)
           onData?.(String(chunk))
         }

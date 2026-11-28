@@ -1,12 +1,14 @@
 // Raw data and analyses, kept apart. Labels and branch names come from downloaded repositories: untrusted.
 // Anything that cannot be told for sure is reported as 'unknown', never as plain raw data.
-import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
 export const LABEL_MAX_BYTES = 4096
 const GIT_TIMEOUT_MS = 15000
+const WRITE_TIMEOUT_MS = 120000 // writing a large project's file list on a slow disk
 
 // The rules of `git check-ref-format --branch`, checked here so that no name reaches git unjudged.
 const BAD_REF_SYNTAX = /^[-/]|[\u0000- \u007f~^:?*[\\]|\.\.|@\{|\/\/|(^|\/)\.|\.lock(\/|$)|[/.]$/
@@ -406,4 +408,224 @@ export async function analysisRefusal(runner, commandName, request) {
     }
   }
   return null
+}
+
+// Marking and starting analyses. Nothing is switched and no file or index of the open folder is touched: the label
+// is committed through an index of its own.
+
+const refuse = (reason) => ({ ok: false, reason })
+const NOT_SAVED = 'The mark could not be saved. Nothing was changed; try again.'
+// Windows keeps "Main" and "main" in one file.
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase()
+
+// The raw data branch. Without a server default or a note it is the branch this folder is on, which must never have
+// been an analysis; `note` then says to remember it.
+async function rawBranchToUse(runner, repo) {
+  const git = gitIn(runner, repo)
+  const known = await findRawBranch(runner, repo)
+  if (known) {
+    return { raw: known }
+  }
+  const server = await git('symbolic-ref', '-q', 'refs/remotes/origin/HEAD')
+  const noted = await git('config', '--local', '--get', 'worldline.rawbranch')
+  const head = await git('symbolic-ref', '-q', 'HEAD')
+  const name = baseBranch(head.stdout.trim().replace(/^refs\/heads\//, ''))
+  // exit 1: not set. Set but unusable is not the same as not set.
+  if (server.exitCode !== 1 || noted.exitCode !== 1 || head.failed || !isAnalysisBranchName(name) || !(await isLocalBranch(git, name))) {
+    return { reason: 'Worldline cannot tell which branch holds the raw data. Switch to the raw data first.' }
+  }
+  const info = await analysisInfo(runner, repo)
+  const held = info.analyses.some((analysis) => sameName(analysis, name))
+  const refs = [head.stdout.trim(), `refs/heads/${name}`, `refs/remotes/origin/${name}`]
+  for (const ref of refs) {
+    const there = !(await git('rev-parse', '--verify', '-q', '--end-of-options', ref)).failed
+    if (held || (there && await hasAnalysisHistory(runner, repo, ref, name))) {
+      return { reason: `The branch ${name} holds analysis results, so it is not the raw data. Switch to the raw data first.` }
+    }
+  }
+  return { raw: name, note: true }
+}
+
+// Every branch here and on servers, as [{name, local, remote, oid, open}]; null: cannot tell.
+async function listBranches(git) {
+  const listed = await git('for-each-ref', '--format=%(objectname)%09%(refname)%09%(worktreepath)', 'refs/heads', 'refs/remotes')
+  if (listed.failed) {
+    return null
+  }
+  return listed.stdout.split(/\r?\n/).flatMap((line) => {
+    const [oid, ref = '', worktree] = line.split('\t')
+    const [, local, remote, name] = /^refs\/(?:(heads)|remotes\/([^/]+))\/(.+)$/.exec(ref) ?? []
+    return name ? [{ name, local: Boolean(local), remote, oid, open: Boolean(worktree) }] : []
+  })
+}
+
+// Would `name` land in the same file or folder as `other`? Also by a folder spelled in another case: Windows would
+// list the new branch under the old spelling, and its label would then name no branch.
+function collides(name, other) {
+  const a = name.split('/')
+  const b = other.split('/')
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    if (!sameName(a[i], b[i])) {
+      return false
+    }
+    if (a[i] !== b[i]) {
+      return true
+    }
+  }
+  return true // the same name, or one is a folder the other needs
+}
+
+// A commit on top of `base` with the label (rawBranch) or without it (null): `base` itself if that changes nothing.
+// The label is written as it is, never through filters, so git-annex cannot take it over.
+async function commitLabel(runner, repo, base, branch, rawBranch) {
+  const dir = await mkdtemp(join(tmpdir(), 'worldline-index-'))
+  const run = (args, options) => runner.run('git', ['-C', repo, ...args], { timeoutMs: WRITE_TIMEOUT_MS, ...options })
+  const env = { GIT_INDEX_FILE: join(dir, 'index') }
+  try {
+    let blob = null
+    if (rawBranch !== null) {
+      const note = `Analysis results. Never merge this into ${rawBranch}.`
+      const text = `${JSON.stringify({ analysis: branch, rawBranch, note }, null, 2)}\n`
+      if (!parseLabel(text, branch)) {
+        return { reason: 'This branch name is too long for an analysis.' }
+      }
+      const written = await run(['hash-object', '-w', '--no-filters', '--stdin'], { input: text })
+      if (written.failed) {
+        return { reason: NOT_SAVED }
+      }
+      blob = written.stdout.trim()
+    }
+    const entry = blob ? `100644 ${blob}` : `0 ${'0'.repeat(base.length)}`
+    const steps = [
+      await run(['read-tree', base], { env }),
+      await run(['update-index', '--index-info'], { env, input: `${entry}\t${LABEL_FILE}\n` }),
+      await run(['write-tree'], { env }),
+      await run(['rev-parse', `${base}^{tree}`])
+    ]
+    if (steps.some((step) => step.failed)) {
+      return { reason: NOT_SAVED }
+    }
+    const [, , tree, before] = steps.map((step) => step.stdout.trim())
+    if (tree === before) {
+      return { commit: base }
+    }
+    for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+      if ((await run(['var', ident])).failed) {
+        return { reason: 'Git does not know your name and email yet. Enter them first, then try again.' }
+      }
+    }
+    const message = rawBranch === null ? 'Remove the analysis mark' : 'Mark as analysis'
+    const made = await run(['commit-tree', tree, '-p', base, '-m', message])
+    return made.failed ? { reason: NOT_SAVED } : { commit: made.stdout.trim() }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+// Points `branch` at `commit` only if it still is where it was (null: does not exist).
+async function moveBranch(git, branch, commit, from) {
+  return !(await git('update-ref', `refs/heads/${branch}`, commit, from ?? '0'.repeat(commit.length))).failed
+}
+
+async function noteRawBranch(git, { raw, note }) {
+  return !note || !(await git('config', '--local', 'worldline.rawbranch', raw)).failed
+}
+
+// Why the branch this folder is on is not marked, naming folders that are not saved. Nothing is deleted.
+async function switchBackFirst(git) {
+  // --no-optional-locks: looking must not rewrite the index.
+  const status = await git('--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=normal')
+  const folders = (status.failed ? '' : status.stdout).split('\0')
+    .filter((entry) => entry.startsWith('?? ') && entry.endsWith('/'))
+    .map((entry) => entry.slice(3, -1))
+  const left = folders.length > 0 ? ` These folders are not saved and are left as they are: ${folders.join(', ')}.` : ''
+  return refuse(`Switch back to the raw data first.${left}`)
+}
+
+// Switches the analysis mark of `branch` on or off: {ok, reason?}.
+export async function setAnalysisMark(runner, repo, { branch, on }) {
+  if (!isAnalysisBranchName(branch)) {
+    return refuse('This is not a usable branch name.')
+  }
+  const git = gitIn(runner, repo)
+  // Switching a mark off settles nothing about which branch is the raw data.
+  const use = on ? await rawBranchToUse(runner, repo) : { raw: await findRawBranch(runner, repo) }
+  if (use.reason) {
+    return refuse(use.reason)
+  }
+  if (use.raw && sameName(branch, use.raw)) {
+    return refuse('This is the raw data. It cannot be an analysis.')
+  }
+  if (on && !(await rawRef(git, use.raw))) {
+    return refuse('The raw data branch of this project cannot be found.')
+  }
+  const branches = await listBranches(git)
+  if (!branches) {
+    return refuse('The branches of this folder could not be read.')
+  }
+  // Open here or in another folder of this project; an adjusted branch (Windows) stands for the one underneath.
+  if (branches.some((b) => b.open && sameName(baseBranch(b.name), branch))) {
+    return switchBackFirst(git)
+  }
+
+  const local = branches.find((b) => b.local && b.name === branch)
+  const server = branches.find((b) => b.remote === 'origin' && b.name === branch)
+  if (!local && (!server || branches.some((b) => b.local && collides(branch, b.name)))) {
+    return refuse(server ? 'Another branch here has almost the same name.' : 'There is no such branch.')
+  }
+  // Behind the server: build on the server's version, which may be the only one that has the mark.
+  const behind = local && server && !(await git('merge-base', '--is-ancestor', local.oid, server.oid)).failed
+  const base = !local || behind ? server.oid : local.oid
+  if (!on && server && (await git('merge-base', '--is-ancestor', server.oid, base)).failed) {
+    const there = await git('--no-literal-pathspecs', 'ls-tree', '--full-tree', '--name-only', server.oid, '--', LABEL_FILE)
+    if (there.failed || there.stdout.trim()) {
+      return refuse('The server has newer saves on this branch. Get them first, then try again.')
+    }
+  }
+
+  const made = await commitLabel(runner, repo, base, branch, on ? use.raw : null)
+  if (made.reason) {
+    return refuse(made.reason)
+  }
+  if (!(await noteRawBranch(git, use))) {
+    return refuse(NOT_SAVED)
+  }
+  // A branch that is only on the server gets its local branch first, set to take from it.
+  if (!local && (await git('branch', '--track', '--', branch, `refs/remotes/origin/${branch}`)).failed) {
+    return refuse(NOT_SAVED)
+  }
+  const from = local ? local.oid : server.oid
+  return made.commit === from || await moveBranch(git, branch, made.commit, from) ? { ok: true } : refuse(NOT_SAVED)
+}
+
+// A new analysis branch at the tip of the raw data, already marked: {ok, branch, reason?}. It is not opened.
+export async function startAnalysis(runner, repo, { name }) {
+  if (!isAnalysisBranchName(name)) {
+    return refuse('This is not a usable name for an analysis. Leave out spaces and special characters like : ? *')
+  }
+  const git = gitIn(runner, repo)
+  const use = await rawBranchToUse(runner, repo)
+  if (use.reason) {
+    return refuse(use.reason)
+  }
+  const branches = await listBranches(git)
+  if (!branches) {
+    return refuse('The branches of this folder could not be read.')
+  }
+  if (branches.some((b) => collides(name, b.name))) {
+    return refuse('A branch with this name, or one very close to it, already exists. Choose another name.')
+  }
+  const from = await rawRef(git, use.raw)
+  const tip = from && await git('rev-parse', '--verify', '-q', '--end-of-options', `${from}^{commit}`)
+  if (!tip || tip.failed) {
+    return refuse('The raw data branch of this project cannot be found.')
+  }
+  const made = await commitLabel(runner, repo, tip.stdout.trim(), name, use.raw)
+  if (made.reason) {
+    return refuse(made.reason)
+  }
+  if (!(await noteRawBranch(git, use)) || !(await moveBranch(git, name, made.commit, null))) {
+    return refuse(NOT_SAVED)
+  }
+  return { ok: true, branch: name }
 }

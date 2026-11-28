@@ -2,7 +2,7 @@
 // included) and then pointed at the server; nothing is sent and no data is fetched. Existing folders are never reused,
 // changed or deleted, and the raw data folder is only read.
 import { lstat, mkdir, readdir, realpath } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { localPath } from '../gui/folder-trust.js'
 import { isCopyableRemoteUrl, isSafeRelativeSubdatasetPath } from './adapter.js'
 import { LABEL_FILE, analysisInfo, findRawBranch, isAnalysisBranchName, parseLabel } from './analysis.js'
@@ -22,6 +22,7 @@ export function analysisFolderName(projectPath, branch) {
 }
 
 const unfinished = (path) => `An unfinished folder is in the way: ${path}.`
+const NOT_CONNECTED = 'The raw data is not connected to its server. Send it once from the raw data folder, then try again.'
 const somethingElse = (path) => `There is already something else at ${path}. Rename or move it, then try again.`
 
 const lookIn = (runner, repo) => (...args) => runner.run('git', ['-C', repo, ...args])
@@ -35,7 +36,11 @@ const currentBranch = async (git) => {
   const name = head?.replace(/^refs\/heads\//, '')
   return name ? ADJUSTED_BRANCH_PATTERN.exec(name)?.[1] ?? name : null
 }
-const sameFolder = async (a, b) => Boolean(a) && (await realpath(a).catch(() => null)) === (await realpath(b))
+const real = (path) => realpath(path).catch(() => null)
+const sameFolder = async (a, b) => {
+  const one = a && await real(a)
+  return Boolean(one) && one === await real(b)
+}
 
 // What is at `path`: nothing, this analysis of this project, an unfinished try, or something else.
 async function folderAt(runner, projectPath, branch, path) {
@@ -70,14 +75,47 @@ export async function planAnalysisFolder(runner, projectPath, branch) {
   return { path, state: found === 'new' || found === 'ready' ? found : 'occupied' }
 }
 
-// Where `branch` of the repository `repo` sends to: {remote, url, pushurl}, null for nowhere. Throws if the address
-// must not be written into a second folder.
-async function addressOf(runner, repo, branch) {
+// The server of the repository `repo`: its name, or null if it has none. Never a guess in favour of the folder itself:
+// throws if there are servers and none can be told to be the one. commit: a nested folder's recorded version.
+async function serverName(git, branch, commit) {
+  // "download-only-…" is what nesting adds to a subject to fetch from; nothing is ever sent there.
+  const names = [...((await answer(git, 'config', '--get-regexp', '^remote\\..*\\.url$')) ?? '').matchAll(/^remote\.(.+)\.url /gm)]
+    .map((match) => match[1]).filter((name) => !name.startsWith('download-only-'))
+  const configured = branch && await answer(git, 'config', '--get', `branch.${branch}.remote`)
+  if (names.includes(configured)) {
+    return configured
+  }
+  const origin = names.includes('origin') ? 'origin' : null
+  const withDefault = []
+  for (const name of names) {
+    if ((await answer(git, 'symbolic-ref', '-q', `refs/remotes/${name}/HEAD`)) !== null) {
+      withDefault.push(name)
+    }
+  }
+  // A folder on no branch: its origin, as a download leaves it.
+  let found = (!branch && origin) || (withDefault.length === 1 ? withDefault[0] : origin)
+  if (!found && commit) {
+    const holding = ((await answer(git, 'for-each-ref', '--contains', commit, '--format=%(refname)', 'refs/remotes')) ?? '').split(/\r?\n/)
+    const holders = names.filter((name) => holding.some((ref) => ref.startsWith(`refs/remotes/${name}/`)))
+    found = holders.length === 1 ? holders[0] : null
+  }
+  if (!found && (names.length > 0 || (configured && configured !== '.'))) {
+    throw new Error(NOT_CONNECTED)
+  }
+  return found
+}
+
+// Where the repository `repo` sends to: {remote, url, pushurl}, null for nowhere. Throws if that cannot be told, or if
+// the address must not be written into a second folder.
+async function addressOf(runner, repo, branch, commit) {
   const git = lookIn(runner, repo)
-  const remote = branch && await answer(git, 'config', '--get', `branch.${branch}.remote`)
-  const url = remote && !/^[.-]/.test(remote) ? await answer(git, 'remote', 'get-url', remote) : null
-  if (!url) {
+  const remote = await serverName(git, branch, commit)
+  if (!remote) {
     return null
+  }
+  const url = remote.startsWith('-') ? null : await answer(git, 'remote', 'get-url', remote)
+  if (!url) {
+    throw new Error(NOT_CONNECTED)
   }
   const pushurl = await answer(git, 'config', '--get', `remote.${remote}.pushurl`)
   const root = await realpath(repo)
@@ -122,10 +160,10 @@ async function copyRepo({ runner, run }, { source, target, server, branches, hea
   const mapped = server
     ? [`+refs/remotes/${server.remote}/*:refs/remotes/origin/*`, `^refs/remotes/${server.remote}/HEAD`,
         `^refs/remotes/${server.remote}/git-annex`, ...(annex ? ['+refs/heads/git-annex:refs/remotes/origin/git-annex'] : [])]
-    : ['+refs/heads/*:refs/remotes/origin/*']
+    : ['+refs/heads/*:refs/remotes/origin/*', '^refs/heads/adjusted/*']
   // The refs without a target only bring their commits along.
   await run(target, ['fetch', '-q', '--no-tags', '--', source, '+refs/tags/*:refs/tags/*', ...mapped,
-    ...own.filter((ref) => ref !== 'refs/heads/git-annex'), ...wanted])
+    ...own.filter((ref) => ref !== 'refs/heads/git-annex' && !ref.startsWith('refs/heads/adjusted/')), ...wanted])
   for (const [name, commit] of branches) {
     await run(target, ['update-ref', `refs/heads/${name}`, commit])
     await set(`branch.${name}.remote`, 'origin')
@@ -143,7 +181,7 @@ async function copyRepo({ runner, run }, { source, target, server, branches, hea
 // Inside `top`, every part of `path` a real folder, none a link.
 async function realFolder(top, path) {
   let dir = top
-  for (const part of path.split('/')) {
+  for (const part of path.split(sep === '/' ? '/' : /[\\/]+/)) {
     dir = join(dir, part)
     if (!(await lstat(dir).catch(() => null))?.isDirectory()) {
       return false
@@ -157,10 +195,15 @@ const gitlinks = (listing) => [...listing.matchAll(/(?<=^|\0)160000 (?:commit )?
 
 // Where a nested folder that the raw data folder cannot give comes from: {url, env}, or null. What .gitmodules says is
 // the dataset's own text: only a folder below the parent's address, or a plain server address.
-function addressInside(parentUrl, path, declared) {
+async function addressInside(parentUrl, path, declared) {
   const below = declared === undefined ? path : declared.startsWith('./') ? declared.slice(2) : null
   if (below !== null) {
-    return isSafeRelativeSubdatasetPath(below) ? { url: `${parentUrl.replace(/[\\/]+$/, '')}/${below}` } : null
+    // In a server that is a folder, a link below it could lead anywhere on this computer.
+    const folder = localPath(parentUrl, '.')
+    if (!isSafeRelativeSubdatasetPath(below) || (folder !== null && !(await realFolder(folder, below)))) {
+      return null
+    }
+    return { url: `${parentUrl.replace(/[\\/]+$/, '')}/${below}` }
   }
   const network = isCopyableRemoteUrl(declared) && localPath(declared, '.') === null &&
     /^((https?|ssh|git):\/\/|[\w.@-]{2,}:(?!:))/.test(declared)
@@ -219,13 +262,18 @@ async function installNested(copy, { target, source, url, rawPaths, prefix = '',
     let origin
     if (from) {
       const branch = await currentBranch(lookIn(runner, from))
-      // Nothing is sent from a raw data folder, so one whose address cannot be copied takes from the folder instead.
-      const server = await addressOf(runner, from, branch).catch(() => null)
+      let server
+      try {
+        server = await addressOf(runner, from, branch, recorded)
+      } catch {
+        missed.push(label) // never quietly pointed at the folder here instead of its server
+        continue
+      }
       origin = await copyRepo(copy, { source: from, target: dir, server, branches: branch ? [[branch, recorded]] : [], head: branch, tip: recorded })
     } else if (!there && rawPaths?.has(path)) {
       continue
     } else {
-      const address = addressInside(url, path, urls.get(name))
+      const address = await addressInside(url, path, urls.get(name))
       if (!address || !(await cloneNested(copy, address, dir, recorded))) {
         missed.push(label)
         continue

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFile, mkdir, mkdtemp, readFile, readdir, readlink, rename, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, readdir, readlink, rename, symlink, writeFile } from 'node:fs/promises'
 import { writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -355,6 +355,112 @@ test('a branch that is no analysis, and a folder that is already an analysis fol
   const dir = await created(p)
   const again = await createAnalysisFolder(adapter, dir, 'analysis/a')
   assert.deepEqual([again.ok, again.reason], [false, 'Open analyses from the raw data folder.'])
+})
+
+const NOT_CONNECTED = 'The raw data is not connected to its server. Send it once from the raw data folder, then try again.'
+const originOf = (dir) => git(dir, 'remote', 'get-url', 'origin')
+const noUpstream = (p) => { git(p.raw, 'branch', '--unset-upstream', 'main') }
+
+// Sent by hand, so no branch says which server it belongs to.
+for (const [what, prepare] of [
+  ['origin and its default branch', (p) => git(p.raw, 'remote', 'set-head', 'origin', 'main')],
+  ['origin alone', () => {}],
+  ['another name with a default branch', (p) => {
+    git(p.raw, 'remote', 'rename', 'origin', 'lab')
+    git(p.raw, 'remote', 'set-head', 'lab', 'main')
+  }]
+]) {
+  test(`without an upstream the server is still found: ${what}`, { skip }, async () => {
+    const p = await rawProject()
+    noUpstream(p)
+    prepare(p)
+    const dir = await created(p)
+    assert.equal(originOf(dir), p.server)
+    assert.equal(git(dir, 'rev-parse', 'origin/main'), git(p.raw, 'rev-parse', 'main'))
+  })
+}
+
+test('a server that cannot be chosen is refused, never replaced by the raw data folder', { skip }, async () => {
+  const p = await rawProject()
+  noUpstream(p)
+  git(p.raw, 'remote', 'rename', 'origin', 'lab')
+  assert.deepEqual(await create(p), { ok: false, path: p.folder, reason: NOT_CONNECTED })
+  await missing(p.folder)
+})
+
+const detach = (p) => { git(p.sub, 'checkout', '-q', '--detach') }
+
+for (const [what, prepare] of [
+  ['its origin', () => {}],
+  ['the server that has the version', (p) => {
+    git(p.sub, 'branch', '--unset-upstream', 'main')
+    git(p.sub, 'remote', 'rename', 'origin', 'lab')
+    git(p.sub, 'remote', 'add', 'empty', join(p.root, 'nowhere'))
+  }]
+]) {
+  test(`a subject on no branch still points at ${what}`, { skip }, async () => {
+    const p = await rawProject()
+    prepare(p)
+    detach(p)
+    const dir = await created(p)
+    assert.equal(originOf(join(dir, 'sub-01')), p.serverSub)
+  })
+}
+
+for (const [what, prepare] of [
+  ['cannot be chosen', (p) => {
+    detach(p)
+    git(p.sub, 'remote', 'remove', 'origin')
+    git(p.sub, 'remote', 'add', 'lab', p.serverSub)
+  }],
+  ['cannot be copied', (p) => { git(p.sub, 'remote', 'set-url', 'origin', 'https://ana:secret@example.org/sub.git') }]
+]) {
+  test(`a subject whose server ${what} is named, not taken from the raw data folder`, { skip }, async () => {
+    const p = await rawProject()
+    prepare(p)
+    const result = await create(p)
+    assert.deepEqual([result.ok, result.reason], [true, 'Not downloaded: sub-01.'])
+    assert.deepEqual(await readdir(join(result.path, 'sub-01')), [])
+  })
+}
+
+// What nesting adds to a subject after a download is a place to fetch from, not its server.
+test('a subject that only has a download source takes from the raw data folder', { skip }, async () => {
+  const p = await rawProject({
+    server: false,
+    before: async (p) => { git(p.sub, 'remote', 'add', 'download-only-lab', join(p.root, 'elsewhere')) }
+  })
+  const dir = await created(p)
+  assert.equal(originOf(join(dir, 'sub-01')), p.sub)
+})
+
+test('without a server no adjusted branch is offered as the server\'s', { skip }, async () => {
+  const p = await rawProject({ server: false })
+  adjust(p.sub)
+  adjust(p.raw)
+  const dir = await created(p)
+  for (const repo of [dir, join(dir, 'sub-01')]) {
+    assert.equal(git(repo, 'for-each-ref', 'refs/remotes/origin/adjusted'), '')
+  }
+})
+
+test('a project folder that is gone is refused, not an error', { skip }, async () => {
+  const p = await rawProject()
+  await created(p)
+  await rename(p.raw, `${p.raw} moved`)
+  assert.deepEqual(await planAnalysisFolder(runner, p.raw, 'analysis/a'), { path: p.folder, state: 'occupied' })
+  assert.equal((await create(p)).ok, false)
+})
+
+// A server that is a folder: what lies below it must be there itself, not behind a link.
+test('a nested folder behind a link in a server folder is not downloaded', { skip }, async () => {
+  const p = await sentResults()
+  const there = join(p.server, 'derivatives', 'fs')
+  await rename(there, join(p.root, 'private'))
+  await symlink(join(p.root, 'private'), there, 'junction')
+  const result = await create(p)
+  assert.deepEqual([result.ok, result.reason], [true, 'Not downloaded: derivatives/fs.'])
+  assert.deepEqual(await readdir(join(result.path, 'derivatives', 'fs')), [])
 })
 
 test('a server address with a password is not copied', { skip }, async () => {

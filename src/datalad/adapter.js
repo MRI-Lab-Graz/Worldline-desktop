@@ -2458,7 +2458,7 @@ function isDriftedOrigin(url, project) {
 // An address that may be written into a second repository: no option look-alike, no helper program ("x::..."), no
 // "~" (git reads it as the home folder, a relative folder otherwise), no control character such as a second line, and
 // no password or token (it would be stored a second time).
-function isCopyableRemoteUrl(url) {
+export function isCopyableRemoteUrl(url) {
   return !/^[-~]|[\u0000-\u001f\u007f]/.test(url) && !/^[\w+.-]+::/.test(url) && !/^https?:\/\/[^/]*@/i.test(url) && !/^[\w+.-]+:\/\/[^/@]*:[^/@]*@/.test(url)
 }
 

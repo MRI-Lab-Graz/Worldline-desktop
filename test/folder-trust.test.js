@@ -681,3 +681,12 @@ test('the note of an analysis folder about its raw data folder needs no prompt, 
     assert.match(await flagged(await repo({ config: `[worldline]\n\t${value}\n` })), /config worldline\.rawfolder/, `not flagged: ${value}`)
   }
 })
+
+test('the other notes Worldline writes need no prompt, strange values do', async () => {
+  for (const ok of ['ready = true', 'sourceAccepts = yes', 'sourceAccepts = no']) {
+    assert.deepEqual(await findExecVectors(await repo({ config: `[worldline]\n\t${ok}\n` })), [], ok)
+  }
+  for (const value of ['ready = false', 'ready', 'ready = x', 'sourceAccepts = maybe', 'sourceAccepts']) {
+    assert.match(await flagged(await repo({ config: `[worldline]\n\t${value}\n` })), /config worldline\./, `not flagged: ${value}`)
+  }
+})

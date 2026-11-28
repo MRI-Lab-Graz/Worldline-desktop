@@ -65,6 +65,12 @@ function isHarmless(key, value) {
   if (key === 'worldline.rawfolder') {
     return isAbsolute(value) && !CONTROL.test(value) // only ever compared, never run
   }
+  if (key === 'worldline.ready') {
+    return value === 'true'
+  }
+  if (key === 'worldline.sourceaccepts') {
+    return value === 'yes' || value === 'no'
+  }
   const annex = /^annex\.(.+)$/.exec(key)
   if (annex) {
     return ANNEX_HARMLESS.has(annex[1])

@@ -272,3 +272,132 @@ test('through the app: Save refuses derivatives/ and saves the rest', { skip: no
   assert.equal(removal.ok, true, removal.userError?.message ?? removal.stderr)
   assert.equal(r.git('ls-tree', '-r', '--name-only', 'HEAD', 'derivatives'), '')
 })
+
+// A branch "side" off the raw data with whatever `change` commits there; main stays checked out.
+async function withSide(change, options) {
+  const r = await project(options)
+  r.git('checkout', '-q', '-b', 'side')
+  await change(r)
+  r.git('checkout', '-q', 'main')
+  return r
+}
+const tip = (r, name = 'side') => ({ ref: r.git('rev-parse', name), name: `refs/heads/${name}` })
+const refusedByApp = async (r, commandName, request = {}) => {
+  const head = r.git('rev-parse', 'HEAD')
+  const result = await new DataLadAdapter({ runner }).runCommand(commandName, { projectPath: r.dir, ...request })
+  assert.equal(result.userError?.code, 'DERIVATIVES_IN_RAW', result.stdout + result.stderr)
+  assert.equal(result.userError.message, MESSAGE)
+  assert.equal(r.git('rev-parse', 'HEAD'), head)
+}
+
+for (const [what, files, change] of [
+  ['adds', [], (r) => r.commit('Derivatives/new.txt')],
+  ['changes', ['derivatives/r.txt'], (r) => r.commit('derivatives/r.txt', 'changed\n')]
+]) {
+  test(`a branch that ${what} something under derivatives/ is not merged into the raw data`, async () => {
+    const r = await withSide(change, { files })
+    await r.kept('merge', { branchName: 'side' })
+    await r.kept('update', { incoming: [tip(r, 'main'), tip(r)] })
+    await refusedByApp(r, 'merge', { branchName: 'side' })
+    r.git('merge', '-q', '--no-ff', '--no-commit', 'side')
+    await r.kept('finishMerge')
+    await refusedByApp(r, 'finishMerge')
+  })
+}
+
+test('a result staged by a merge counts even when it is gone from the folder again', async () => {
+  const r = await withSide((r) => r.commit('derivatives/new.txt'))
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'side')
+  await rm(join(r.dir, 'derivatives'), { recursive: true })
+  await r.kept('finishMerge')
+})
+
+test('a nested dataset added or moved under derivatives/ is not merged', async () => {
+  for (const before of [false, true]) {
+    const r = await project()
+    const link = async (commit) => {
+      r.git('update-index', '--add', '--cacheinfo', `160000,${commit},derivatives/fs`)
+      r.git('commit', '-qm', 'link')
+    }
+    if (before) await link(r.git('rev-parse', 'HEAD~1'))
+    r.git('config', 'diff.ignoreSubmodules', 'all') // a setting must not hide it
+    r.git('checkout', '-q', '-b', 'side')
+    await link(r.git('rev-parse', 'HEAD'))
+    r.git('checkout', '-q', 'main')
+    await r.kept('merge', { branchName: 'side' })
+    await r.kept('update', { incoming: [tip(r)] })
+  }
+})
+
+test('removals under derivatives/ and the raw data’s own changes do not stop a merge', async () => {
+  const r = await withSide(async (r) => {
+    r.git('rm', '-q', '--', 'derivatives/old.txt')
+    r.git('commit', '-qm', 'remove')
+    await r.commit('side.txt')
+  }, { files: ['derivatives/old.txt'] })
+  await r.commit('derivatives/own.txt') // only on the raw data, e.g. from before the analysis
+  await r.passes('merge', { branchName: 'side' })
+  await r.passes('update', { incoming: [tip(r)] })
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'side')
+  await r.passes('finishMerge')
+})
+
+for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS or PRISM file', { marker: null }]]) {
+  test(`with ${what}, derivatives/ is merged as before`, async () => {
+    const r = await withSide((r) => r.commit('derivatives/new.txt'), options)
+    await r.passes('merge', { branchName: 'side' })
+    await r.passes('update', { incoming: [tip(r)] })
+    r.git('merge', '-q', '--no-ff', '--no-commit', 'side')
+    await r.passes('finishMerge')
+  })
+}
+
+test('what cannot be compared is not merged while an analysis exists', async () => {
+  for (const analysis of [true, false]) {
+    const r = await withSide((r) => r.commit('side.txt'), { analysis })
+    const failing = { run: (command, args, options) => args.includes('diff') ? { failed: true, exitCode: 128, stdout: '', stderr: '' } : runner.run(command, args, options) }
+    for (const [commandName, request] of [['merge', { branchName: 'side' }], ['update', { incoming: [tip(r)] }], ['finishMerge', {}]]) {
+      const refusal = await analysisRefusal(failing, commandName, { projectPath: r.dir, ...request })
+      assert.equal(refusal?.code ?? null, analysis ? 'ANALYSIS_UNKNOWN' : null, commandName)
+    }
+  }
+})
+
+test('through the app: Get updates does not bring derivatives/ into the raw data', { skip: noDatalad }, async () => {
+  const r = await project()
+  const base = await mkdtemp(join(tmpdir(), 'dlad-raw-server-'))
+  const server = join(base, 'server')
+  sh(base)('clone', '-q', '--bare', r.dir, server)
+  r.git('remote', 'add', 'origin', server)
+  r.git('fetch', '-q', 'origin')
+  r.git('branch', '-q', '--set-upstream-to=origin/main', 'main')
+  sh(base)('clone', '-q', server, 'colleague')
+  const other = sh(join(base, 'colleague'))
+  other('config', 'user.email', 'bo@example.org')
+  other('config', 'user.name', 'Bo')
+  await put(join(base, 'colleague'), 'derivatives/theirs.txt')
+  other('add', '--', 'derivatives')
+  other('commit', '-qm', 'results')
+  other('push', '-q', 'origin', 'main')
+  await refusedByApp(r, 'update')
+})
+
+test('a selection spelled the way Windows would still read it counts', async () => {
+  const r = await project()
+  await put(r.dir, 'derivatives/new.txt')
+  r.git('add', '--', 'derivatives')
+  for (const path of ['derivatives./new.txt', 'Derivatives /new.txt', 'derivatives/new.txt. ', 'derivatives...']) {
+    await r.kept('save', { paths: [path] })
+  }
+  await r.passes('save', { paths: ['./raw.txt'] })
+})
+
+test('derivatives is not offered for nesting while a branch cannot be read', async () => {
+  const r = await project({ analysis: false })
+  r.git('checkout', '-q', '-b', 'big')
+  await r.commit(LABEL_FILE, '/annex/objects/SHA256E-s10--ab.json\n')
+  r.git('checkout', '-q', 'main')
+  await put(r.dir, 'derivatives/r.txt')
+  await put(r.dir, 'sub-01/a.txt')
+  assert.deepEqual(await new DataLadAdapter({ runner }).findUnnestedBidsCandidates(r.dir), ['sub-01'])
+})

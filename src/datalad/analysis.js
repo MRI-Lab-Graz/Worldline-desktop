@@ -242,16 +242,20 @@ async function rawRef(git, rawBranch) {
   return null
 }
 
-// Did any commit in this range touch a label? A git failure counts as yes.
-async function touchesLabel(git, ...revisions) {
+// Did any commit in this range touch a label? null: cannot tell.
+async function labelInLog(git, ...revisions) {
   // ':(top)' so that a project opened below the top of its repository still sees the label.
   const log = await git('--no-literal-pathspecs', 'log', '--full-history', '-1', '--format=%H', '--end-of-options', ...revisions,
     '--', `:(top,literal)${LABEL_FILE}`)
-  return log.failed || log.stdout.trim() !== ''
+  return log.failed ? null : log.stdout.trim() !== ''
 }
 
-// What `ref` adds to the raw data that touched a label.
-const addsLabel = (git, ref, raw) => touchesLabel(git, ref, ...(raw ? [`^${raw}`] : []))
+// A git failure counts as yes.
+const touchesLabel = async (git, ...revisions) => (await labelInLog(git, ...revisions)) !== false
+
+// What `ref` adds to the raw data.
+const beyond = (ref, raw) => [ref, ...(raw ? [`^${raw}`] : [])]
+const addsLabel = (git, ref, raw) => touchesLabel(git, ...beyond(ref, raw))
 
 // The history guard: results never reach the raw data, whatever the branch is called now and whether it is
 // still marked. History is what counts: a commit outside the raw branch that touched a label. And once the raw
@@ -354,7 +358,14 @@ async function waitingOnAdjusted(runner, repo) {
   const ref = head.stdout.trim()
   const base = ADJUSTED_BRANCH_PATTERN.exec(ref.replace(/^refs\/heads\//, '').toLowerCase())?.[1]
   const raw = base && await findRawBranch(runner, repo)
-  return raw && sameName(base, raw) && await addsLabel(git, ref, await rawRef(git, raw)) ? INTO_RAW : null
+  if (!raw || !sameName(base, raw)) {
+    return null
+  }
+  const found = await labelInLog(git, ...beyond(ref, await rawRef(git, raw)))
+  if (found === null) {
+    return cannotTell('The history of this branch could not be read.')
+  }
+  return found ? INTO_RAW : null
 }
 
 // BIDS and PRISM projects with an analysis keep derivatives/ out of the raw data.
@@ -362,8 +373,9 @@ async function waitingOnAdjusted(runner, repo) {
 const DERIVATIVES = { code: 'DERIVATIVES_IN_RAW', message: 'derivatives/ does not belong in the raw data. Make results in an analysis.' }
 const MAX_NESTED_DEPTH = 8
 const isDatasetProject = async (repo) => (await isBidsProject(repo)) || isPrismProject(repo)
-// Any case, and without the trailing dots and spaces that Windows drops.
-const inDerivatives = (path) => path.split('/')[0].replace(/[. ]+$/, '').toLowerCase() === 'derivatives'
+// How Windows reads a path: any case, and without the dots and spaces that end a name ('.' and '..' stay).
+const fold = (path) => path.split('/').map((name) => name.replace(/(?<=[^. ])[. ]+$/, '')).join('/').toLowerCase()
+const inDerivatives = (path) => fold(path).split('/')[0] === 'derivatives'
 const slashed = (path) => path.replaceAll('\\', '/')
 
 // Is derivatives/ to be left out when this project is prepared or nested?
@@ -372,7 +384,7 @@ export async function keepsDerivativesOut(runner, repo) {
     return false
   }
   const info = await analysisInfo(runner, repo)
-  return info.analyses.length > 0 && info.kind !== 'analysis'
+  return info.kind === 'unknown' || (info.analyses.length > 0 && info.kind !== 'analysis')
 }
 
 // The repository `folder` is in, then every repository around that one, each with where the first one lies inside it.
@@ -413,7 +425,7 @@ async function savesChanges(runner, repo, selected, pathspec, depth = 0) {
     return null
   }
   const covered = (path) => !selected || selected.some((chosen) => {
-    const [a, b] = [chosen.toLowerCase(), path.toLowerCase()]
+    const [a, b] = [fold(chosen), fold(path)]
     return a === '.' || a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
   })
   for (const entry of status.stdout.split('\0').filter(Boolean)) {
@@ -459,6 +471,35 @@ async function nestedChanges(runner, dir, recorded, depth) {
   return added.stdout.trim() !== '' ? true : savesChanges(runner, dir, null, null, depth)
 }
 
+// The same for a merge: whether any of these diffs adds or changes a file. diffs: null if what comes in is unknown.
+async function mergeChanges(runner, repo, diffs, pathspec) {
+  for (const diff of diffs ?? [null]) {
+    const found = diff && await runner.run('git', ['--no-literal-pathspecs', '-C', repo, 'diff', '--name-only', '--no-renames',
+      '--diff-filter=d', '--ignore-submodules=none', ...diff, '--', ...(pathspec ? [pathspec] : [])], { timeoutMs: WRITE_TIMEOUT_MS })
+    if (!found || found.failed) {
+      return null
+    }
+    if (found.stdout.trim() !== '') {
+      return true
+    }
+  }
+  return false
+}
+
+// What a merge would add: for an open one the index, which is what gets committed; else what each incoming side
+// changed since it left this branch (this branch's own changes do not count).
+async function mergeDiffs(runner, commandName, request) {
+  if (commandName === 'finishMerge') {
+    return [['--cached', '--end-of-options', 'HEAD']]
+  }
+  const incoming = commandName === 'merge'
+    ? await targets(gitIn(runner, request.projectPath), request.branchName, { checkout: false })
+    : request.incoming
+  return Array.isArray(incoming) ? incoming.map(({ ref }) => ['--end-of-options', `HEAD...${ref}`]) : null
+}
+
+const MERGES = new Set(['merge', 'finishMerge', 'update'])
+
 // What a command would put under derivatives/, judged in every repository it happens in or inside of.
 async function derivativesRefusal(runner, commandName, request) {
   const named = {
@@ -467,7 +508,8 @@ async function derivativesRefusal(runner, commandName, request) {
     nestSubdataset: () => [request.relativePath],
     nestSubdatasets: () => request.relativePaths
   }[commandName]?.()
-  if (!named && commandName !== 'save') {
+  const merging = MERGES.has(commandName)
+  if (!named && !merging && commandName !== 'save') {
     return null
   }
   const around = await repositoriesAround(runner, request.projectPath)
@@ -485,13 +527,15 @@ async function derivativesRefusal(runner, commandName, request) {
     if (!(await isDatasetProject(root))) {
       continue
     }
+    // In the folder's own repository only derivatives/ matters; in one lying under derivatives/, everything does.
+    const pathspec = inner === '' ? ':(top,icase)derivatives' : null
     let adds = false
     if (named) {
       adds = named.some((path) => inDerivatives(posix.join(inner, fromTop(path))))
-    } else if (inner === '') {
-      adds = await savesChanges(runner, root, selected, ':(top,icase)derivatives')
-    } else if (inDerivatives(inner)) {
-      adds = await savesChanges(runner, levels[0].root, selected, null)
+    } else if (inner === '' || inDerivatives(inner)) {
+      adds = merging
+        ? await mergeChanges(runner, levels[0].root, await mergeDiffs(runner, commandName, request), pathspec)
+        : await savesChanges(runner, levels[0].root, selected, pathspec)
     }
     if (adds === false) {
       continue

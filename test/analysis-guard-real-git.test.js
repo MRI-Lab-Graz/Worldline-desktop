@@ -532,7 +532,7 @@ test('names given to git cannot be read as options', async () => {
   const recording = { run: (command, args, options) => { calls.push(args); return runner.run(command, args, options) } }
   assert.equal(await analysisRefusal(recording, 'merge', { projectPath: r.dir, branchName: 'feature' }), null)
   assert.equal(await analysisRefusal(recording, 'switchBranch', { projectPath: r.dir, branchName: 'main~0' }), null)
-  const named = calls.filter((args) => (args.includes('rev-parse') && !args.includes('--git-path')) || args.includes('log'))
+  const named = calls.filter((args) => (args.includes('rev-parse') && !args.includes('--git-path') && !args.includes('--show-toplevel')) || args.includes('log'))
   assert.ok(named.length >= 4)
   for (const args of named) {
     const end = args.indexOf('--end-of-options')
@@ -805,4 +805,13 @@ test('Save and Run are not held up on an adjusted branch that adds no analysis w
   for (const commandName of ['save', 'run']) {
     assert.equal(await analysisRefusal(runner, commandName, { projectPath: r.dir, message: 'x', command: 'echo x' }), null)
   }
+})
+
+// "This holds analysis results" must not be said when git simply could not look.
+test('on an adjusted branch, a history that cannot be read is reported as such', async () => {
+  const r = await makeRepo()
+  r.git('checkout', '-q', '-b', 'adjusted/main(unlocked)')
+  const failing = { run: (command, args, options) => args.includes('log') ? { failed: true, exitCode: 124, stdout: '', stderr: '' } : runner.run(command, args, options) }
+  const refusal = await analysisRefusal(failing, 'save', { projectPath: r.dir })
+  assert.equal(refusal?.code, 'ANALYSIS_UNKNOWN')
 })

@@ -657,3 +657,19 @@ test('a nested folder that is not installed has no remotes to list and is skippe
   git(outer.clone, 'update-index', '--add', '--cacheinfo', '160000,1111111111111111111111111111111111111111,sub-002')
   assert.deepEqual(await localRemotePaths(new ProcessRunner(), outer.clone), [{ name: 'origin', path: outer.remote }])
 })
+
+// Worldline notes the raw data branch in the repository's own config.
+test('a usable raw data branch setting needs no trust prompt, anything else does', async () => {
+  assert.deepEqual(await findExecVectors(await repo({ config: '[worldline]\n\trawbranch = main\n' })), [])
+  for (const snippet of [
+    '[worldline]\n\trawbranch = -x\n',
+    '[worldline]\n\trawbranch = a..b\n',
+    '[worldline]\n\trawbranch = git-annex\n',
+    '[worldline]\n\trawbranch\n',
+    '[worldline]\n\trawbranch = -x\n\trawbranch = main\n',
+    '[worldline]\n\tother = main\n',
+    '[worldline "x"]\n\trawbranch = main\n'
+  ]) {
+    assert.match(await flagged(await repo({ config: snippet })), /config worldline\./, `not flagged: ${snippet}`)
+  }
+})

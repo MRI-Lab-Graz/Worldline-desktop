@@ -19,7 +19,13 @@ const has = (cmd, args) => { try { execFileSync(cmd, args, { stdio: 'ignore' });
 const skip = !(has('git', ['annex', 'version']) && has('datalad', ['--version'])) && 'git-annex and datalad are needed'
 const run = (cwd, cmd, ...args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
 
-const SUBS = ['sub-01', 'sub-02 ü', 'sub-03']
+// DataLad on Windows cannot create a folder with an umlaut in its name here, so a space stands for odd names.
+const SUBS = ['sub-01', 'sub-02 with space', 'sub-03']
+
+// Windows works on "adjusted/<branch>(unlocked)" everywhere; what is sent and compared is <branch>.
+const current = (repo) => run(repo, 'git', 'branch', '--show-current')
+const base = (repo) => /^adjusted\/(.+)\(/.exec(current(repo))?.[1] ?? current(repo)
+const tip = (repo) => run(repo, 'git', 'rev-parse', `refs/heads/${base(repo)}`)
 
 // A server with three nested folders and a clone of it whose folders are all in step.
 async function cloned() {
@@ -46,7 +52,7 @@ const change = async (project, sub, name = 'b.txt', content = 'b\n') => {
   await writeFile(join(project, sub, name), content)
   run(project, 'datalad', 'save', '-d', '.', '-r', '-m', `change ${sub}`)
 }
-const inStep = (project, server, sub) => run(join(project, sub), 'git', 'rev-parse', 'HEAD') === run(join(server, sub), 'git', 'rev-parse', 'HEAD')
+const inStep = (project, server, sub) => tip(join(project, sub)) === tip(join(server, sub))
 
 test('nothing new: no folder needs sending', { skip }, async () => {
   const { project } = await cloned()
@@ -55,17 +61,18 @@ test('nothing new: no folder needs sending', { skip }, async () => {
 
 test('only the folder with a new save needs sending', { skip }, async () => {
   const { project } = await cloned()
-  await change(project, 'sub-02 ü')
-  assert.deepEqual(await plan(project), [join(project, 'sub-02 ü')])
+  await change(project, 'sub-02 with space')
+  assert.deepEqual(await plan(project), [join(project, 'sub-02 with space')])
 })
 
 // The main dataset can be sent while a folder fails: only asking the server catches that.
 test('a folder the server is behind on needs sending, even if the main dataset was sent', { skip }, async () => {
   const { project, server } = await cloned()
-  const before = run(join(server, 'sub-03'), 'git', 'rev-parse', 'HEAD')
+  const behind = join(server, 'sub-03')
+  const before = tip(behind)
   await change(project, 'sub-03')
   run(project, 'datalad', 'push', '-r', '--to', 'origin')
-  run(join(server, 'sub-03'), 'git', 'reset', '-q', '--hard', before)
+  run(behind, 'git', 'update-ref', `refs/heads/${base(behind)}`, before)
   assert.deepEqual(await plan(project), [join(project, 'sub-03')])
 })
 
@@ -75,7 +82,8 @@ test('a data file the server does not have is noticed when the saves are already
   await writeFile(join(sub, 'scan.dat'), 'x'.repeat(5000))
   run(sub, 'git', 'annex', 'add', '--force-large', 'scan.dat')
   run(sub, 'git', 'commit', '-qm', 'scan')
-  run(sub, 'git', 'push', '-q', 'origin', 'HEAD', 'git-annex') // the saves arrive, the file's content does not
+  if (current(sub) !== base(sub)) run(sub, 'git', 'annex', 'sync', '--no-pull', '--no-push', '--no-content') // hand the save on
+  run(sub, 'git', 'push', '-q', 'origin', base(sub), 'git-annex') // the saves arrive, the file's content does not
   assert.deepEqual(await plan(project), [sub])
 })
 
@@ -97,7 +105,7 @@ for (const [why, break_] of [
 test('on the Windows branch layout a new save is never taken for sent', { skip }, async () => {
   const { project } = await cloned()
   const sub = join(project, 'sub-01')
-  run(sub, 'git', 'annex', 'adjust', '--unlock')
+  if (current(sub) === base(sub)) run(sub, 'git', 'annex', 'adjust', '--unlock')
   await writeFile(join(sub, 'new.txt'), 'n\n')
   run(sub, 'git', 'add', 'new.txt')
   run(sub, 'git', 'commit', '-qm', 'only on the adjusted branch')
@@ -125,11 +133,14 @@ test('Send sends just the changed folder and the main dataset, and both arrive',
 test('when a folder cannot be sent the main dataset is not sent either', { skip }, async () => {
   const { project, server } = await cloned()
   await change(project, 'sub-01')
-  const head = run(server, 'git', 'rev-parse', 'HEAD')
-  run(join(server, 'sub-01'), 'git', 'config', 'receive.denyCurrentBranch', 'refuse')
+  const head = tip(server)
+  // Someone else's save is already on the server's copy of that folder, so it refuses this one.
+  const theirs = join(server, 'sub-01')
+  const other = run(theirs, 'git', 'commit-tree', `refs/heads/${base(theirs)}^{tree}`, '-p', `refs/heads/${base(theirs)}`, '-m', 'someone else')
+  run(theirs, 'git', 'update-ref', `refs/heads/${base(theirs)}`, other)
 
   const result = await new DataLadAdapter({ runner }).runCommand('push', { projectPath: project, remoteName: 'origin' })
 
   assert.equal(result.ok, false)
-  assert.equal(run(server, 'git', 'rev-parse', 'HEAD'), head)
+  assert.equal(tip(server), head)
 })

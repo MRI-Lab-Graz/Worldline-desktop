@@ -8,6 +8,7 @@ import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
+import { foldersToSend } from './send-plan.js'
 import { ProcessRunner } from './process-runner.js'
 import { MAC_PRIVATE_BIN } from './resolve-tool.js'
 import { parseGitStatusPorcelain, parseUnmerged, parseMergeBranch } from './status.js'
@@ -34,6 +35,9 @@ function removedFolderMessage(paths) {
   return `${names} ${one ? 'was' : 'were'} removed from this project, but ${one ? 'the folder is' : 'the folders are'} still on this computer. ` +
     `Saving now would put ${one ? 'it' : 'them'} back. Move ${one ? 'it' : 'them'} out of the project or delete ${one ? 'it' : 'them'}, then try again.`
 }
+
+// Below this a full send is quick enough.
+const MIN_FOLDERS_TO_PLAN = 3
 
 // git-annex's "adjusted/<branch>(unlocked)": what Windows datasets are checked out on.
 export const ADJUSTED_BRANCH_PATTERN = /^adjusted\/(.+)\([^)]*\)$/
@@ -694,10 +698,8 @@ export class DataLadAdapter {
       }
     }
     const commandSpec = this.#buildCommand(commandName, request, saveScope)
-    const raw = await this.runner.run(commandSpec.command, commandSpec.args, {
-      ...commandSpec.options,
-      ...runOptions
-    })
+    const raw = (commandName === 'push' ? await this.#sendOnlyNew(request, commandSpec, runOptions) : null) ??
+      (await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions }))
     // What the page shows (and a pasted bug report carries) never includes a URL password or token.
     const result = {
       ...raw,
@@ -734,6 +736,27 @@ export class DataLadAdapter {
     }
 
     return buildCommandResult(commandName, result, mapCommandError(commandName, result), warnings)
+  }
+
+  // A full send visits every nested folder, about a second each. When few have something new, send just those (each
+  // complete) and then the main dataset. null = do the full send.
+  async #sendOnlyNew({ projectPath, remoteName }, commandSpec, runOptions) {
+    if (!remoteName || (await this.#readSubdatasetPathsFromGitModules(projectPath)).length < MIN_FOLDERS_TO_PLAN) return null
+    const folders = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root').map((dataset) => dataset.path)
+    const needed = await foldersToSend({ runner: this.runner, projectPath, remoteName, folders, runOptions })
+    // With many to send, one DataLad run over everything is quicker than one run per folder.
+    if (!needed || needed.length * 3 > folders.length) return null
+    let stdout = ''
+    let stderr = ''
+    let raw
+    for (const folder of [...needed, projectPath]) {
+      raw = await this.runner.run('datalad', ['-C', folder, 'push', '--to', remoteName], { ...commandSpec.options, cwd: folder, ...runOptions })
+      stdout += raw.stdout ?? ''
+      stderr += raw.stderr ?? ''
+      // A folder that did not arrive: the main dataset must not point at it.
+      if (raw.failed) break
+    }
+    return { ...raw, stdout, stderr }
   }
 
   // Folders the history says were taken out of the project, but which are still on disk where the next save would

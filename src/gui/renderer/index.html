@@ -98,6 +98,14 @@
             Short hints that explain the steps and suggest better save messages. Turn them off once you know the routine;
             the validity check and the message box stay.
           </p>
+          <label class="power-toggle-wrap" for="command-log-toggle">
+            <input type="checkbox" id="command-log-toggle" role="switch" aria-describedby="command-log-help" />
+            Show command log (for advanced users)
+          </label>
+          <p id="command-log-help" class="lede-small">
+            A read-only list of the programs each action runs, their output and how long they took. Nothing can be typed
+            there, and nothing is saved to disk.
+          </p>
         </div>
 
         <div class="setup-section">
@@ -405,6 +413,11 @@
       </section>
 
       <section id="running-commands" class="card running-commands" role="status" aria-label="Running commands" hidden></section>
+
+      <details id="command-log" class="card command-log" hidden>
+        <summary>Command log</summary>
+        <pre id="command-log-output" tabindex="0" aria-label="Commands and their output"></pre>
+      </details>
 
       <section id="project-nav-group" class="onboarding-group" hidden>
         <div id="project-home">

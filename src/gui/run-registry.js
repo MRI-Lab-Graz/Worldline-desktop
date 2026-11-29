@@ -90,3 +90,21 @@ export function createLatestLineThrottle(send, intervalMs = 250) {
     }
   }
 }
+
+// Command-log lines go to the page in bundles; flush() sends what is left when the action ends.
+export function createLineBatcher(send, intervalMs = 200) {
+  let lines = []
+  let timer = null
+  const flush = () => {
+    clearTimeout(timer)
+    timer = null
+    if (lines.length > 0) send(lines.splice(0))
+  }
+  return {
+    push(line) {
+      lines.push(line)
+      timer ??= setTimeout(flush, intervalMs)
+    },
+    flush
+  }
+}

@@ -864,9 +864,9 @@ h2 {
 }
 
 .status-chip-good {
-  background: rgba(239, 214, 219, 0.95);
-  border-color: rgba(130, 42, 60, 0.36);
-  color: #6a1e2d;
+  background: #e3f3e6;
+  border-color: rgba(31, 107, 52, 0.36);
+  color: #1f6b34;
 }
 
 .status-chip-warning {
@@ -1887,7 +1887,7 @@ select:disabled {
 
 .state-pill {
   display: inline-block;
-  border-radius: 14px;
+  border-radius: 999px;
   padding: 0.2rem 0.65rem;
   font-size: 0.78rem;
   font-weight: 600;
@@ -1900,8 +1900,8 @@ select:disabled {
 }
 
 .state-success {
-  background: #efd5da;
-  color: #5f1423;
+  background: #e3f3e6;
+  color: #1f6b34;
 }
 
 .state-warning {
@@ -2123,8 +2123,7 @@ select:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-soft);
-  font-family: var(--mono);
-  font-size: 0.82rem;
+  font-size: 0.9rem;
 }
 
 .result-status-warning .result-status-marker {

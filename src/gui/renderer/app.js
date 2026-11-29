@@ -39,6 +39,8 @@ import {
   cancelledResult,
   createRunId,
   formatActivityLine,
+  createCalmText,
+  describeActivity,
   formatDurationLine,
   formatProgress,
   parseNestProgress,
@@ -2567,18 +2569,30 @@ function renderRunningCommands() {
   elements.runningCommands.innerHTML = renderRunningRows(runs)
 }
 
-function trackRun(runId, label, total = null) {
-  state.activeRuns.set(runId, { runId, label, line: '', stopping: false, total, progress: '' })
+function showRunLine(run, line) {
+  run.line = line
+  const span = elements.runningCommands.querySelector(`[data-run-row="${CSS.escape(run.runId)}"] .running-line`)
+  if (span) {
+    span.textContent = line
+  }
+}
+
+// own: the person's own program (Run & record), whose output is shown as it is.
+function trackRun(runId, label, total = null, own = false) {
+  const run = { runId, label, line: '', stopping: false, total, progress: '', own }
+  run.calm = createCalmText((line) => showRunLine(run, line))
+  state.activeRuns.set(runId, run)
   renderRunningCommands()
 }
 
 function untrackRun(runId) {
+  state.activeRuns.get(runId)?.calm.stop()
   state.activeRuns.delete(runId)
   renderRunningCommands()
 }
 
-// Activity arrives several times a second: update just the text node so the
-// Cancel button keeps focus instead of being re-rendered under the user.
+// Activity arrives several times a second: plain words, held long enough to read.
+// Only the text node is updated, so the Cancel button keeps focus instead of being re-rendered under the user.
 api.onCommandActivity(({ runId, line }) => {
   const nested = parseNestProgress(line)
   if (nested && !elements.globalBusyOverlay.hidden) {
@@ -2588,10 +2602,13 @@ api.onCommandActivity(({ runId, line }) => {
   if (!run) {
     return
   }
-  run.line = formatActivityLine(line)
-  const span = elements.runningCommands.querySelector(`[data-run-row="${CSS.escape(runId)}"] .running-line`)
-  if (span) {
-    span.textContent = run.line
+  if (run.own) {
+    showRunLine(run, formatActivityLine(line))
+    return
+  }
+  const words = describeActivity(formatActivityLine(line))
+  if (words) {
+    run.calm.push(words)
   }
 })
 
@@ -2665,7 +2682,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
   state.pendingCommands.add(commandName)
   syncDisconnectGating()
   const runId = createRunId()
-  trackRun(runId, actionLabel(commandName), progressTotal)
+  trackRun(runId, actionLabel(commandName), progressTotal, commandName === 'run')
   const pathCount = Array.isArray(request.paths) ? request.paths.length : 0
   if (commandName === 'save' && button === elements.saveProjectButton) {
     state.saveStep = { runId, saving: pathCount > BUSY_LABEL_FILE_COUNT_THRESHOLD ? `Saving ${pathCount} files…` : 'Saving…' }

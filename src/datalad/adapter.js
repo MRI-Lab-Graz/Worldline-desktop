@@ -1713,9 +1713,38 @@ export class DataLadAdapter {
     return {
       projectPath,
       ...sync,
+      ahead: await this.#withNestedUnsent(projectPath, sync),
       ...missingContent,
       sourceAccepts
     }
+  }
+
+  // Send also sends the nested folders (push -r), so their unsent saves count too. null = could not tell, never 0.
+  // A nested folder without that remote is skipped: Send cannot send it.
+  async #withNestedUnsent(projectPath, { upstream, ahead }) {
+    if (!Number.isInteger(ahead)) {
+      return ahead
+    }
+    const remoteName = upstream.split('/')[0]
+    const nested = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root')
+    let total = ahead
+    let next = 0
+    // At most 8 at a time (Windows spawns are slow).
+    await Promise.all(Array.from({ length: Math.min(8, nested.length) }, async () => {
+      while (next < nested.length && total !== null) {
+        const { path } = nested[next++]
+        // An uninstalled nested folder is empty: git there would answer for the parent project.
+        if (!(await fileExists(join(path, '.git'))) || (await this.runner.run('git', ['-C', path, 'remote', 'get-url', remoteName])).failed) {
+          continue
+        }
+        const current = this.#firstLine((await this.runner.run('git', ['-C', path, 'branch', '--show-current'])).stdout) ?? ''
+        const base = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1]
+        const count = await this.runner.run('git', ['-C', path, 'rev-list', '--count', base ? `refs/heads/${base}` : 'HEAD', '--not', `--remotes=${remoteName}`])
+        const unsent = Number.parseInt(count.stdout, 10)
+        total = count.failed || !Number.isFinite(unsent) || total === null ? null : total + unsent
+      }
+    }))
+    return total
   }
 
   async #checkPython() {

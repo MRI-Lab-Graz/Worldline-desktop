@@ -15,6 +15,9 @@ class Runner {
   }
 }
 
+// Not simply the first call: git may be asked first where the project starts.
+const datalad = (runner) => runner.calls.find((call) => call.command === 'datalad')
+
 const ok = { projectPath: '/tmp/p', message: 'Summary', command: 'python summarize.py' }
 
 test('run is a curated command', () => {
@@ -28,20 +31,20 @@ test('run builds datalad run with every value bound to its flag and the command 
     inputs: ['data/a.csv', 'raw/*.tsv', 'my file.csv'],
     outputs: ['summary.txt']
   })
-  assert.deepEqual(runner.calls[0].args, [
+  assert.deepEqual(datalad(runner).args, [
     '-C', '/tmp/p', 'run', '--message=Summary',
     '--input=data/a.csv', '--input=raw/*.tsv', '--input=my file.csv',
     '--output=summary.txt',
     'python summarize.py'
   ])
-  assert.equal(runner.calls[0].command, 'datalad')
-  assert.deepEqual(runner.calls[0].options.cwd, '/tmp/p')
+  assert.equal(datalad(runner).command, 'datalad')
+  assert.deepEqual(datalad(runner).options.cwd, '/tmp/p')
 })
 
 test('run without inputs or outputs passes none', async () => {
   const runner = new Runner()
   await new DataLadAdapter({ runner }).runCommand('run', ok)
-  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/p', 'run', '--message=Summary', 'python summarize.py'])
+  assert.deepEqual(datalad(runner).args, ['-C', '/tmp/p', 'run', '--message=Summary', 'python summarize.py'])
 })
 
 // Measured with real DataLad: after "--" a single string is taken as ONE PROGRAM NAME ("/bin/sh: node s.js: command
@@ -50,8 +53,8 @@ test('run without inputs or outputs passes none', async () => {
 test('the command is one plain last argument (a shell line), never after --', async () => {
   const runner = new Runner()
   await new DataLadAdapter({ runner }).runCommand('run', { ...ok, command: 'echo "q" | wc -l > out.txt' })
-  assert.equal(runner.calls[0].args.at(-1), 'echo "q" | wc -l > out.txt')
-  assert.equal(runner.calls[0].args.includes('--'), false)
+  assert.equal(datalad(runner).args.at(-1), 'echo "q" | wc -l > out.txt')
+  assert.equal(datalad(runner).args.includes('--'), false)
 })
 
 // Measured with real DataLad: plain braces in the command are DataLad placeholders and the run is refused
@@ -59,7 +62,7 @@ test('the command is one plain last argument (a shell line), never after --', as
 test('braces in the command are doubled so that what is typed is what runs', async () => {
   const runner = new Runner()
   await new DataLadAdapter({ runner }).runCommand('run', { ...ok, command: "awk '{print $1}' t.txt > o.txt; echo ${X}" })
-  assert.equal(runner.calls[0].args.at(-1), "awk '{{print $1}}' t.txt > o.txt; echo ${{X}}")
+  assert.equal(datalad(runner).args.at(-1), "awk '{{print $1}}' t.txt > o.txt; echo ${{X}}")
 })
 
 test('a command or message that looks like an option is refused', () => {
@@ -111,7 +114,7 @@ test('other commands are not given run messages', () => {
 test('a recorded run is never retried on a lock message in its output', async () => {
   const runner = new Runner()
   await new DataLadAdapter({ runner }).runCommand('run', ok)
-  assert.equal(runner.calls[0].options.retryOnLock, false)
+  assert.equal(datalad(runner).options.retryOnLock, false)
 })
 
 // What the native confirmation shows must be what runs: nothing that can hide or disguise text.

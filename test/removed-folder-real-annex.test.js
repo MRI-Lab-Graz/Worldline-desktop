@@ -126,3 +126,41 @@ test('a removed folder that git ignores, or that is empty, does not block Save',
   assert.equal(result.ok, true, JSON.stringify(result.userError ?? result.stderr))
   assert.ok(!tracked(project).includes(gone))
 })
+
+const saveCode = async (adapter, project) => (await adapter.runCommand('save', { projectPath: project, message: 'my work' })).userError?.code
+
+// A setting that travels with every clone must not switch the check off.
+test('a committed "ignore = all" does not hide the removal', { skip }, async () => {
+  const { project, adapter, gone } = await removedUpstream('sub-02')
+  await adapter.runCommand('update', { projectPath: project })
+  run(project, 'git', 'config', 'diff.ignoreSubmodules', 'all')
+  run(project, 'git', 'config', '-f', '.gitmodules', `submodule.${gone}.ignore`, 'all')
+
+  assert.equal(await saveCode(adapter, project), 'REMOVED_FOLDER_STILL_HERE')
+})
+
+test('a folder removed while a merge was resolved is found', { skip }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dlad-removed-merge-'))
+  const project = join(root, 'project')
+  run(root, 'datalad', 'create', '-c', 'text2git', '--', project)
+  run(project, 'datalad', 'create', '-d', '.', '--', 'sub-02')
+  const main = run(project, 'git', 'branch', '--show-current').trim()
+  run(project, 'git', 'checkout', '-qb', 'other')
+  run(project, 'git', 'commit', '-qm', 'other work', '--allow-empty')
+  run(project, 'git', 'checkout', '-q', main)
+  run(project, 'git', 'merge', '--no-ff', '--no-commit', 'other')
+  run(project, 'git', 'rm', '--cached', '-q', 'sub-02') // only the merge commit itself drops it
+  run(project, 'git', 'commit', '-qm', 'merge')
+
+  assert.equal(await saveCode(new DataLadAdapter({ runner: new ProcessRunner() }), project), 'REMOVED_FOLDER_STILL_HERE')
+})
+
+test('Run from a subfolder is checked too', { skip }, async () => {
+  const { project, adapter } = await removedUpstream('sub-02')
+  await adapter.runCommand('update', { projectPath: project })
+  await mkdir(join(project, 'code'))
+
+  const result = await adapter.runCommand('run', { projectPath: join(project, 'code'), message: 'r', command: 'git --version' })
+
+  assert.equal(result.userError?.code, 'REMOVED_FOLDER_STILL_HERE', result.stderr)
+})

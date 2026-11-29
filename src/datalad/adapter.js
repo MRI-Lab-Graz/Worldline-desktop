@@ -677,7 +677,9 @@ export class DataLadAdapter {
     const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
     // Both record whatever lies in the project, so neither may run while a removed folder is still in it.
     if (commandName === 'save' || commandName === 'run') {
-      const root = saveScope && saveScope.datasetRoot !== '.' ? saveScope.datasetRoot : request.projectPath
+      // Run records the whole dataset even when started in a subfolder of it.
+      const scope = saveScope ?? ((await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath }))
+      const root = scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath
       const left = await this.#removedFoldersStillHere(root, runOptions)
       if (left.failed) {
         return buildCommandResult(commandName, left.failed, mapCommandError(commandName, left.failed))
@@ -744,7 +746,8 @@ export class DataLadAdapter {
     const head = await git('rev-parse', '-q', '--verify', 'HEAD')
     if (head.cancelled) return { failed: head }
     if (head.failed) return { paths, ran: head } // no save yet, so nothing was ever removed
-    const log = await git('log', '--no-show-signature', '--raw', '--no-renames', '--diff-filter=D', '--format=', '-z')
+    // -m: also what a merge commit itself dropped. --ignore-submodules=none: a committed setting must not hide a removal.
+    const log = await git('log', '--no-show-signature', '--raw', '--no-renames', '--diff-filter=D', '-m', '--ignore-submodules=none', '--format=', '-z')
     if (log.failed) return { failed: log }
     const fields = (log.stdout ?? '').split('\0')
     const removed = new Set()

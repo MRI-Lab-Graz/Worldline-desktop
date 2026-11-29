@@ -43,6 +43,7 @@ import {
   createCalmText,
   describeActivity,
   formatDurationLine,
+  formatFolderProgress,
   formatProgress,
   parseNestProgress,
   renderRunningRows,
@@ -2623,12 +2624,18 @@ api.onCommandStep(({ runId, step }) => {
   elements.saveProjectButton.textContent = step === 'checking' ? 'Checking your data…' : state.saveStep.saving
 })
 
-api.onCommandProgress(({ runId, done }) => {
+// A send reports folders as well as files; both are shown.
+api.onCommandProgress(({ runId, done, folders }) => {
   const run = state.activeRuns.get(runId)
   if (!run) {
     return
   }
-  run.progress = formatProgress(done, run.total)
+  if (folders) {
+    run.folderProgress = formatFolderProgress(folders.done, folders.total)
+  } else {
+    run.fileProgress = formatProgress(done, run.total)
+  }
+  run.progress = [run.folderProgress, run.fileProgress].filter(Boolean).join(' · ')
   const span = elements.runningCommands.querySelector(`[data-run-row="${CSS.escape(runId)}"] .running-progress`)
   if (span) {
     span.textContent = run.progress

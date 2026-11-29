@@ -29,6 +29,11 @@ export function formatProgress(done, total) {
   return `${done} file${done === 1 ? '' : 's'} done`
 }
 
+// done = folders through, so the one being sent is the next.
+export function formatFolderProgress(done, total) {
+  return `folder ${Math.min(done + 1, total)} of ${total}`
+}
+
 export function renderRunningRows(runs) {
   return runs
     .map((run) => {

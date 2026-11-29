@@ -32,8 +32,15 @@ test.after(async () => { await app?.close() })
 test('Send my saves names the folder that stayed behind and refreshes the status', async () => {
   await app.page.waitForFunction(() => document.body.textContent.includes('not sent yet'), undefined, { timeout: 30_000 })
   await app.page.waitForFunction(() => !document.getElementById('publish-project').disabled, undefined, { timeout: 30_000 })
-  await app.page.evaluate(() => document.getElementById('publish-project').click())
+  // The running line is gone when the send ends, so keep what it showed.
+  await app.page.evaluate(() => {
+    window.shownProgress = []
+    new MutationObserver(() => window.shownProgress.push(document.querySelector('.running-progress')?.textContent ?? ''))
+      .observe(document.body, { childList: true, subtree: true, characterData: true })
+    document.getElementById('publish-project').click()
+  })
   await app.page.waitForFunction(() => document.getElementById('last-action-state').textContent.startsWith('Not sent: derivatives.'), undefined, { timeout: 60_000 })
+  assert.match((await app.page.evaluate(() => window.shownProgress)).join('\n'), /folder [12] of 2/)
   const output = await app.page.textContent('#command-output')
   assert.match(output, /Everything else was sent\./)
   assert.match(output, /Not sent: derivatives\./)

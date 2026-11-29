@@ -217,6 +217,8 @@ async function attachToWindow(browser, child) {
       undefined,
       { timeout: 60_000 }
     )
+    // Until the open is over, nothing can be saved or sent.
+    await page.waitForFunction(() => !document.body.hasAttribute('data-opening'), undefined, { timeout: 60_000 })
   }
 
   async function buttonState(id) {

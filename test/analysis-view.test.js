@@ -107,6 +107,7 @@ test('raw data and an analysis are named in words, on the banner and by the Save
   const idea = describeView(info({ current: 'idea', kind: 'other' }))
   assert.equal(idea.mode, 'raw')
   assert.equal(idea.banner, 'You are working on raw data (branch: idea)')
+  assert.equal(idea.rawGoes, 'switch') // on another branch: Raw data takes you to the raw data branch
 })
 
 test('a raw data folder standing on an analysis never claims raw data, and Raw data switches back', () => {

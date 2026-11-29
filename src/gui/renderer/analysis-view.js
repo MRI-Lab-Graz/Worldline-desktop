@@ -30,7 +30,7 @@ export function branchRows(info) {
 
 // What the card, the line at the top and the Save area say. mode: the colour of the window. 'unknown' whenever it
 // is not certain: it must never look like raw data or like an analysis. rawGoes: what the Raw data button has to do
-// ('folder': open the raw data folder, 'switch': switch this folder back; null: already there).
+// ('folder': open the raw data folder, 'switch': switch this folder to the raw data branch; null: already there).
 export function describeView(info) {
   const analyses = info?.analyses ?? []
   // A project without any analysis looks as it always did.
@@ -55,7 +55,7 @@ export function describeView(info) {
     return unsure(`This is the raw data folder, but it is on an analysis: ${current}. Worldline cannot tell what is in it. Choose Raw data to switch back.`)
   }
   const banner = info.kind === 'other' ? `You are working on raw data (branch: ${current})` : 'You are working on raw data'
-  return view('raw', banner, 'This save goes into the raw data.', null)
+  return view('raw', banner, 'This save goes into the raw data.', back)
 }
 
 // The name offered for a new analysis. BIDS and PRISM call that folder derivatives; one with that name only once.

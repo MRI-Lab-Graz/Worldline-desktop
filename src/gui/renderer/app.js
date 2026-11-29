@@ -71,7 +71,9 @@ const state = {
   detachedHead: false,
   localBranches: [],
   analysis: null, // api.analysisInfo of the open project, or null
-  view: null, // describeView of it
+  view: null, // describeView of what is shown
+  viewInfo: null, // what renderView was last given
+  switching: false, // another folder is being opened: nothing is claimed, committed or sent
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -467,7 +469,7 @@ elements.continueProjectButton.addEventListener('click', async () => {
 async function openRecentProject(projectPath) {
   setLastActionState('Switching to recent project...', 'idle')
   elements.projectPath.value = projectPath
-  elements.commandProjectPath.value = projectPath
+  // detectProjectType makes it the active folder, once it is open.
   // Don't set the header before detectProjectType: that call awaits
   // adapter:detectProject, which is what authorizes projectPath in main.js.
   // Setting the header first fires refreshLastCommitMeta/refreshProjectHealth
@@ -908,6 +910,10 @@ elements.runForm.addEventListener('submit', async (event) => {
     inputs: linesOf(elements.runInputs.value),
     outputs: linesOf(elements.runOutputs.value)
   }
+  if (!(await viewStillHolds(projectPath))) {
+    elements.runHint.textContent = elements.commandOutput.textContent // the form stays, with what was typed
+    return
+  }
   // Close first: the running strip (progress, Cancel) must not sit behind the dimmed form.
   closeRunDialog()
   const result = await runWorkflowCommand('run', request, elements.openRunButton)
@@ -1050,13 +1056,19 @@ async function runCreateNewProject(targetPath) {
     await api.ensureBidsMarker(targetPath).catch(() => {})
   }
 
-  elements.commandProjectPath.value = targetPath
   elements.projectPath.value = targetPath
-  setCurrentProjectHeader(targetPath, 'unknown')
   const nestResult = await detectAndMaybeNestBids(targetPath, elements.createProjectButton)
   if (nestResult) {
     elements.createProjectOutput.innerHTML += renderBidsNestSummary(nestResult)
   }
+  noteNotOpened(targetPath)
+}
+
+// Made but not opened (not trusted, say): the project open before stays, so say where the new one is.
+function noteNotOpened(targetPath) {
+  if (state.rootProjectPath === targetPath) return
+  elements.createProjectOutput.hidden = false
+  elements.createProjectOutput.insertAdjacentText('beforeend', ' It was created but not opened: open it under Open Project.')
 }
 
 // Replaces the old standalone Get from Remote action: clones exactly as
@@ -1091,10 +1103,9 @@ async function runCreateFromRemote(targetPath) {
     return
   }
 
-  elements.commandProjectPath.value = targetPath
   elements.projectPath.value = targetPath
-  setCurrentProjectHeader(targetPath, 'unknown')
   await detectProjectType(targetPath)
+  noteNotOpened(targetPath)
 }
 
 // Full-app modal overlay shown for the duration of a multi-step automated
@@ -1129,7 +1140,7 @@ function hideGlobalBusyOverlay() {
 // [] once everything is already nested, so calling this on every open/detect
 // is a no-op in the common case.
 async function detectAndMaybeNestBids(projectPath, button) {
-  await detectProjectType(projectPath)
+  if (!(await detectProjectType(projectPath))) return null
   if (!state.rootProjectIsBids || !isBidsAutoNestEnabled()) {
     return null
   }
@@ -1275,6 +1286,8 @@ elements.saveProjectButton.addEventListener('click', async () => {
     if (!latestStatus) {
       return
     }
+    // After the scan, whose own errors say more; before anything is committed.
+    if (!(await viewStillHolds(projectPath))) return
 
     if (latestStatus.conflictCount > 0) {
       elements.commandOutput.textContent =
@@ -1385,7 +1398,7 @@ elements.updateProjectButton.addEventListener('click', async () => {
 
 elements.publishProjectButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
-  if (!projectPath) {
+  if (!projectPath || !(await viewStillHolds(projectPath))) {
     return
   }
 
@@ -1677,7 +1690,12 @@ function proposeAnalysisName() {
 // The two buttons, the colour of the window, the line at the top and the one by the Save button. Branch names are
 // untrusted: text only.
 function renderView(info) {
-  const view = describeView(info)
+  state.viewInfo = info
+  drawView()
+}
+
+function drawView() {
+  const view = describeView(state.switching ? null : state.viewInfo)
   state.view = view
   if (view.show) {
     document.body.dataset.view = view.mode
@@ -1688,7 +1706,8 @@ function renderView(info) {
   elements.viewBanner.hidden = elements.viewSwitch.hidden = elements.saveView.hidden = !view.show
   elements.viewBanner.textContent = view.banner
   elements.saveView.textContent = view.saveLabel
-  elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw'))
+  // On another branch of the raw data folder a click still goes somewhere, so it is not "here".
+  elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw' && !view.rawGoes))
   elements.viewAnalysisButton.setAttribute('aria-current', String(view.mode === 'analysis'))
   elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : 'Choose or start one'
   const entry = (label, data) => {
@@ -1705,6 +1724,28 @@ function renderView(info) {
   // ponytail: an analysis folder lists what it knows; ones started later appear after going to Raw data.
   elements.viewAnalysisList.replaceChildren(
     ...view.choices.map((branch) => entry(displayName(branch), { branch })), entry('New analysis…', { new: '' }))
+}
+
+function setSwitching(switching) {
+  state.switching = switching
+  document.body.toggleAttribute('data-opening', switching)
+  drawView()
+  updateSaveButtonState()
+}
+
+// Right before something is committed or sent: is the folder still what the window says? A branch switched outside
+// the app may give no sign of its own. false: nothing is to be done, and the window is drawn again.
+async function viewStillHolds(projectPath) {
+  if (state.rootProjectClassification === 'unknown') return true // no repository: nothing to tell apart
+  const claim = (info) => JSON.stringify([describeView(info).mode, info?.current ?? null])
+  const info = await api.analysisInfo(projectPath).catch(() => null)
+  if (readProjectPath() !== projectPath) return false // another project meanwhile
+  if (claim(info ?? { failed: true }) === claim(state.viewInfo)) return true
+  const message = 'Nothing was done: this folder is no longer what the window showed. Read the line at the top, then try again.'
+  elements.commandOutput.textContent = message
+  setLastActionState(message, 'warning')
+  await refreshBranchList(projectPath)
+  return false
 }
 
 // A branch switched outside the app must not leave the old claim on the screen.
@@ -1887,8 +1928,12 @@ elements.analysisList.addEventListener('click', async (event) => {
 
 elements.analysisList.addEventListener('change', async (event) => {
   const box = event.target.closest('input[data-branch]')
+  if (!box) {
+    return
+  }
   const projectPath = readProjectPath()
-  if (!box || !projectPath) {
+  if (!projectPath) {
+    box.checked = !box.checked // nothing was changed, so the switch must not look as if
     return
   }
   const { branch } = box.dataset
@@ -2687,6 +2732,7 @@ elements.deleteProjectForm.addEventListener('submit', async (event) => {
     if (state.rootProjectPath === target.projectPath) {
       state.rootProjectPath = null
       elements.commandProjectPath.value = ''
+      renderView(null)
       setProjectDependentSectionsVisible(false)
       setOnboardingExpanded(true)
     }
@@ -2900,12 +2946,18 @@ api.onFilesChanged(({ projectPath }) => {
   void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
 })
 
+// Makes `projectPath` the open project. false: it was not opened, or a later open took over.
 async function detectProjectType(projectPath) {
+  const token = nextRequestToken('open')
+  const latest = () => isLatestRequestToken('open', token)
+  setSwitching(projectPath !== state.rootProjectPath)
   try {
     const result = await api.detectProject(projectPath)
+    if (!latest()) return false
     elements.classificationOutput.hidden = false
     elements.classificationOutput.innerHTML = renderProjectCheckOutput(result)
     state.rootProjectPath = projectPath
+    elements.commandProjectPath.value = projectPath
     state.rootProjectClassification = result.classification
     state.rootProjectIsBids = Boolean(result.isBids)
     resetDataPanel()
@@ -2927,20 +2979,31 @@ async function detectProjectType(projectPath) {
     // making project opens feel sluggish. Only fall back to refreshing them
     // directly if dataset listing itself failed and skipped that work.
     const datasetsRefreshed = await refreshDatasetList(projectPath)
-    await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
     if (!datasetsRefreshed) {
-      await refreshBranchList(elements.commandProjectPath.value.trim() || projectPath) // raw data or analysis must show
-      await refreshWorkingTreeStatus(elements.commandProjectPath.value.trim() || projectPath)
-      updateSaveButtonState()
+      await refreshBranchList(projectPath) // raw data or analysis must show
+      await refreshWorkingTreeStatus(projectPath)
     }
+    if (latest()) setSwitching(false) // the file list may take long: not worth waiting for
+    await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
+    return true
   } catch (error) {
+    if (!latest()) return false
+    // The project that was open stays the one that is acted on.
+    elements.commandProjectPath.value = state.rootProjectPath ?? ''
     elements.classificationOutput.hidden = false
     elements.classificationOutput.textContent = String(error.message)
     setLastActionState('Could not check this project folder.', 'error')
+    return false
+  } finally {
+    if (latest()) setSwitching(false)
   }
 }
 
 function readProjectPath() {
+  if (state.switching) {
+    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    return null
+  }
   const path = elements.commandProjectPath.value.trim()
   if (!path) {
     elements.commandOutput.textContent = 'Set an active project folder first.'
@@ -3033,6 +3096,15 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
 
   if (state.sequenceStopRequested) {
     return cancelledResult(commandName)
+  }
+
+  // Whatever commits, sends or merges waits until the window shows the folder it would act on.
+  if (state.switching) {
+    // These change no history and send nothing; a download started before keeps going.
+    if (!['get', 'drop', 'verify', 'cloneInstall', 'createProject'].includes(commandName)) {
+      setLastActionState('Wait: the other folder is still opening.', 'warning')
+      return null
+    }
   }
 
   if (shouldBlockForIdentity(commandName, state.gitIdentity)) {
@@ -3134,6 +3206,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
 
     if (state.pendingCommands.size === 0 && state.watchRefreshPending) {
       state.watchRefreshPending = false
+      void recheckView()
       void refreshWorkingTreeStatus(state.rootProjectPath)
       void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
     }
@@ -3493,7 +3566,13 @@ elements.filesOutput.addEventListener(
   true
 )
 
-async function refreshBranchList(projectPath) {
+// A reload overtaken by a newer one waits for it: whoever called finds the new list on screen.
+let latestBranchList
+function refreshBranchList(projectPath) {
+  return (latestBranchList = loadBranchList(projectPath))
+}
+
+async function loadBranchList(projectPath) {
   if (!projectPath) {
     elements.branchSelect.innerHTML = ''
     elements.switchBranchButton.disabled = true
@@ -3516,7 +3595,7 @@ async function refreshBranchList(projectPath) {
       api.analysisInfo(projectPath).catch(() => null) // the list stays empty; the main process still guards every command
     ])
     if (!isLatestRequestToken('branches', requestToken)) {
-      return
+      return latestBranchList
     }
 
     const branchNames = Array.isArray(branchSnapshot.branches) ? branchSnapshot.branches : []
@@ -4212,7 +4291,7 @@ function updateSaveButtonState() {
     prismMode
   })
 
-  elements.saveProjectButton.disabled = gating.disabled
+  elements.saveProjectButton.disabled = gating.disabled || state.switching
   elements.saveProjectButton.title = gating.disabled ? gating.guidance.text : SAVE_BUTTON_TITLE
   elements.saveProjectButton.hidden = Boolean(snapshot?.mergeInProgress)
   renderSaveValidity() // "files changed since the check" follows every status refresh

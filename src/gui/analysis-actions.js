@@ -54,11 +54,7 @@ export function createAnalysisActions({ adapter, trustGate, confirm, run, lib = 
     // passes the same trust check as any folder that is opened.
     async openRaw(event, path) {
       await trustGate().require(path, { event })
-      const found = await lib.findRawFolder(runner, path)
-      if (found.ok) {
-        await trustGate().require(found.path, { event })
-      }
-      return found
+      return lib.findRawFolder(runner, path, (raw) => trustGate().require(raw, { event }))
     },
 
     // Opens the analysis in its own folder, making it first if need be.

@@ -12,7 +12,17 @@ let project
 let folder
 let plain
 let bids
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+// The app reads status in the same folders: git's lock can be taken for a moment, so wait and try again.
+const git = (cwd, ...args) => {
+  for (let tries = 1; ; tries++) {
+    try {
+      return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    } catch (error) {
+      if (tries === 20 || !String(error.stderr).includes('index.lock')) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
+}
 const until = (fn, arg) => app.page.waitForFunction(fn, arg, { timeout: 60_000 })
 const text = (id) => app.page.evaluate((i) => document.getElementById(i).textContent, id)
 const rows = () => app.page.evaluate(() => [...document.querySelectorAll('#analysis-list li')].map((li) => ({
@@ -163,7 +173,7 @@ const click = async (selector) => {
   await idle()
   await app.page.evaluate((s) => document.querySelector(s).click(), selector)
 }
-const at = (path) => until((p) => document.getElementById('current-project-path').textContent === p, path)
+const at = (path) => until((p) => document.getElementById('current-project-path').textContent === p && !document.body.hasAttribute('data-opening'), path)
 const shows = (mode) => until((m) => document.body.dataset.view === m, mode)
 // Whatever way a colour is written, what ends up on the screen.
 const pixel = (selector, property) => app.page.evaluate(([s, p]) => {
@@ -266,8 +276,63 @@ test('Switch keeps the keyboard in the list, and the open branch cannot be marke
     return [row.querySelector('input').disabled, /switch to the raw data first/.test(row.textContent)]
   }), [true, true])
   await until(() => /branch: side/.test(document.getElementById('view-banner').textContent))
-  await click('#analysis-list button[data-branch="main"]')
+  // On another branch Raw data is not "where you are": clicking it goes there.
+  assert.equal((await view()).buttons[0], 'false')
+  await click('#close-tools')
+  await click('#view-raw')
   await until(() => document.getElementById('view-banner').textContent === 'You are working on raw data')
+  assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
+})
+
+// Something to save, with the Save button ready.
+const readyToSave = async (name) => {
+  await click('#close-tools')
+  await writeFile(join(project, name), `${name}\n`)
+  await click('#changed-files-refresh')
+  await until((n) => document.getElementById('changed-files-output').textContent.includes(n), name)
+  await app.page.fill('#message', `Add ${name}`)
+  await click('#changed-files-select-all')
+  await until(() => !document.getElementById('save-project').disabled)
+}
+// What the page looks like the moment "Check Project Folder" has been clicked.
+const pendingOpen = (path, alsoActive) => app.page.evaluate(([p, active]) => {
+  document.getElementById('project-path').value = p
+  if (active) document.getElementById('command-project-path').value = p // as the folder picker does
+  document.getElementById('detect-project').click()
+  return {
+    saveDisabled: document.getElementById('save-project').disabled,
+    banner: !document.getElementById('view-banner').hidden,
+    view: document.body.dataset.view ?? null
+  }
+}, [path, alsoActive])
+const activePath = () => app.page.evaluate(() => document.getElementById('command-project-path').value)
+
+test('while another folder opens, Save is off and nothing is claimed; a failed open puts everything back', async () => {
+  await readyToSave('pending.tsv')
+  const notAProject = join(dirname(project), 'not-a-project')
+  await mkdir(notAProject)
+  assert.deepEqual(await pendingOpen(notAProject, true), { saveDisabled: true, banner: false, view: null })
+  await until(() => /Could not check this project folder/.test(document.getElementById('last-action-state').textContent))
+  await until(() => !document.getElementById('save-project').disabled)
+  assert.equal(await activePath(), project)
+  assert.equal((await view()).banner, 'You are working on raw data')
+
+  await until(() => !document.getElementById('detect-project').disabled)
+  assert.deepEqual(await pendingOpen(plain, false), { saveDisabled: true, banner: false, view: null })
+  assert.equal(await activePath(), project) // not the new folder before it is open
+  await at(plain)
+  await until((p) => document.getElementById('command-project-path').value === p, plain)
+})
+
+test('Save stops when the branch changed outside the app since the window was drawn', async () => {
+  await app.openProject(project)
+  await shows('raw')
+  await readyToSave('late.tsv')
+  git(project, 'checkout', '-q', '-b', 'behind-the-back') // same files: nothing tells the app
+  await click('#save-project')
+  await until(() => /Nothing was done/.test(document.getElementById('command-output').textContent))
+  await until(() => /branch: behind-the-back/.test(document.getElementById('view-banner').textContent))
+  assert.equal(git(project, 'log', '--all', '--format=%s', '--grep=Add late.tsv'), '')
 })
 
 test('a project without analyses looks as before; BIDS gets derivatives proposed', async () => {

@@ -23,7 +23,7 @@ function setup({ config = 1, state = 'new', confirmed = true, result = { ok: tru
     startAnalysis: async (_runner, path, { name }) => { log.push(`start ${path} ${name}`); return { ok: true, branch: name } },
     setAnalysisMark: async (_runner, path, { branch, on }) => { log.push(`mark ${path} ${branch} ${on}`); return { ok: true } },
     planAnalysisFolder: async () => ({ path: '/p-a‮', state }),
-    findRawFolder: async (_runner, path) => { log.push(`find ${path}`); return raw },
+    findRawFolder: async (_runner, path, trust) => { log.push(`find ${path}`); if (raw.ok) await trust(raw.path); return raw },
     createAnalysisFolder: async (_adapter, path, branch, runOptions) => { log.push(`create ${path} ${branch} ${runOptions.signal}`); return result },
     getNewRawData: async (_adapter, path, runOptions) => { log.push(`getRaw ${path} ${runOptions.signal}`); return { ok: true, warnings: [] } }
   }
@@ -149,15 +149,15 @@ test('the card has the two buttons, the banner sits above every panel, and the S
 })
 
 test('the view is drawn from describeView, as text, and cleared when another project is opened', () => {
-  const render = app.slice(app.indexOf('function renderView'))
+  const render = app.slice(app.indexOf('function drawView'))
   const body = render.slice(0, render.indexOf('\n}\n'))
-  assert.match(body, /describeView\(info\)/)
+  assert.match(body, /describeView\(/)
   assert.match(body, /document\.body\.dataset\.view = view\.mode/)
   assert.match(body, /delete document\.body\.dataset\.view/)
   assert.doesNotMatch(body, /innerHTML/)
   const header = app.slice(app.indexOf('function setCurrentProjectHeader'))
   assert.match(header.slice(0, header.indexOf('\n}\n')), /projectPath !== state\.headerProjectPath[\s\S]*?nextRequestToken\('branches'\)[\s\S]*?renderView\(null\)/)
-  const refresh = app.slice(app.indexOf('async function refreshBranchList'))
+  const refresh = app.slice(app.indexOf('async function loadBranchList'))
   assert.match(refresh.slice(0, refresh.indexOf('\n}\n')), /renderView\([^\n]*failed: true/)
   // A branch switched outside the app must not leave the old claim standing.
   assert.match(app, /window\.addEventListener\('focus', \(\) => void recheckView\(\)\)/)
@@ -166,6 +166,58 @@ test('the view is drawn from describeView, as text, and cleared when another pro
 
 test('the view is still drawn when the list of nested datasets fails', () => {
   assert.match(app, /if \(!datasetsRefreshed\) \{\s*await refreshBranchList\(/)
+})
+
+const functionBody = (start) => {
+  const from = app.indexOf(start)
+  assert.ok(from !== -1, `${start} is missing`)
+  return app.slice(from, app.indexOf('\n}', from))
+}
+
+test('while another project is opening, nothing is committed, sent or merged', () => {
+  assert.match(functionBody('function readProjectPath'), /if \(state\.switching\) \{[\s\S]*?return null/)
+  assert.match(functionBody('async function runWorkflowCommand'), /if \(state\.switching\) \{[\s\S]*?return null/)
+  assert.match(functionBody('function updateSaveButtonState'), /gating\.disabled \|\| state\.switching/)
+  assert.match(functionBody('function drawView'), /describeView\(state\.switching \? null : state\.viewInfo\)/)
+  // The folder that is acted on changes only once the new one is open.
+  assert.doesNotMatch(functionBody('async function openRecentProject'), /commandProjectPath/)
+  assert.match(functionBody('async function detectProjectType'), /catch[\s\S]*commandProjectPath\.value = state\.rootProjectPath \?\? ''/)
+  for (const flow of ['async function runCreateFromRemote']) {
+    assert.doesNotMatch(functionBody(flow), /commandProjectPath|setCurrentProjectHeader/)
+  }
+  assert.doesNotMatch(app, /commandProjectPath\.value = targetPath/)
+})
+
+test('the window shows that a folder is opening, and a switch that was not taken is put back', () => {
+  assert.match(functionBody('function setSwitching'), /document\.body\.toggleAttribute\('data-opening', switching\)/)
+  assert.match(read('../src/gui/renderer/styles.css'), /body\[data-opening\] \{[^}]*cursor: progress/)
+  assert.match(functionBody("elements.analysisList.addEventListener('change'"), /if \(!projectPath\) \{\s*box\.checked = !box\.checked/)
+})
+
+test('a deleted project leaves no colour or claim behind', () => {
+  assert.match(app, /state\.rootProjectPath = null\s*elements\.commandProjectPath\.value = ''\s*renderView\(null\)/)
+})
+
+test('Save, Run & record and Send look again right before they act', () => {
+  assert.match(functionBody('async function viewStillHolds'), /api\.analysisInfo\([\s\S]*Nothing was done[\s\S]*return false/)
+  for (const [start, command] of [
+    ["elements.saveProjectButton.addEventListener('click'", "runWorkflowCommand('save'"],
+    ["elements.runForm.addEventListener('submit'", "runWorkflowCommand('run'"],
+    ["elements.publishProjectButton.addEventListener('click'", 'api.prepareSubjectRemotes']
+  ]) {
+    const body = functionBody(start)
+    const guard = body.indexOf('await viewStillHolds(projectPath)')
+    assert.ok(guard !== -1 && guard < body.indexOf(command), `${start} does not look again first`)
+  }
+  // Save: after the scan (its own errors are said first), before anything is committed.
+  const save = functionBody("elements.saveProjectButton.addEventListener('click'")
+  const guard = save.indexOf('await viewStillHolds(projectPath)')
+  assert.ok(save.indexOf('await refreshWorkingTreeStatus(') < guard && guard < save.indexOf("'nestSubdatasets'"))
+  assert.match(app, /state\.watchRefreshPending = false\s*void recheckView\(\)/)
+})
+
+test('Raw data is shown as current only when clicking it changes nothing', () => {
+  assert.match(app, /viewRaw\.setAttribute\('aria-current', String\(view\.mode === 'raw' && !view\.rawGoes\)\)/)
 })
 
 test('the pull-down closes with Escape and when the keyboard leaves it', () => {
@@ -230,7 +282,7 @@ test('Open and Get new raw data are tracked runs, so Stop reaches them', () => {
 })
 
 test('a branch list that cannot be read leaves no old analyses or locks behind', () => {
-  const refresh = app.slice(app.indexOf('async function refreshBranchList'))
+  const refresh = app.slice(app.indexOf('async function loadBranchList'))
   const failed = refresh.slice(refresh.indexOf('} catch (error)'), refresh.indexOf("setBranchStatus('Could not load branches.'"))
   assert.match(failed, /state\.analysis = null\s*renderAnalysisList\(\)/)
 })

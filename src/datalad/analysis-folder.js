@@ -81,7 +81,8 @@ export async function planAnalysisFolder(runner, projectPath, branch) {
 
 // The raw data folder an analysis folder was made from: {ok, path} or {ok: false, reason}. The note is only a setting
 // of the analysis folder, so it counts only if this folder is the one that raw folder has for the analysis open here.
-export async function findRawFolder(runner, folder) {
+// trust(raw) is awaited before any git runs in the raw folder: git there reads that folder's own settings.
+export async function findRawFolder(runner, folder, trust) {
   const dir = resolve(folder)
   const git = lookIn(runner, dir)
   const note = (key) => answer(git, 'config', '--local', '--get', `worldline.${key}`)
@@ -91,6 +92,10 @@ export async function findRawFolder(runner, folder) {
   if (!raw || !isAbsolute(raw) || !branch || (await note('ready')) !== 'true' || !(await sameFolder(dir, folderPath(raw, branch)))) {
     return refused
   }
+  if (!(await lstat(join(raw, '.git')).catch(() => null))) {
+    return refused // nothing to ask about
+  }
+  await trust(resolve(raw))
   // The main folder of a project that is no analysis folder itself; anything that cannot be told is refused.
   const there = lookIn(runner, raw)
   const isMain = (await answer(there, 'rev-parse', '--show-prefix')) === ''

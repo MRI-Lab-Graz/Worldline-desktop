@@ -32,7 +32,7 @@ async function projects() {
   return { root, raw, folder: made.path }
 }
 const refused = async (folder) => {
-  const found = await findRawFolder(runner, folder)
+  const found = await findRawFolder(runner, folder, async () => {})
   assert.equal(found.ok, false, JSON.stringify(found))
   assert.equal(found.path, undefined)
   assert.match(found.reason, /raw data folder of this analysis could not be found/)
@@ -40,7 +40,7 @@ const refused = async (folder) => {
 
 test('an analysis folder leads back to the raw data folder it was made from', async () => {
   const p = await projects()
-  assert.deepEqual(await findRawFolder(runner, p.folder), { ok: true, path: p.raw })
+  assert.deepEqual(await findRawFolder(runner, p.folder, async () => {}), { ok: true, path: p.raw })
 })
 
 test('a folder that is no analysis folder leads nowhere', async () => {
@@ -67,6 +67,31 @@ test('an unfinished folder, or one no longer on its analysis, leads nowhere', as
   git(p.folder, 'config', 'worldline.ready', 'true')
   git(p.folder, 'checkout', '-q', 'main')
   await refused(p.folder)
+})
+
+test('the raw folder is trusted before any git command runs in it', async () => {
+  const p = await projects()
+  const log = []
+  const watching = { run: (command, args, options) => { if (args.includes(p.raw)) log.push('git in raw'); return runner.run(command, args, options) } }
+  assert.equal((await findRawFolder(watching, p.folder, async (path) => { log.push(`trust ${path}`) })).ok, true)
+  assert.equal(log[0], `trust ${p.raw}`)
+  assert.ok(log.includes('git in raw'))
+
+  log.length = 0
+  await assert.rejects(findRawFolder(watching, p.folder, async () => { throw new Error('not trusted') }), /not trusted/)
+  assert.deepEqual(log, [])
+})
+
+test('a folder that cannot be the raw folder is not asked about', async () => {
+  const p = await projects()
+  const asked = []
+  const trust = async (path) => { asked.push(path) }
+  git(p.folder, 'config', 'worldline.rawfolder', join(p.root, 'elsewhere', 'study é'))
+  assert.equal((await findRawFolder(runner, p.folder, trust)).ok, false)
+  git(p.folder, 'config', 'worldline.rawfolder', p.raw)
+  await rename(p.raw, join(p.root, 'moved'))
+  assert.equal((await findRawFolder(runner, p.folder, trust)).ok, false)
+  assert.deepEqual(asked, [])
 })
 
 test('a raw data folder that is gone, or is itself an analysis folder, is not opened', async () => {

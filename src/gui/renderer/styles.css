@@ -2605,6 +2605,11 @@ body[data-view='unknown'] {
   --shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
 }
 
+/* Another folder is being opened: nothing can be saved or sent until it is there. */
+body[data-opening] {
+  cursor: progress;
+}
+
 /* A frame around the whole window, over everything, clicks pass through. */
 body[data-view]::after {
   content: '';

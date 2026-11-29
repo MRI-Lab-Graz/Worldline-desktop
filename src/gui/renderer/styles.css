@@ -2540,3 +2540,17 @@ select:disabled {
   overflow-wrap: anywhere;
   color: var(--muted, inherit);
 }
+
+.command-log summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.command-log pre {
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}

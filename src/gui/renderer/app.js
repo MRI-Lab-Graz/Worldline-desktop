@@ -20,6 +20,7 @@ import { openNeuroRepoAddress } from './openneuro-url.js'
 import { deleteRefusedNote, describeDeletionRisk, describeFolderSize, projectNameMatches, withoutProject } from './delete-project-view.js'
 import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
+import { appendLog } from './command-log.js'
 import { describeUpdates } from './update-notice.js'
 import { setupBadge } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
@@ -174,6 +175,9 @@ const elements = {
   saveValidityRecheck: document.getElementById('save-validity-recheck'),
   messageNudge: document.getElementById('message-nudge'),
   saveTipsToggle: document.getElementById('save-tips-toggle'),
+  commandLogToggle: document.getElementById('command-log-toggle'),
+  commandLog: document.getElementById('command-log'),
+  commandLogOutput: document.getElementById('command-log-output'),
   sourceAcceptsSelect: document.getElementById('source-accepts-select'),
   sourceAcceptsProject: document.getElementById('source-accepts-project'),
   sourceAcceptsReason: document.getElementById('source-accepts-reason'),
@@ -376,6 +380,7 @@ api.getAppVersion().then((version) => {
 })
 initBidsAutoNestToggle()
 initSaveTipsToggle()
+initCommandLog()
 document.documentElement.style.setProperty('--logo-turn', `${quarterTurn()}deg`)
 
 wireFolderPicker(elements.pickProjectPathButton, elements.projectPath, {
@@ -5119,6 +5124,33 @@ function initSaveTipsToggle() {
     try {
       localStorage.setItem(SAVE_TIPS_STORAGE_KEY, elements.saveTipsToggle.checked ? '1' : '0')
     } catch {}
+  })
+}
+
+// Read-only. Lines are collected either way, so turning it on after a slow Save still shows what happened.
+function initCommandLog() {
+  const KEY = 'worldlineDesktop.commandLog'
+  const { commandLog, commandLogToggle: toggle, commandLogOutput } = elements
+  try {
+    toggle.checked = localStorage.getItem(KEY) === '1'
+  } catch {}
+  const apply = () => {
+    commandLog.hidden = !toggle.checked
+  }
+  apply()
+  toggle.addEventListener('change', () => {
+    apply()
+    commandLog.open = toggle.checked
+    try {
+      localStorage.setItem(KEY, toggle.checked ? '1' : '0')
+    } catch {}
+  })
+  const kept = []
+  api.onCommandLog((lines) => {
+    // Follow the newest line, unless the person scrolled up to read.
+    const atEnd = commandLogOutput.scrollHeight - commandLogOutput.scrollTop - commandLogOutput.clientHeight < 40
+    commandLogOutput.textContent = appendLog(kept, lines)
+    if (atEnd) commandLogOutput.scrollTop = commandLogOutput.scrollHeight
   })
 }
 

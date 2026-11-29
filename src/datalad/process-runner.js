@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { startCommandLog } from './command-log.js'
 import { killProcessTree, QUIT_ABORT_REASON } from './kill-tree.js'
 import { resolveTool, withToolDirs } from './resolve-tool.js'
 
@@ -114,6 +115,7 @@ export class ProcessRunner {
       let stderr = ''
       let settled = false
       let cancelled = false
+      let log = null
       const timers = []
 
       function finish(result) {
@@ -121,6 +123,7 @@ export class ProcessRunner {
           return
         }
         settled = true
+        log?.end(result.exitCode)
         timers.forEach(clearTimeout)
         signal?.removeEventListener('abort', onAbort)
         resolve(result)
@@ -169,6 +172,7 @@ export class ProcessRunner {
         return
       }
 
+      log = startCommandLog(command, args)
       const child = spawn(exe ?? command, args, {
         cwd: options.cwd,
         env: childEnv(options.env),
@@ -226,6 +230,7 @@ export class ProcessRunner {
       child.stdout.on('data', (chunk) => {
         if (accept(chunk)) {
           stdout += String(chunk)
+          log?.out(chunk)
           report(chunk)
           onData?.(String(chunk))
         }
@@ -234,6 +239,7 @@ export class ProcessRunner {
       child.stderr.on('data', (chunk) => {
         if (accept(chunk)) {
           stderr += String(chunk)
+          log?.err(chunk)
           report(chunk)
         }
       })

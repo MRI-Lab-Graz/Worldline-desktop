@@ -120,9 +120,12 @@ test('Send sends just the changed folder and the main dataset, and both arrive',
   const calls = []
   const watching = { run: (command, args, options) => (command === 'datalad' && calls.push(args), runner.run(command, args, options)) }
 
-  const result = await new DataLadAdapter({ runner: watching }).runCommand('push', { projectPath: project, remoteName: 'origin' })
+  const counts = []
+  const result = await new DataLadAdapter({ runner: watching }).runCommand('push', { projectPath: project, remoteName: 'origin' }, { onFolders: (count) => counts.push(count) })
 
   assert.equal(result.ok, true, result.stderr)
+  // The changed folder and the main dataset.
+  assert.deepEqual(counts, [0, 1, 2].map((done) => ({ done, total: 2 })))
   assert.deepEqual(calls.filter((args) => args.includes('push')), [
     ['-C', join(project, 'sub-03'), 'push', '--to', 'origin'],
     ['-C', project, 'push', '--to', 'origin']
@@ -143,4 +146,13 @@ test('when a folder cannot be sent the main dataset is not sent either', { skip 
 
   assert.equal(result.ok, false)
   assert.equal(tip(server), head)
+})
+
+test('a full send counts every folder and the main dataset', { skip }, async () => {
+  const { project } = await cloned()
+  for (const sub of SUBS) await change(project, sub, `${sub.slice(0, 6)}.txt`)
+  const counts = []
+  await new DataLadAdapter({ runner }).runCommand('push', { projectPath: project, remoteName: 'origin' }, { onFolders: (count) => counts.push(count) })
+  assert.deepEqual(counts[0], { done: 0, total: 4 })
+  assert.deepEqual(counts.at(-1), { done: 4, total: 4 })
 })

@@ -102,7 +102,7 @@ export class ProcessRunner {
   }
 
   async #runOnce(command, args, options) {
-    const { signal, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onOutput, onData, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = options
+    const { signal, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onOutput, onData, onStderr, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = options
 
     // Bare names are looked up on PATH ourselves: Windows would otherwise try the
     // (dataset-controlled) cwd first.
@@ -241,6 +241,7 @@ export class ProcessRunner {
           stderr += String(chunk)
           log?.err(chunk)
           report(chunk)
+          onStderr?.(String(chunk))
         }
       })
 

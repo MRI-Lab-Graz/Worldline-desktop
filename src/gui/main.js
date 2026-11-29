@@ -84,17 +84,19 @@ async function runWithHandle(event, runId, run, { progress = false } = {}) {
   // The throttle only ever sends the newest value, which is what a running count needs.
   const counted = progress ? createLatestLineThrottle((done) => send('command:progress', { runId, done })) : null
   const counter = progress ? createResultCounter() : null
+  const folders = progress ? createLatestLineThrottle((count) => send('command:progress', { runId, folders: count })) : null
   const log = createLineBatcher((lines) => send('command:log', lines))
   try {
     return await withCommandLog(log.push, () => run({
       signal,
       onOutput: activity.push,
-      ...(counted ? { onData: (chunk) => counted.push(counter.push(chunk)) } : {})
+      ...(counted ? { onData: (chunk) => counted.push(counter.push(chunk)), onFolders: folders.push } : {})
     }))
   } finally {
     log.flush()
     activity.stop()
     counted?.stop()
+    folders?.stop()
     runRegistry.finish(runId)
   }
 }

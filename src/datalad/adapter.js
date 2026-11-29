@@ -9,6 +9,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { foldersToSend } from './send-plan.js'
+import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
 import { MAC_PRIVATE_BIN } from './resolve-tool.js'
 import { parseGitStatusPorcelain, parseUnmerged, parseMergeBranch } from './status.js'
@@ -698,8 +699,9 @@ export class DataLadAdapter {
       }
     }
     const commandSpec = this.#buildCommand(commandName, request, saveScope)
-    const raw = (commandName === 'push' ? await this.#sendOnlyNew(request, commandSpec, runOptions) : null) ??
-      (await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions }))
+    const raw = commandName === 'push'
+      ? await this.#send(request, commandSpec, runOptions)
+      : await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions })
     // What the page shows (and a pasted bug report carries) never includes a URL password or token.
     const result = {
       ...raw,
@@ -739,18 +741,37 @@ export class DataLadAdapter {
   }
 
   // A full send visits every nested folder, about a second each. When few have something new, send just those (each
-  // complete) and then the main dataset. null = do the full send.
-  async #sendOnlyNew({ projectPath, remoteName }, commandSpec, runOptions) {
-    if (!remoteName || (await this.#readSubdatasetPathsFromGitModules(projectPath)).length < MIN_FOLDERS_TO_PLAN) return null
-    const folders = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root').map((dataset) => dataset.path)
-    const needed = await foldersToSend({ runner: this.runner, projectPath, remoteName, folders, runOptions })
+  // complete) and then the main dataset. onFolders hears how many folders are through.
+  async #send({ projectPath, remoteName }, commandSpec, runOptions) {
+    const { onFolders, ...options } = runOptions
+    const nested = (await this.#readSubdatasetPathsFromGitModules(projectPath)).length > 0
+      ? (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root').map((dataset) => dataset.path)
+      : []
+    const needed = remoteName && nested.length >= MIN_FOLDERS_TO_PLAN
+      ? await foldersToSend({ runner: this.runner, projectPath, remoteName, folders: nested, runOptions: options })
+      : null
     // With many to send, one DataLad run over everything is quicker than one run per folder.
-    if (!needed || needed.length * 3 > folders.length) return null
+    const selected = needed && needed.length * 3 <= nested.length ? needed : null
+
+    const total = (selected ?? nested.filter((folder) => existsSync(join(folder, '.git')))).length + 1
+    if (onFolders && total > 1) {
+      const counter = createPushCounter()
+      let done = 0
+      onFolders({ done, total })
+      options.onStderr = (chunk) => {
+        const now = counter.push(chunk)
+        if (now !== done) onFolders({ done: (done = now), total })
+      }
+    }
+
+    if (!selected) {
+      return this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...options })
+    }
     let stdout = ''
     let stderr = ''
     let raw
-    for (const folder of [...needed, projectPath]) {
-      raw = await this.runner.run('datalad', ['-C', folder, 'push', '--to', remoteName], { ...commandSpec.options, cwd: folder, ...runOptions })
+    for (const folder of [...selected, projectPath]) {
+      raw = await this.runner.run('datalad', ['-C', folder, 'push', '--to', remoteName], { ...commandSpec.options, cwd: folder, ...options })
       stdout += raw.stdout ?? ''
       stderr += raw.stderr ?? ''
       // A folder that did not arrive: the main dataset must not point at it.

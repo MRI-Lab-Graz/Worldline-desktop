@@ -108,7 +108,7 @@ Each control below has a test; the file names are where to verify it.
 - Pre-trust shared lab locations with the system-level `policy.json` (see Administrator policy above).
 
 **Command log** (`src/datalad/command-log.js`)
-- Off by default, read-only, kept in memory only. It lists the programs an action starts and their output as text. Passwords and tokens in http(s)/ftp addresses are masked on whole lines, control and direction characters are removed, and the output of `git config` is never shown. It is not a secrets filter: file names, save messages and the output of your own programs (Run & record) appear as they are.
+- Off by default, read-only, kept in memory only. It lists the programs an action starts and their output as text. Passwords and tokens in http(s)/ftp addresses are masked on whole lines, control and direction characters are removed, long outputs are shortened, and the output of `git config` is never shown. It is not a secrets filter: file names, save messages and the output of your own programs (Run & record) appear as they are.
 
 **Removed folders** (`src/datalad/adapter.js`)
 - A separately tracked folder (nested dataset, for example a withdrawn participant) that an update removed stays on disk. Save and Run refuse while such a folder would be recorded again, and Get updates and merges name it. The app never deletes it. It is recognised by its path in the history, so a folder renamed by hand is not recognised, and commands run outside the app are not checked. Ordinary files that could not be deleted (for example open in another program) are not covered.

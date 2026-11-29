@@ -54,11 +54,22 @@ test('characters that could disguise text are removed and long lines are cut', a
   assert.ok(lines.every((line) => line.length <= 2100))
 })
 
-test('one command cannot fill the log', async () => {
+// The end of a long send is where it says what failed.
+test('a long output keeps its start and its end', async () => {
   const lines = await logged(...script('for (let i = 0; i < 2000; i++) console.log("line " + i)'))
   assert.ok(lines.length <= 503, String(lines.length))
-  assert.match(lines.at(-2), /more lines not shown/)
+  const text = lines.map((line) => line.replace(/^#\d+   /, ''))
+  assert.ok(text.includes('line 0') && text.includes('line 299'))
+  assert.ok(!text.includes('line 300'))
+  assert.ok(text.includes('(1500 more lines not shown)'), text.slice(298, 304).join('\n'))
+  assert.ok(text.includes('line 1800') && text.includes('line 1999'))
   assert.match(lines.at(-1), /finished in/)
+})
+
+test('a file listing shows only its first lines, so it cannot push the other steps out', async () => {
+  const lines = await logged('git', ['-C', new URL('..', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), 'ls-files'])
+  assert.equal(lines.length, 8, lines.join('\n')) // command, 5 files, how many more, finished
+  assert.match(lines.at(-2), /more lines not shown/)
 })
 
 test('lines are sent to the screen in bundles, and the rest when the action ends', (t) => {

@@ -4,7 +4,12 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { redactUrlCredentials } from './redact.js'
 
 const actions = new AsyncLocalStorage()
-const MAX_LINES = 500
+// A long output shows its start as it arrives and its end when done: that is where a send says what failed.
+const HEAD_LINES = 300
+const TAIL_LINES = 200
+// git's listings (every file of every nested folder) would push the other steps out of the log: a few lines do.
+const LISTINGS = new Set(['ls-files', 'ls-tree', 'ls-remote', 'status', 'log', 'diff', 'rev-list', 'for-each-ref'])
+const LISTING_LINES = 5
 const MAX_LENGTH = 2000
 const MAX_PARTIAL = 64 * 1024
 let lastId = 0
@@ -29,14 +34,23 @@ export function startCommandLog(command, args) {
   // Git config can hold access tokens (http.extraheader), in any form: its output is never shown.
   const secret = args.includes('config')
   if (secret) sink(`${id}   (output not shown: it can contain access tokens)`)
+  const listing = command === 'git' && args.some((arg) => LISTINGS.has(arg))
+  const [headMax, tailMax] = listing ? [LISTING_LINES, 0] : [HEAD_LINES, TAIL_LINES]
   let shown = 0
   let hidden = 0
+  const tail = []
+  const say = (text) => sink(`${id}   ${text}`)
   const line = (text) => {
     if (!text.trim()) return
-    if (shown >= MAX_LINES) hidden += 1
-    else {
+    if (shown < headMax) {
       shown += 1
-      sink(`${id}   ${clean(text)}`)
+      say(clean(text))
+      return
+    }
+    tail.push(clean(text))
+    if (tail.length > tailMax) {
+      tail.shift()
+      hidden += 1
     }
   }
   // Only whole lines are masked and shown: a password split across two chunks would slip through.
@@ -71,7 +85,8 @@ export function startCommandLog(command, args) {
     end(exitCode) {
       out.flush()
       err.flush()
-      if (hidden) sink(`${id}   (${hidden} more lines not shown)`)
+      if (hidden) say(`(${hidden} more lines not shown)`)
+      tail.forEach(say)
       sink(`[${clock()}] ${id} finished in ${((Date.now() - startedAt) / 1000).toFixed(1)} s (exit ${exitCode})`)
     }
   }

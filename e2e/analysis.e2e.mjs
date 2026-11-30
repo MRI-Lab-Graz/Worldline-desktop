@@ -222,7 +222,37 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   await until(() => document.activeElement?.id === 'view-raw')
 })
 
-test('the pull-down works with the keyboard and opens the analysis', async () => {
+// What the window says the moment a button has been clicked, before anything has been opened.
+const clickAndLook = async (selector) => {
+  await idle()
+  return app.page.evaluate((s) => {
+    document.querySelector(s).click()
+    return {
+      view: document.body.dataset.view,
+      banner: document.getElementById('view-banner').textContent,
+      saveOff: document.getElementById('save-project').disabled
+    }
+  }, selector)
+}
+
+test('one click in the top bar changes colour at once, there and back', async () => {
+  assert.equal(await app.page.evaluate(() => Boolean(document.querySelector('#app-header #view-switch'))), true)
+  assert.deepEqual(await clickAndLook('#view-analysis-button'),
+    { view: 'analysis', banner: 'Opening the analysis: analysis/first…', saveOff: true })
+  await at(folder)
+  await until(() => document.getElementById('view-banner').textContent === 'You are working on analysis: analysis/first')
+  assert.deepEqual(await clickAndLook('#view-raw'), { view: 'raw', banner: 'Opening the raw data…', saveOff: true })
+  await at(project)
+  await until(() => document.getElementById('view-banner').textContent === 'You are working on raw data')
+})
+
+test('the keyboard works too: one analysis opens directly, and inside it the list opens', async () => {
+  await idle()
+  await app.page.focus('#view-analysis-button')
+  await app.page.keyboard.press('Enter')
+  await at(folder)
+  await shows('analysis')
+  assert.equal(await text('view-analysis-name'), 'analysis/first')
   await idle()
   await app.page.focus('#view-analysis-button')
   await app.page.keyboard.press('Enter')
@@ -231,12 +261,6 @@ test('the pull-down works with the keyboard and opens the analysis', async () =>
   await app.page.keyboard.press('Escape')
   assert.deepEqual(await app.page.evaluate(() => [document.getElementById('view-analysis').open, document.activeElement.id]),
     [false, 'view-analysis-button'])
-  await app.page.keyboard.press('Enter')
-  await app.page.keyboard.press('Tab')
-  await app.page.keyboard.press('Enter')
-  await at(folder)
-  await shows('analysis')
-  assert.equal(await text('view-analysis-name'), 'analysis/first')
 })
 
 test('New analysis… from an analysis goes to the raw data folder and its name box', async () => {
@@ -258,7 +282,7 @@ test('switched to an analysis outside the app, the raw data folder says so, and 
   assert.deepEqual(seen.buttons, ['false', 'false'])
   await click('#close-tools')
   await click('#view-raw')
-  await shows('raw')
+  await until(() => document.getElementById('view-banner').textContent === 'You are working on raw data')
   assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
 })
 
@@ -354,7 +378,7 @@ test('a project without analyses keeps its look and is told about them; BIDS sho
   await shows('raw')
   assert.deepEqual((await view()).buttons, ['true', 'false'])
   assert.equal(await app.page.evaluate(() => document.getElementById('view-offer').hidden), true)
-  assert.equal(await text('view-analysis-name'), 'Choose or start one')
+  assert.equal(await text('view-analysis-name'), '')
   await click('#view-analysis-list button[data-new]')
   await until(() => document.activeElement?.id === 'new-analysis-name')
 })

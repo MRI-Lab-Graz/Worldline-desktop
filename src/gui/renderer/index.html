@@ -17,6 +17,17 @@
       <header id="app-header" class="hero card reveal reveal-1">
         <div class="hero-top">
           <p class="eyebrow">Worldline Desktop <span data-app-version></span></p>
+          <div id="view-switch" class="view-switch" role="group" aria-label="What are you working on?" hidden>
+            <button id="view-raw" class="view-button" type="button" title="What was measured">
+              <span class="view-button-title"><span aria-hidden="true">🧪</span> Raw data</span>
+            </button>
+            <details id="view-analysis" class="view-analysis">
+              <summary id="view-analysis-button" class="view-button" title="Results worked out from the data">
+                <span class="view-button-title"><span aria-hidden="true">📊</span> Analysis</span><span id="view-analysis-name" class="view-button-sub"></span>
+              </summary>
+              <ul id="view-analysis-list" class="view-analysis-list" aria-label="Analyses"></ul>
+            </details>
+          </div>
           <div class="hero-meta-stack">
             <div class="hero-meta-text">
               <div class="hero-actions">
@@ -365,19 +376,6 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
-        <div id="view-switch" class="view-switch" role="group" aria-label="What are you working on?" hidden>
-          <button id="view-raw" class="view-button" type="button">
-            <span class="view-button-title"><span aria-hidden="true">🧪</span> Raw data</span>
-            <span class="view-button-sub">What was measured</span>
-          </button>
-          <details id="view-analysis" class="view-analysis">
-            <summary id="view-analysis-button" class="view-button">
-              <span class="view-button-title"><span aria-hidden="true">📊</span> Analysis <span aria-hidden="true">▾</span></span>
-              <span id="view-analysis-name" class="view-button-sub"></span>
-            </summary>
-            <ul id="view-analysis-list" class="view-analysis-list" aria-label="Analyses"></ul>
-          </details>
-        </div>
         <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
           <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">

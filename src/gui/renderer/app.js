@@ -78,6 +78,7 @@ const state = {
   view: null, // describeView of what is shown
   viewInfo: null, // what renderView was last given
   switching: false, // another folder is being opened: nothing is claimed, committed or sent
+  pendingView: null, // what a click asked for, shown until it is there
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -1712,7 +1713,13 @@ function renderView(info) {
 }
 
 function drawView() {
-  const view = describeView(state.switching ? null : state.viewInfo, { dataset: isDatasetProject() })
+  const known = describeView(state.switching ? null : state.viewInfo, { dataset: isDatasetProject() })
+  // There as soon as the window knows it is where the click asked to go; the file list may take longer.
+  const want = state.pendingView
+  if (want && known.show && known.mode === want.mode && (want.mode !== 'analysis' || known.chosen === want.chosen)) {
+    state.pendingView = null
+  }
+  const view = state.pendingView ? { ...known, show: true, offer: false, ...state.pendingView } : known
   state.view = view
   if (view.show) {
     document.body.dataset.view = view.mode
@@ -1727,7 +1734,7 @@ function drawView() {
   // On another branch of the raw data folder a click still goes somewhere, so it is not "here".
   elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw' && !view.rawGoes))
   elements.viewAnalysisButton.setAttribute('aria-current', String(view.mode === 'analysis'))
-  elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : 'Choose or start one'
+  elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : ''
   const entry = (label, data) => {
     const item = document.createElement('li')
     const button = document.createElement('button')
@@ -1751,9 +1758,28 @@ function setSwitching(switching) {
   updateSaveButtonState()
 }
 
+// Colour and words change with the click, before the other folder is there. Nothing is saved or sent meanwhile.
+async function showingOpening(mode, what, chosen, task) {
+  const before = state.pendingView
+  state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: 'Wait until the folder is open.', rawGoes: null }
+  drawView()
+  updateSaveButtonState()
+  try {
+    return await task()
+  } finally {
+    state.pendingView = before
+    drawView()
+    updateSaveButtonState()
+  }
+}
+
 // Right before something is committed or sent: is the folder still what the window says? A branch switched outside
 // the app may give no sign of its own. false: nothing is to be done, and the window is drawn again.
 async function viewStillHolds(projectPath) {
+  if (state.pendingView) {
+    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    return false
+  }
   if (state.rootProjectClassification === 'unknown') return true // no repository: nothing to tell apart
   const claim = (info) => JSON.stringify([describeView(info).mode, info?.current ?? null])
   const info = await api.analysisInfo(projectPath).catch(() => null)
@@ -1814,8 +1840,12 @@ async function changeView(task) {
 
 elements.viewRaw.addEventListener('click', () => changeView(async () => {
   const { rawGoes } = state.view
-  if (rawGoes === 'folder' && !(await openRawFolder())) return
-  if (rawGoes === 'switch') await switchToBranch(state.analysis.rawBranch, null)
+  const go = async () => {
+    if (rawGoes === 'folder' && !(await openRawFolder())) return false
+    if (rawGoes === 'switch') await switchToBranch(state.analysis.rawBranch, null)
+    return true
+  }
+  if (rawGoes && !(await showingOpening('raw', 'the raw data', null, go))) return
   showHome()
   elements.viewRaw.focus()
 }))
@@ -1826,22 +1856,34 @@ const nameNewAnalysis = () => {
 }
 elements.viewOfferStart.addEventListener('click', nameNewAnalysis)
 
+// branch undefined: a new one.
+const chooseAnalysis = (branch) => changeView(async () => {
+  elements.viewAnalysisButton.focus()
+  if (branch !== undefined && branch === state.view.chosen) return
+  // Analyses are started and opened from the raw data folder.
+  const fromRaw = async () => !state.analysis?.inAnalysisFolder || Boolean(await openRawFolder())
+  if (branch === undefined) {
+    if (await fromRaw()) nameNewAnalysis()
+    return
+  }
+  await showingOpening('analysis', `the analysis: ${displayName(branch)}`, branch, async () => {
+    if (await fromRaw()) await openAnalysisBranch(branch, null)
+  })
+  elements.viewAnalysisButton.focus()
+})
+
 elements.viewAnalysisList.addEventListener('click', (event) => {
   const button = event.target.closest('button')
-  if (!button) return
-  const { branch } = button.dataset
-  void changeView(async () => {
-    elements.viewAnalysisButton.focus()
-    if (branch !== undefined && branch === state.view.chosen) return
-    // Analyses are started and opened from the raw data folder.
-    if (state.analysis?.inAnalysisFolder && !(await openRawFolder())) return
-    if (branch === undefined) {
-      nameNewAnalysis()
-      return
-    }
-    await openAnalysisBranch(branch, null)
-    elements.viewAnalysisButton.focus()
-  })
+  if (button) void chooseAnalysis(button.dataset.branch)
+})
+
+// One click where there is nothing to choose; the pull-down only with several, or inside an analysis.
+elements.viewAnalysisButton.addEventListener('click', (event) => {
+  const { mode, choices } = state.view
+  if (mode === 'analysis' || choices.length > 1) return
+  event.preventDefault()
+  if (choices.length === 0) nameNewAnalysis()
+  else void chooseAnalysis(choices[0])
 })
 
 elements.viewAnalysis.addEventListener('keydown', (event) => {
@@ -1878,31 +1920,33 @@ async function openAnalysisBranch(branch, button) {
   }
   const label = displayName(branch)
   setButtonBusy(button, true)
-  try {
-    setAnalysisStatus(`Opening ${label}…`)
-    const result = await trackedRun(`Open analysis ${label}`, (runId) => api.openAnalysis(projectPath, branch, runId))
-    if (result.cancelled) {
-      setAnalysisStatus('Nothing was created. Choose Open to try again.')
-      return
+  await showingOpening('analysis', `the analysis: ${label}`, branch, async () => {
+    try {
+      setAnalysisStatus(`Opening ${label}…`)
+      const result = await trackedRun(`Open analysis ${label}`, (runId) => api.openAnalysis(projectPath, branch, runId))
+      if (result.cancelled) {
+        setAnalysisStatus('Nothing was created. Choose Open to try again.')
+        return
+      }
+      if (!result.ok) {
+        reportAnalysis('Could not open the analysis.', [result.reason], 'error')
+        return
+      }
+      if (readProjectPath() !== projectPath) {
+        return // another project was opened meanwhile: stay there
+      }
+      await openRecentProject(result.path)
+      setAnalysisStatus('')
+      if (result.reason) {
+        reportAnalysis('The analysis is open, but not everything is there.', [result.reason], 'warning')
+      }
+    } catch (error) {
+      reportAnalysis('Could not open the analysis.', [friendlyIpcError(error)], 'error')
+    } finally {
+      setButtonBusy(button, false)
+      applyAnalysisLock()
     }
-    if (!result.ok) {
-      reportAnalysis('Could not open the analysis.', [result.reason], 'error')
-      return
-    }
-    if (readProjectPath() !== projectPath) {
-      return // another project was opened meanwhile: stay there
-    }
-    await openRecentProject(result.path)
-    setAnalysisStatus('')
-    if (result.reason) {
-      reportAnalysis('The analysis is open, but not everything is there.', [result.reason], 'warning')
-    }
-  } catch (error) {
-    reportAnalysis('Could not open the analysis.', [friendlyIpcError(error)], 'error')
-  } finally {
-    setButtonBusy(button, false)
-    applyAnalysisLock()
-  }
+  })
 }
 
 elements.startAnalysisButton.addEventListener('click', async () => {
@@ -3143,7 +3187,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
   }
 
   // Whatever commits, sends or merges waits until the window shows the folder it would act on.
-  if (state.switching) {
+  if (state.switching || (state.pendingView && commandName !== 'switchBranch')) {
     // These change no history and send nothing; a download started before keeps going.
     if (!['get', 'drop', 'verify', 'cloneInstall', 'createProject'].includes(commandName)) {
       setLastActionState('Wait: the other folder is still opening.', 'warning')
@@ -4336,7 +4380,7 @@ function updateSaveButtonState() {
     prismMode
   })
 
-  elements.saveProjectButton.disabled = gating.disabled || state.switching
+  elements.saveProjectButton.disabled = gating.disabled || state.switching || Boolean(state.pendingView)
   elements.saveProjectButton.title = gating.disabled ? gating.guidance.text : SAVE_BUTTON_TITLE
   elements.saveProjectButton.hidden = Boolean(snapshot?.mergeInProgress)
   renderSaveValidity() // "files changed since the check" follows every status refresh

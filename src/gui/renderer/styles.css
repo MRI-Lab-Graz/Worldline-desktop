@@ -2247,6 +2247,8 @@ select:disabled {
 
 .hero-slim .hero-top {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 0;
@@ -2254,6 +2256,7 @@ select:disabled {
 
 .hero-slim .hero-meta-stack {
   position: static;
+  margin-left: auto;
   align-items: center;
 }
 
@@ -2655,36 +2658,33 @@ body[data-view='unknown'] .view-banner::before {
 }
 
 .view-switch {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .view-switch[aria-busy='true'] {
-  opacity: 0.6;
   cursor: progress;
 }
 
 .view-analysis {
+  position: relative;
   min-width: 0;
 }
 
 .view-button {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
-  width: 100%;
-  min-height: 4.25rem;
-  padding: 8px 12px;
+  gap: 0.35rem;
+  min-height: var(--header-control-height);
+  max-width: min(22rem, 80vw);
+  padding: 4px 14px;
   border: 2px solid var(--view-accent);
-  border-radius: 14px;
+  border-radius: 999px;
   background: #ffffff;
   color: var(--ink);
   font: inherit;
-  text-align: center;
   list-style: none;
   cursor: pointer;
 }
@@ -2704,27 +2704,48 @@ summary.view-button::-webkit-details-marker {
 }
 
 .view-button-title {
-  font-size: 1.15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 700;
 }
 
 .view-button-sub {
-  font-size: 0.85rem;
+  margin-left: -0.35rem; /* the colon belongs to the word before it */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-button-sub:not(:empty)::before {
+  content: ': ';
 }
 
 .view-analysis-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
   display: grid;
   gap: 6px;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(22rem, 70vw);
   max-height: 40vh;
   overflow-y: auto;
-  margin: 6px 0 0;
-  padding: 4px;
+  margin: 0;
+  padding: 6px;
   list-style: none;
+  background: #ffffff;
+  border: 1px solid var(--view-accent);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
 }
 
 .view-analysis-list .button {
   width: 100%;
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .view-analysis-list .button[aria-current='true']::before {

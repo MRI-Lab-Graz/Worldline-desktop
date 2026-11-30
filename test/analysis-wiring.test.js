@@ -136,13 +136,14 @@ test('turning a mark on says when the folder for it is already there', async () 
   assert.match(app, /markedText\(on, result\.folderExists\)/)
 })
 
-test('the card has the two buttons, the banner sits above every panel, and the Save area names the view', () => {
+test('the top bar has the two buttons, the banner sits above every panel, and the Save area names the view', () => {
   const body = html.slice(html.indexOf('<body>'))
   assert.ok(body.indexOf('id="view-banner"') < body.indexOf('class="app-shell"'), 'banner must be outside every panel')
   assert.match(html, /<p id="view-banner"[^>]*role="status"[^>]*hidden/)
-  const strip = html.slice(html.indexOf('id="project-strip"'), html.indexOf('id="running-commands"'))
+  // Next to the version, so it is there on every screen of the project.
+  const strip = html.slice(html.indexOf('data-app-version'), html.indexOf('class="hero-meta-stack"'))
   assert.match(strip, /id="view-switch"[^>]*role="group"[^>]*hidden/)
-  assert.match(strip, /id="view-raw"[\s\S]*?🧪[\s\S]*?Raw data[\s\S]*?What was measured/)
+  assert.match(strip, /id="view-raw"[^>]*title="What was measured"[\s\S]*?🧪[\s\S]*?Raw data/)
   assert.match(strip, /<details id="view-analysis"[\s\S]*?<summary id="view-analysis-button"[\s\S]*?📊[\s\S]*?Analysis[\s\S]*?<\/summary>[\s\S]*?id="view-analysis-list"/)
   assert.ok(html.indexOf('id="save-view"') < html.indexOf('id="save-project"'))
   assert.match(html, /<h4 id="analysis-list-heading"[^>]*>Branches<\/h4>\s*<ul id="analysis-list"[^>]*aria-labelledby="analysis-list-heading"/)
@@ -176,7 +177,7 @@ const functionBody = (start) => {
 
 test('while another project is opening, nothing is committed, sent or merged', () => {
   assert.match(functionBody('function readProjectPath'), /if \(state\.switching\) \{[\s\S]*?return null/)
-  assert.match(functionBody('async function runWorkflowCommand'), /if \(state\.switching\) \{[\s\S]*?return null/)
+  assert.match(functionBody('async function runWorkflowCommand'), /if \(state\.switching \|\|[\s\S]*?return null/)
   assert.match(functionBody('function updateSaveButtonState'), /gating\.disabled \|\| state\.switching/)
   assert.match(functionBody('function drawView'), /describeView\(state\.switching \? null : state\.viewInfo, /)
   // The folder that is acted on changes only once the new one is open.
@@ -297,4 +298,13 @@ test('what kind of project it is decides between buttons and the offer, and is d
   assert.match(functionBody('function drawView'), /describeView\([\s\S]*dataset: isDatasetProject\(\)/)
   assert.match(functionBody('function drawView'), /elements\.viewOffer\.hidden = !view\.offer/)
   assert.match(functionBody('async function refreshPrismInspect'), /drawView\(\)/)
+})
+
+test('a click changes colour and words at once, and nothing is saved or sent while the folder opens', () => {
+  assert.match(functionBody('function drawView'), /state\.pendingView \?/)
+  assert.match(functionBody('async function showingOpening'), /state\.pendingView = [\s\S]*drawView\(\)[\s\S]*finally/)
+  assert.match(functionBody('async function openAnalysisBranch'), /showingOpening\('analysis'/)
+  assert.match(functionBody('async function viewStillHolds'), /if \(state\.pendingView\) \{[\s\S]*?return false/)
+  assert.match(functionBody('async function runWorkflowCommand'), /state\.pendingView && commandName !== 'switchBranch'/)
+  assert.match(functionBody('function updateSaveButtonState'), /Boolean\(state\.pendingView\)/)
 })

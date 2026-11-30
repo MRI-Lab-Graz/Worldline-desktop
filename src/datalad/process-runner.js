@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { startCommandLog } from './command-log.js'
 import { killProcessTree, QUIT_ABORT_REASON } from './kill-tree.js'
 import { resolveTool, withToolDirs } from './resolve-tool.js'
 
@@ -38,7 +39,7 @@ export const HOOKS_DIR = resolveHooksDir()
 // hooks run, and datalad never runs procedures a dataset ships.
 function childEnv(extra = {}) {
   const env = withToolDirs({ ...process.env, ...extra })
-  for (const [key, value] of [['core.fsmonitor', 'false'], ['core.hooksPath', HOOKS_DIR], ['safe.bareRepository', 'explicit'], ['protocol.ext.allow', 'never']]) {
+  for (const [key, value] of [['core.fsmonitor', 'false'], ['core.hooksPath', HOOKS_DIR], ['safe.bareRepository', 'explicit'], ['protocol.ext.allow', 'never'], ['log.showSignature', 'false']]) {
     const n = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10) || 0
     env[`GIT_CONFIG_KEY_${n}`] = key
     env[`GIT_CONFIG_VALUE_${n}`] = value
@@ -101,7 +102,7 @@ export class ProcessRunner {
   }
 
   async #runOnce(command, args, options) {
-    const { signal, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onOutput, onData, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = options
+    const { signal, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onOutput, onData, onStderr, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = options
     // input: written to the command's stdin. encoding: of stdout ('latin1' keeps one character per byte).
     const { input, encoding = 'utf8' } = options
 
@@ -116,6 +117,7 @@ export class ProcessRunner {
       let stderr = ''
       let settled = false
       let cancelled = false
+      let log = null
       const timers = []
 
       function finish(result) {
@@ -123,6 +125,7 @@ export class ProcessRunner {
           return
         }
         settled = true
+        log?.end(result.exitCode)
         timers.forEach(clearTimeout)
         signal?.removeEventListener('abort', onAbort)
         resolve(result)
@@ -171,6 +174,7 @@ export class ProcessRunner {
         return
       }
 
+      log = startCommandLog(command, args)
       const child = spawn(exe ?? command, args, {
         cwd: options.cwd,
         env: childEnv(options.env),
@@ -233,6 +237,7 @@ export class ProcessRunner {
       child.stdout.on('data', (chunk) => {
         if (accept(chunk)) {
           stdout += chunk.toString(encoding)
+          log?.out(chunk)
           report(chunk)
           onData?.(String(chunk))
         }
@@ -241,7 +246,9 @@ export class ProcessRunner {
       child.stderr.on('data', (chunk) => {
         if (accept(chunk)) {
           stderr += String(chunk)
+          log?.err(chunk)
           report(chunk)
+          onStderr?.(String(chunk))
         }
       })
 

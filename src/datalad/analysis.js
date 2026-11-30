@@ -405,7 +405,7 @@ const MAX_NESTED_DEPTH = 8
 const isDatasetProject = async (repo) => (await isBidsProject(repo)) || isPrismProject(repo)
 // How Windows reads a path: any case, and without the dots and spaces that end a name ('.' and '..' stay).
 const fold = (path) => path.split('/').map((name) => name.replace(/(?<=[^. ])[. ]+$/, '')).join('/').toLowerCase()
-const inDerivatives = (path) => fold(path).split('/')[0] === 'derivatives'
+export const inDerivatives = (path) => fold(path).split('/')[0] === 'derivatives'
 const slashed = (path) => path.replaceAll('\\', '/')
 
 // Is derivatives/ to be left out when this project is prepared or nested?

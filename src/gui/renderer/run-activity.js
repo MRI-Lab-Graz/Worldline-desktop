@@ -29,6 +29,11 @@ export function formatProgress(done, total) {
   return `${done} file${done === 1 ? '' : 's'} done`
 }
 
+// done = folders through, so the one being sent is the next.
+export function formatFolderProgress(done, total) {
+  return `folder ${Math.min(done + 1, total)} of ${total}`
+}
+
 export function renderRunningRows(runs) {
   return runs
     .map((run) => {
@@ -93,4 +98,52 @@ export function shouldShowUserErrorMessage(result) {
 export function parseNestProgress(line) {
   const match = /^Nested (\d+) of (\d+)/.exec(String(line))
   return match ? { done: Number(match[1]), total: Number(match[2]) } : null
+}
+
+// Plain words for what git and DataLad print. First match wins; a line that matches nothing is not shown.
+const ACTIVITY_WORDS = [
+  [/Determine push target/, 'Checking what needs to be sent'],
+  [/Transfer data|^copy\(/, 'Sending data files'],
+  [/Push refspecs|^publish\(|Writing objects/, 'Sending your saves'],
+  [/(Enumerating|Counting|Compressing) objects/, 'Preparing'],
+  [/Receiving objects|Resolving deltas/, 'Downloading'],
+  [/^get\(/, 'Downloading data files'],
+  [/Fetching updates/, 'Looking for new saves'],
+  [/^(merge|update)\(/, 'Adding the new saves to your project'],
+  [/Attempting to clone|Cloning|^install\(/, 'Downloading the project'],
+  [/^(add|save)\(/, 'Saving your files']
+]
+
+export function describeActivity(line) {
+  const nested = parseNestProgress(line)
+  if (nested) return `Preparing folder ${nested.done} of ${nested.total}`
+  return ACTIVITY_WORDS.find(([pattern]) => pattern.test(line))?.[1] ?? ''
+}
+
+// Shows a text at most every holdMs, so it can be read. What arrives meanwhile waits; only the newest is kept.
+export function createCalmText(show, holdMs = 2500) {
+  let current = ''
+  let waiting = ''
+  let shownAt = -Infinity
+  let timer = null
+  const flush = () => {
+    timer = null
+    if (waiting === current) return
+    current = waiting
+    shownAt = Date.now()
+    show(current)
+  }
+  return {
+    push(text) {
+      waiting = text
+      if (timer) return
+      const wait = shownAt + holdMs - Date.now()
+      if (wait <= 0) flush()
+      else timer = setTimeout(flush, wait)
+    },
+    stop() {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
 }

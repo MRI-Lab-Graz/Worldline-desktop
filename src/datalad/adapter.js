@@ -4,11 +4,13 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from '
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
-import { analysisRefusal, isAdjustedCommitOn, keepsDerivativesOut, checkSend, inAnalysis, watchRun, mergesRawData, readjust } from './analysis.js'
+import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
+import { foldersToSend } from './send-plan.js'
+import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 import { MAC_PRIVATE_BIN } from './resolve-tool.js'
@@ -77,6 +79,25 @@ function isPlainNestName(relativePath) {
     base === '.git' || base === '.datalad' || /^git~\d+$/.test(base)
   )
 }
+
+// Results are not given nested datasets of their own, whether or not the project has analyses. Existing ones stay.
+const isDerivatives = (path) => inDerivatives(String(path).replaceAll('\\', '/').replace(/^(\.\/)+/, ''))
+const NEVER_NESTED = { code: 'DERIVATIVES_NEVER_NESTED', message: 'derivatives is never made into a nested dataset. Its files are saved like other files.' }
+const refusedNesting = (commandName) => buildCommandResult(
+  commandName,
+  { command: 'git', args: [], exitCode: 1, stdout: '', stderr: NEVER_NESTED.message, failed: true },
+  { ...NEVER_NESTED, title: 'Not nested', technicalDetails: '' }
+)
+
+function removedFolderMessage(paths) {
+  const names = paths.slice(0, 5).join(', ') + (paths.length > 5 ? ` and ${paths.length - 5} more` : '')
+  const one = paths.length === 1
+  return `${names} ${one ? 'was' : 'were'} removed from this project, but ${one ? 'the folder is' : 'the folders are'} still on this computer. ` +
+    `Saving now would put ${one ? 'it' : 'them'} back. Move ${one ? 'it' : 'them'} out of the project or delete ${one ? 'it' : 'them'}, then try again.`
+}
+
+// Below this a full send is quick enough.
+const MIN_FOLDERS_TO_PLAN = 3
 
 export const CURATED_COMMANDS = new Set([
   'cloneInstall',
@@ -340,7 +361,7 @@ export class DataLadAdapter {
     if (subjectDirs.length > 0) signals.push(`${subjectDirs.length} sub-* folder(s)`)
 
     const confidence = names.has(BIDS_MARKER_FILE) ? 'high' : signals.length > 0 ? 'medium' : 'none'
-    const candidateSubpaths = [...subjectDirs, ...presentTopLevelDirs]
+    const candidateSubpaths = [...subjectDirs, ...presentTopLevelDirs.filter((name) => !isDerivatives(name))]
 
     return { folderPath, exists: true, isEmpty: entries.length === 0, bidsLikely: confidence !== 'none', confidence, signals, candidateSubpaths }
   }
@@ -382,14 +403,11 @@ export class DataLadAdapter {
       return []
     }
 
-    let candidates = entries
+    const candidates = entries
       .filter((entry) => entry.isDirectory() && !registered.has(entry.name))
       .filter((entry) => BIDS_SUBJECT_DIR_PATTERN.test(entry.name) || BIDS_TOP_LEVEL_DIR_NAMES.includes(entry.name))
       .map((entry) => entry.name)
-    // Results do not become part of the raw data by preparing it.
-    if (candidates.some((name) => name.toLowerCase() === 'derivatives') && await keepsDerivativesOut(this.runner, projectPath)) {
-      candidates = candidates.filter((name) => name.toLowerCase() !== 'derivatives')
-    }
+      .filter((name) => !isDerivatives(name))
     if (!onlyNew) return candidates
     // Nesting is decided once per project: a flat one (subjects saved as ordinary folders, none nested) stays flat.
     if (![...registered].some((name) => name.startsWith('sub-'))) {
@@ -624,6 +642,9 @@ export class DataLadAdapter {
       )
     // One plain folder name directly in the project (auto-nest only ever sends those). Never a name git or DataLad use
     // themselves: ".git." and "git~1" reach .git on Windows.
+    if (isDerivatives(relativePath)) {
+      return refusedNesting('nestSubdataset')
+    }
     if (!isPlainNestName(relativePath)) {
       return refuse(`"${relativePath}" is not a folder name this can nest.`)
     }
@@ -739,6 +760,9 @@ export class DataLadAdapter {
     if (commandName === 'nestSubdatasets') {
       return this.#nestSubdatasets(request, runOptions)
     }
+    if (commandName === 'createSubdataset' && isDerivatives(request.relativePath)) {
+      return refusedNesting(commandName)
+    }
 
     if (commandName === 'merge') {
       const refused = await this.#mergePreflight(request.projectPath, runOptions)
@@ -759,6 +783,24 @@ export class DataLadAdapter {
     } else {
       ofRawData = commandName === 'finishMerge' && await mergesRawData(this.runner, request.projectPath)
       const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
+      // Both record whatever lies in the project, so neither may run while a removed folder is still in it.
+      if (commandName === 'save' || commandName === 'run') {
+        // Run records the whole dataset even when started in a subfolder of it.
+        const scope = saveScope ?? ((await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath }))
+        const root = scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath
+        const left = await this.#removedFoldersStillHere(root, runOptions)
+        if (left.failed) {
+          return buildCommandResult(commandName, left.failed, mapCommandError(commandName, left.failed))
+        }
+        if (left.paths.length > 0) {
+          return buildCommandResult(commandName, { ...left.ran, failed: true }, {
+            code: 'REMOVED_FOLDER_STILL_HERE',
+            title: 'A removed folder is still here',
+            message: removedFolderMessage(left.paths),
+            technicalDetails: left.paths.join('\n')
+          })
+        }
+      }
       const commandSpec = this.#buildCommand(commandName, request, saveScope)
       // The git calls of the checks around a command end with Stop too.
       const look = { signal: runOptions.signal }
@@ -785,10 +827,10 @@ export class DataLadAdapter {
       if (commandName === 'push' && plan?.results) {
         ({ raw, notSent } = await this.#sendAnalysis(commandSpec, plan, request.remoteName, runOptions))
       } else {
-        raw = await this.runner.run(commandSpec.command, commandSpec.args, {
-          ...commandSpec.options,
-          ...runOptions
-        })
+        // What the check above allowed is the whole project; sending only the folders with something new stays inside it.
+        raw = commandName === 'push'
+          ? await this.#send(request, commandSpec, runOptions)
+          : await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions })
         notSent = commandName === 'push' ? onlyMissingNestedRemote(raw, request.remoteName) : null
       }
     }
@@ -814,6 +856,12 @@ export class DataLadAdapter {
       if ((commandName === 'finishMerge' || commandName === 'abortMerge') && !(await readjust(this.runner, request.projectPath))) {
         warnings.push({ message: 'The folder could not be set back to how it was. Choose Get new raw data again.' })
       }
+      if (commandName === 'update' || commandName === 'merge' || commandName === 'finishMerge') {
+        const left = await this.#removedFoldersStillHere(request.projectPath, runOptions)
+        if (left.paths?.length > 0) {
+          warnings.push({ code: 'REMOVED_FOLDER_STILL_HERE', severity: 'warning', message: removedFolderMessage(left.paths) })
+        }
+      }
       return buildCommandResult(commandName, result, null, warnings)
     }
 
@@ -830,6 +878,82 @@ export class DataLadAdapter {
     }
 
     return buildCommandResult(commandName, result, mapCommandError(commandName, result), warnings)
+  }
+
+  // A full send visits every nested folder, about a second each. When few have something new, send just those (each
+  // complete) and then the main dataset. onFolders hears how many folders are through.
+  async #send({ projectPath, remoteName }, commandSpec, runOptions) {
+    const { onFolders, ...options } = runOptions
+    const nested = (await this.#readSubdatasetPathsFromGitModules(projectPath)).length > 0
+      ? (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root').map((dataset) => dataset.path)
+      : []
+    const needed = remoteName && nested.length >= MIN_FOLDERS_TO_PLAN
+      ? await foldersToSend({ runner: this.runner, projectPath, remoteName, folders: nested, runOptions: options })
+      : null
+    // With many to send, one DataLad run over everything is quicker than one run per folder.
+    const selected = needed && needed.length * 3 <= nested.length ? needed : null
+
+    const total = (selected ?? nested.filter((folder) => existsSync(join(folder, '.git')))).length + 1
+    if (onFolders && total > 1) {
+      const counter = createPushCounter()
+      let done = 0
+      onFolders({ done, total })
+      options.onStderr = (chunk) => {
+        const now = counter.push(chunk)
+        if (now !== done) onFolders({ done: (done = now), total })
+      }
+    }
+
+    if (!selected) {
+      return this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...options })
+    }
+    let stdout = ''
+    let stderr = ''
+    let raw
+    for (const folder of [...selected, projectPath]) {
+      raw = await this.runner.run('datalad', ['-C', folder, 'push', '--to', remoteName], { ...commandSpec.options, cwd: folder, ...options })
+      stdout += raw.stdout ?? ''
+      stderr += raw.stderr ?? ''
+      // A folder that did not arrive: the main dataset must not point at it.
+      if (raw.failed) break
+    }
+    return { ...raw, stdout, stderr }
+  }
+
+  // Folders the history says were taken out of the project, but which are still on disk where the next save would
+  // record them again. Git cannot delete a separately tracked folder when an update removes it.
+  // ponytail: separately tracked folders only (git deletes ordinary files itself), recognised by their path.
+  async #removedFoldersStillHere(root, runOptions, prefix = '') {
+    const paths = []
+    if (!(await fileExists(join(root, '.git')))) return { paths }
+    const git = (...args) => this.runner.run('git', ['-C', root, '--literal-pathspecs', ...args], { ...runOptions, maxOutputBytes: 64 * 1024 * 1024 })
+    const head = await git('rev-parse', '-q', '--verify', 'HEAD')
+    if (head.cancelled) return { failed: head }
+    if (head.failed) return { paths, ran: head } // no save yet, so nothing was ever removed
+    // -m: also what a merge commit itself dropped. --ignore-submodules=none: a committed setting must not hide a removal.
+    const log = await git('log', '--no-show-signature', '--raw', '--no-renames', '--diff-filter=D', '-m', '--ignore-submodules=none', '--format=', '-z')
+    if (log.failed) return { failed: log }
+    const fields = (log.stdout ?? '').split('\0')
+    const removed = new Set()
+    for (let i = 0; i + 1 < fields.length; i += 1) {
+      if (fields[i].trim().startsWith(':160000 000000 ')) removed.add(fields[i + 1])
+    }
+    for (const path of removed) {
+      if (!isSafeRelativeSubdatasetPath(path) || !(await fileExists(join(root, path)))) continue
+      const tracked = await git('ls-files', '-z', '--', path)
+      const addable = await git('ls-files', '-z', '--others', '--exclude-standard', '--', path)
+      if (tracked.failed || addable.failed) return { failed: tracked.failed ? tracked : addable }
+      if (!tracked.stdout && addable.stdout) paths.push(prefix + path)
+    }
+    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+      const folder = join(root, name)
+      // A symbolic link could point at another repository: only a real folder counts as installed.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) continue
+      const inner = await this.#removedFoldersStillHere(folder, runOptions, `${prefix}${name}/`)
+      if (inner.failed) return inner
+      paths.push(...inner.paths)
+    }
+    return { paths, ran: head }
   }
 
   // From an analysis: the analysis itself without -r, so that no raw nested folder is sent, then each result folder
@@ -1844,9 +1968,38 @@ export class DataLadAdapter {
     return {
       projectPath,
       ...sync,
+      ahead: await this.#withNestedUnsent(projectPath, sync),
       ...missingContent,
       sourceAccepts
     }
+  }
+
+  // Send also sends the nested folders (push -r), so their unsent saves count too. null = could not tell, never 0.
+  // A nested folder without that remote is skipped: Send cannot send it.
+  async #withNestedUnsent(projectPath, { upstream, ahead }) {
+    if (!Number.isInteger(ahead)) {
+      return ahead
+    }
+    const remoteName = upstream.split('/')[0]
+    const nested = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root')
+    let total = ahead
+    let next = 0
+    // At most 8 at a time (Windows spawns are slow).
+    await Promise.all(Array.from({ length: Math.min(8, nested.length) }, async () => {
+      while (next < nested.length && total !== null) {
+        const { path } = nested[next++]
+        // An uninstalled nested folder is empty: git there would answer for the parent project.
+        if (!(await fileExists(join(path, '.git'))) || (await this.runner.run('git', ['-C', path, 'remote', 'get-url', remoteName])).failed) {
+          continue
+        }
+        const current = this.#firstLine((await this.runner.run('git', ['-C', path, 'branch', '--show-current'])).stdout) ?? ''
+        const base = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1]
+        const count = await this.runner.run('git', ['-C', path, 'rev-list', '--count', base ? `refs/heads/${base}` : 'HEAD', '--not', `--remotes=${remoteName}`])
+        const unsent = Number.parseInt(count.stdout, 10)
+        total = count.failed || !Number.isFinite(unsent) || total === null ? null : total + unsent
+      }
+    }))
+    return total
   }
 
   async #checkPython() {

@@ -335,14 +335,26 @@ test('Save stops when the branch changed outside the app since the window was dr
   assert.equal(git(project, 'log', '--all', '--format=%s', '--grep=Add late.tsv'), '')
 })
 
-test('a project without analyses looks as before; BIDS gets derivatives proposed', async () => {
+test('a project without analyses keeps its look and is told about them; BIDS shows the two buttons', async () => {
   await app.openProject(plain)
   assert.deepEqual(await view(), { view: null, banner: null, save: null, buttons: null })
+  await until(() => !document.getElementById('view-offer').hidden)
+  assert.match(await text('view-offer'), /keep results apart from your data/)
+  await click('#view-offer-start')
+  await until(() => document.activeElement?.id === 'new-analysis-name')
+  await click('#close-tools')
   assert.equal(await app.page.inputValue('#new-analysis-name'), 'analysis/')
   // Today's browns, unchanged.
   const [r, g, b] = await pixel('.project-strip-icon', 'borderTopColor')
   assert.ok(Math.abs(r - 186) < 3 && Math.abs(g - 172) < 3 && Math.abs(b - 148) < 3, `${r} ${g} ${b}`)
   await app.openProject(bids)
   await until(() => document.getElementById('new-analysis-name').value === 'derivatives')
-  assert.equal((await view()).view, null)
+  // Opening a folder is not something that went wrong or has to be waited for.
+  assert.doesNotMatch(await text('last-action-state'), /Wait:/)
+  await shows('raw')
+  assert.deepEqual((await view()).buttons, ['true', 'false'])
+  assert.equal(await app.page.evaluate(() => document.getElementById('view-offer').hidden), true)
+  assert.equal(await text('view-analysis-name'), 'Choose or start one')
+  await click('#view-analysis-list button[data-new]')
+  await until(() => document.activeElement?.id === 'new-analysis-name')
 })

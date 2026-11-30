@@ -178,7 +178,7 @@ test('while another project is opening, nothing is committed, sent or merged', (
   assert.match(functionBody('function readProjectPath'), /if \(state\.switching\) \{[\s\S]*?return null/)
   assert.match(functionBody('async function runWorkflowCommand'), /if \(state\.switching\) \{[\s\S]*?return null/)
   assert.match(functionBody('function updateSaveButtonState'), /gating\.disabled \|\| state\.switching/)
-  assert.match(functionBody('function drawView'), /describeView\(state\.switching \? null : state\.viewInfo\)/)
+  assert.match(functionBody('function drawView'), /describeView\(state\.switching \? null : state\.viewInfo, /)
   // The folder that is acted on changes only once the new one is open.
   assert.doesNotMatch(functionBody('async function openRecentProject'), /commandProjectPath/)
   assert.match(functionBody('async function detectProjectType'), /catch[\s\S]*commandProjectPath\.value = state\.rootProjectPath \?\? ''/)
@@ -291,4 +291,10 @@ test('starting, marking and getting raw data ask for name and email first, like 
   const guard = app.slice(app.indexOf('async function identityMissingForAnalysis'))
   assert.match(guard.slice(0, 400), /shouldBlockForIdentity\('save'[\s\S]*?refreshGitIdentity\(\)[\s\S]*?openIdentityDialog\(\)/)
   assert.equal((app.match(/await identityMissingForAnalysis\(\)/g) ?? []).length, 3)
+})
+
+test('what kind of project it is decides between buttons and the offer, and is drawn again once known', () => {
+  assert.match(functionBody('function drawView'), /describeView\([\s\S]*dataset: isDatasetProject\(\)/)
+  assert.match(functionBody('function drawView'), /elements\.viewOffer\.hidden = !view\.offer/)
+  assert.match(functionBody('async function refreshPrismInspect'), /drawView\(\)/)
 })

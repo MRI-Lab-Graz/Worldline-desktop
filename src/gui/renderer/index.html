@@ -75,12 +75,12 @@
           <div id="bids-auto-nest-help" class="lede-small">
             <p>
               <strong>On (recommended for BIDS):</strong> when you open or create a project that follows BIDS, the app
-              gives each <em>sub-…</em> folder, and the <em>rawdata</em>, <em>derivatives</em> and <em>sourcedata</em>
+              gives each <em>sub-…</em> folder, and the <em>rawdata</em> and <em>sourcedata</em>
               folders, its own nested dataset with its own history. Large data sets then stay fast, and one person's data
               can be shared or downloaded without the rest. The app saves the files already in those folders for you, so
               this adds saves to your project history. When you press Save, a new <em>sub-…</em> folder is set up this way
               first. A folder that is already saved is never changed, and a project whose subject folders are already saved
-              as ordinary folders stays that way.
+              as ordinary folders stays that way. <em>derivatives</em> is never made into a nested dataset.
             </p>
             <p>
               <strong>Off:</strong> your folders stay as they are. You can still turn a single new folder into a nested
@@ -98,6 +98,14 @@
           <p id="save-tips-help" class="lede-small">
             Short hints that explain the steps and suggest better save messages. Turn them off once you know the routine;
             the validity check and the message box stay.
+          </p>
+          <label class="power-toggle-wrap" for="command-log-toggle">
+            <input type="checkbox" id="command-log-toggle" role="switch" aria-describedby="command-log-help" />
+            Show command log (for advanced users)
+          </label>
+          <p id="command-log-help" class="lede-small">
+            A read-only list of the programs each action runs, their output and how long they took. Nothing can be typed
+            there, and nothing is saved to disk.
           </p>
         </div>
 
@@ -344,7 +352,7 @@
 
             <p class="hint-inline" id="create-project-path-hint">
               The project is created as a new folder with this name inside the location. If it looks like a BIDS
-              dataset, subject/rawdata/derivatives/sourcedata folders are automatically nested into subdatasets.
+              dataset, subject, rawdata and sourcedata folders are automatically nested into subdatasets.
             </p>
 
             <div class="row-actions">
@@ -370,6 +378,8 @@
             <ul id="view-analysis-list" class="view-analysis-list" aria-label="Analyses"></ul>
           </details>
         </div>
+        <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
+          <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">
           <div class="project-strip-identity">
             <span id="current-project-icon" class="project-strip-icon" aria-hidden="true">📁</span>
@@ -419,6 +429,11 @@
       </section>
 
       <section id="running-commands" class="card running-commands" role="status" aria-label="Running commands" hidden></section>
+
+      <details id="command-log" class="card command-log" hidden>
+        <summary>Command log</summary>
+        <pre id="command-log-output" tabindex="0" aria-label="Commands and their output"></pre>
+      </details>
 
       <section id="project-nav-group" class="onboarding-group" hidden>
         <div id="project-home">

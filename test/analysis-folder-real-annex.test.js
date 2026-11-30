@@ -920,8 +920,13 @@ for (const adjusted of [false, true]) {
     await refusedFor('createSubdataset', { relativePath: 'sub-01' })
     assert.equal((await analysisRefusal(runner, 'push', { projectPath: dir })), null)
 
-    const named = await adapter.runCommand('save', { projectPath: dir, message: 'r2', paths: ['r2.txt'] })
+    // Also a save that names other files waits until the folder is out of the project: the stricter rule wins.
+    const saveNamed = () => adapter.runCommand('save', { projectPath: dir, message: 'r2', paths: ['r2.txt'] })
+    assert.equal((await saveNamed()).userError?.code, 'REMOVED_FOLDER_STILL_HERE')
+    await rename(join(dir, 'sub-01'), join(p.root, 'sub aside'))
+    const named = await saveNamed()
     assert.equal(named.ok, true, named.userError?.message ?? named.stderr)
+    await rename(join(p.root, 'sub aside'), join(dir, 'sub-01'))
     assert.equal(git(dir, 'ls-files', 'sub-01'), '')
     const sent = await send(dir)
     assert.equal(sent.ok, true, sent.userError?.message ?? sent.stdout + sent.stderr)

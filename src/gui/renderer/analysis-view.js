@@ -31,11 +31,12 @@ export function branchRows(info) {
 // What the card, the line at the top and the Save area say. mode: the colour of the window. 'unknown' whenever it
 // is not certain: it must never look like raw data or like an analysis. rawGoes: what the Raw data button has to do
 // ('folder': open the raw data folder, 'switch': switch this folder to the raw data branch; null: already there).
-export function describeView(info) {
+// dataset: a BIDS or PRISM project, where analyses are expected (derivatives).
+export function describeView(info, { dataset = false } = {}) {
   const analyses = info?.analyses ?? []
-  // A project without any analysis looks as it always did.
-  if (!info || !(info.failed || info.kind === 'unknown' || info.inAnalysisFolder || analyses.length > 0)) {
-    return { show: false, mode: null, banner: '', saveLabel: '', choices: [], chosen: null, rawGoes: null }
+  // Any other project without an analysis looks as it always did, and is only told that it can have one (offer).
+  if (!info || !(info.failed || info.kind === 'unknown' || info.inAnalysisFolder || analyses.length > 0 || dataset)) {
+    return { show: false, mode: null, banner: '', saveLabel: '', choices: [], chosen: null, rawGoes: null, offer: Boolean(info) }
   }
   const current = displayName(info.current ?? '')
   const back = info.inAnalysisFolder ? 'folder' : info.rawBranch && info.current !== info.rawBranch ? 'switch' : null

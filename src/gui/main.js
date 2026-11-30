@@ -22,7 +22,8 @@ import { findExecVectors, findRemoteVectors, localPath, localRemotePaths } from 
 import { createTrustStore } from './trust-store.js'
 import { createTrustGate, describeTrustPrompt, folderState, isEmptyOrMissing } from './trust-gate.js'
 import { launchProjectPath } from './launch-path.js'
-import { createLatestLineThrottle, createRunRegistry } from './run-registry.js'
+import { createLatestLineThrottle, createLineBatcher, createRunRegistry } from './run-registry.js'
+import { withCommandLog } from '../datalad/command-log.js'
 import { createAppUpdateChecks, createBusyCounter, runUnlessBusy } from './update-runner.js'
 import { parseVersion, repairEnvDir } from '../datalad/validator-update.js'
 import { skipNotice } from '../datalad/tool-notices.js'
@@ -84,15 +85,19 @@ async function runWithHandle(event, runId, run, { progress = false } = {}) {
   // The throttle only ever sends the newest value, which is what a running count needs.
   const counted = progress ? createLatestLineThrottle((done) => send('command:progress', { runId, done })) : null
   const counter = progress ? createResultCounter() : null
+  const folders = progress ? createLatestLineThrottle((count) => send('command:progress', { runId, folders: count })) : null
+  const log = createLineBatcher((lines) => send('command:log', lines))
   try {
-    return await run({
+    return await withCommandLog(log.push, () => run({
       signal,
       onOutput: activity.push,
-      ...(counted ? { onData: (chunk) => counted.push(counter.push(chunk)) } : {})
-    })
+      ...(counted ? { onData: (chunk) => counted.push(counter.push(chunk)), onFolders: folders.push } : {})
+    }))
   } finally {
+    log.flush()
     activity.stop()
     counted?.stop()
+    folders?.stop()
     runRegistry.finish(runId)
   }
 }

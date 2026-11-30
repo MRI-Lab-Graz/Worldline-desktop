@@ -422,7 +422,7 @@ test('ProcessRunner overrides core.fsmonitor for git children, keeping any inher
     { env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'x' } }
   )
   // protocol.ext.allow=never: a remote named ext::<command> in a repository's config can never run a command
-  assert.deepEqual(JSON.parse(result.stdout), ['5', 'core.fsmonitor', 'false', 'core.hooksPath', 'safe.bareRepository', 'protocol.ext.allow', 'never', 'user.name'])
+  assert.deepEqual(JSON.parse(result.stdout), ['6', 'core.fsmonitor', 'false', 'core.hooksPath', 'safe.bareRepository', 'protocol.ext.allow', 'never', 'user.name'])
 })
 
 test('ProcessRunner fsmonitor override really stops a repo config from running code', async () => {

@@ -27,6 +27,11 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
     ipcRenderer.on('command:activity', listener)
     return () => ipcRenderer.removeListener('command:activity', listener)
   },
+  onCommandLog: (callback) => {
+    const listener = (_event, lines) => callback(lines)
+    ipcRenderer.on('command:log', listener)
+    return () => ipcRenderer.removeListener('command:log', listener)
+  },
   onCommandStep: (callback) => {
     const listener = (_event, payload) => callback(payload)
     ipcRenderer.on('command:step', listener)

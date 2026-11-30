@@ -151,18 +151,18 @@ test('preparing the project leaves derivatives/ out', async () => {
   assert.deepEqual(await adapter.findUnnestedBidsCandidates(r.dir), ['sub-01'])
   assert.deepEqual(await adapter.findUnnestedBidsCandidates(r.dir, { onlyNew: true }), ['sub-01'])
   r.git('checkout', '-q', 'analysis/a')
-  assert.deepEqual((await adapter.findUnnestedBidsCandidates(r.dir)).sort(), ['derivatives', 'sub-01'])
+  assert.deepEqual(await adapter.findUnnestedBidsCandidates(r.dir), ['sub-01'])
 })
 
 for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS or PRISM file', { marker: null }]]) {
-  test(`with ${what}, derivatives/ is saved and nested as before`, async () => {
+  test(`with ${what}, derivatives/ is saved as before, and still never offered for nesting`, async () => {
     const r = await project(options)
     await put(r.dir, 'derivatives/r.txt')
     await r.passes('save')
     await r.passes('run', { outputs: ['derivatives/x.txt'] })
     await r.passes('createSubdataset', { relativePath: 'derivatives' })
     await r.passes('nestSubdataset', { relativePath: 'derivatives' })
-    assert.deepEqual(await new DataLadAdapter({ runner }).findUnnestedBidsCandidates(r.dir), ['derivatives'])
+    assert.deepEqual(await new DataLadAdapter({ runner }).findUnnestedBidsCandidates(r.dir), [])
   })
 }
 

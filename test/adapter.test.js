@@ -1434,7 +1434,7 @@ test('inspectBidsCandidate reports medium confidence from folder-name heuristics
 
   assert.equal(result.confidence, 'medium')
   assert.equal(result.bidsLikely, true)
-  assert.deepEqual(new Set(result.candidateSubpaths), new Set(['sub-02', 'rawdata', 'derivatives', 'sourcedata']))
+  assert.deepEqual(new Set(result.candidateSubpaths), new Set(['sub-02', 'rawdata', 'sourcedata']))
 })
 
 test('inspectBidsCandidate returns bidsLikely=false for a nonexistent folder without throwing', async () => {
@@ -1500,7 +1500,7 @@ test('findUnnestedBidsCandidates returns un-registered sub-*/rawdata/derivatives
   const adapter = new DataLadAdapter({ runner: new FakeRunner() })
   const candidates = await adapter.findUnnestedBidsCandidates(root)
 
-  assert.deepEqual(new Set(candidates), new Set(['sub-02', 'rawdata', 'derivatives', 'sourcedata']))
+  assert.deepEqual(new Set(candidates), new Set(['sub-02', 'rawdata', 'sourcedata']))
 })
 
 test('findUnnestedBidsCandidates returns an empty array once everything is nested', async () => {

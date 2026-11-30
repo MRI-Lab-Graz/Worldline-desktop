@@ -20,6 +20,7 @@ import { openNeuroRepoAddress } from './openneuro-url.js'
 import { deleteRefusedNote, describeDeletionRisk, describeFolderSize, projectNameMatches, withoutProject } from './delete-project-view.js'
 import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
+import { appendLog } from './command-log.js'
 import { describeUpdates } from './update-notice.js'
 import { setupBadge } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
@@ -43,7 +44,10 @@ import {
   cancelledResult,
   createRunId,
   formatActivityLine,
+  createCalmText,
+  describeActivity,
   formatDurationLine,
+  formatFolderProgress,
   formatProgress,
   parseNestProgress,
   renderRunningRows,
@@ -180,6 +184,9 @@ const elements = {
   saveValidityRecheck: document.getElementById('save-validity-recheck'),
   messageNudge: document.getElementById('message-nudge'),
   saveTipsToggle: document.getElementById('save-tips-toggle'),
+  commandLogToggle: document.getElementById('command-log-toggle'),
+  commandLog: document.getElementById('command-log'),
+  commandLogOutput: document.getElementById('command-log-output'),
   sourceAcceptsSelect: document.getElementById('source-accepts-select'),
   sourceAcceptsProject: document.getElementById('source-accepts-project'),
   sourceAcceptsReason: document.getElementById('source-accepts-reason'),
@@ -234,6 +241,8 @@ const elements = {
   getRawDataButton: document.getElementById('get-raw-data'),
   viewBanner: document.getElementById('view-banner'),
   viewSwitch: document.getElementById('view-switch'),
+  viewOffer: document.getElementById('view-offer'),
+  viewOfferStart: document.getElementById('view-offer-start'),
   viewRaw: document.getElementById('view-raw'),
   viewAnalysis: document.getElementById('view-analysis'),
   viewAnalysisButton: document.getElementById('view-analysis-button'),
@@ -396,6 +405,7 @@ api.getAppVersion().then((version) => {
 })
 initBidsAutoNestToggle()
 initSaveTipsToggle()
+initCommandLog()
 document.documentElement.style.setProperty('--logo-turn', `${quarterTurn()}deg`)
 
 wireFolderPicker(elements.pickProjectPathButton, elements.projectPath, {
@@ -788,7 +798,7 @@ function updateCreateProjectSourceMode() {
   elements.createProjectPathHint.textContent = isRemote
     ? 'The dataset is copied into a new folder with this name inside the location.'
     : 'The project is created as a new folder with this name inside the location. If it looks like a BIDS ' +
-      'dataset, subject/rawdata/derivatives/sourcedata folders are automatically nested into subdatasets.'
+      'dataset, subject, rawdata and sourcedata folders are automatically nested into subdatasets.'
 }
 
 elements.createSourceNewRadio.addEventListener('change', updateCreateProjectSourceMode)
@@ -1430,7 +1440,7 @@ elements.publishProjectButton.addEventListener('click', async () => {
   const result = await runWorkflowCommand('push', { projectPath, remoteName }, elements.publishProjectButton)
   // A failed send keeps its own error line; the server-folder note would hide it.
   if (prepNote && result?.ok === true) setLastActionState(prepNote.text, prepNote.tone)
-  if (result?.notSent) setLastActionState(notSentText(result.notSent), 'warning') // matters more than the note
+  if (result?.notSent) setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning') // matters more than the note
   if (isSourceRefusal('push', result)) {
     // Learn from the refusal (wording only): a network problem or a stop never gets here.
     try {
@@ -1680,12 +1690,19 @@ function renderAnalysisList() {
   proposeAnalysisName()
 }
 
+// A function, not a const: the first draw runs while this module is still loading.
+function isDatasetProject() {
+  return Boolean(state.rootProjectIsBids || state.rootProjectPrism)
+}
+
 // Never over a name somebody typed.
 function proposeAnalysisName() {
   if (['', 'analysis/', 'derivatives'].includes(elements.newAnalysisName.value.trim())) {
-    elements.newAnalysisName.value = proposedName(state.analysis, state.rootProjectIsBids || Boolean(state.rootProjectPrism))
+    elements.newAnalysisName.value = proposedName(state.analysis, isDatasetProject())
   }
 }
+
+const hasAnalyses = () => (state.analysis?.analyses?.length ?? 0) > 0
 
 // The two buttons, the colour of the window, the line at the top and the one by the Save button. Branch names are
 // untrusted: text only.
@@ -1695,7 +1712,7 @@ function renderView(info) {
 }
 
 function drawView() {
-  const view = describeView(state.switching ? null : state.viewInfo)
+  const view = describeView(state.switching ? null : state.viewInfo, { dataset: isDatasetProject() })
   state.view = view
   if (view.show) {
     document.body.dataset.view = view.mode
@@ -1704,6 +1721,7 @@ function drawView() {
     elements.viewAnalysis.open = false
   }
   elements.viewBanner.hidden = elements.viewSwitch.hidden = elements.saveView.hidden = !view.show
+  elements.viewOffer.hidden = !view.offer
   elements.viewBanner.textContent = view.banner
   elements.saveView.textContent = view.saveLabel
   // On another branch of the raw data folder a click still goes somewhere, so it is not "here".
@@ -1802,6 +1820,12 @@ elements.viewRaw.addEventListener('click', () => changeView(async () => {
   elements.viewRaw.focus()
 }))
 
+const nameNewAnalysis = () => {
+  showTools('project-setup-zone')
+  elements.newAnalysisName.focus()
+}
+elements.viewOfferStart.addEventListener('click', nameNewAnalysis)
+
 elements.viewAnalysisList.addEventListener('click', (event) => {
   const button = event.target.closest('button')
   if (!button) return
@@ -1812,8 +1836,7 @@ elements.viewAnalysisList.addEventListener('click', (event) => {
     // Analyses are started and opened from the raw data folder.
     if (state.analysis?.inAnalysisFolder && !(await openRawFolder())) return
     if (branch === undefined) {
-      showTools('project-setup-zone')
-      elements.newAnalysisName.focus()
+      nameNewAnalysis()
       return
     }
     await openAnalysisBranch(branch, null)
@@ -3019,18 +3042,30 @@ function renderRunningCommands() {
   elements.runningCommands.innerHTML = renderRunningRows(runs)
 }
 
-function trackRun(runId, label, total = null) {
-  state.activeRuns.set(runId, { runId, label, line: '', stopping: false, total, progress: '' })
+function showRunLine(run, line) {
+  run.line = line
+  const span = elements.runningCommands.querySelector(`[data-run-row="${CSS.escape(run.runId)}"] .running-line`)
+  if (span) {
+    span.textContent = line
+  }
+}
+
+// own: the person's own program (Run & record), whose output is shown as it is.
+function trackRun(runId, label, total = null, own = false) {
+  const run = { runId, label, line: '', stopping: false, total, progress: '', own }
+  run.calm = createCalmText((line) => showRunLine(run, line))
+  state.activeRuns.set(runId, run)
   renderRunningCommands()
 }
 
 function untrackRun(runId) {
+  state.activeRuns.get(runId)?.calm.stop()
   state.activeRuns.delete(runId)
   renderRunningCommands()
 }
 
-// Activity arrives several times a second: update just the text node so the
-// Cancel button keeps focus instead of being re-rendered under the user.
+// Activity arrives several times a second: plain words, held long enough to read.
+// Only the text node is updated, so the Cancel button keeps focus instead of being re-rendered under the user.
 api.onCommandActivity(({ runId, line }) => {
   const nested = parseNestProgress(line)
   if (nested && !elements.globalBusyOverlay.hidden) {
@@ -3040,10 +3075,13 @@ api.onCommandActivity(({ runId, line }) => {
   if (!run) {
     return
   }
-  run.line = formatActivityLine(line)
-  const span = elements.runningCommands.querySelector(`[data-run-row="${CSS.escape(runId)}"] .running-line`)
-  if (span) {
-    span.textContent = run.line
+  if (run.own) {
+    showRunLine(run, formatActivityLine(line))
+    return
+  }
+  const words = describeActivity(formatActivityLine(line))
+  if (words) {
+    run.calm.push(words)
   }
 })
 
@@ -3053,12 +3091,18 @@ api.onCommandStep(({ runId, step }) => {
   elements.saveProjectButton.textContent = step === 'checking' ? 'Checking your data…' : state.saveStep.saving
 })
 
-api.onCommandProgress(({ runId, done }) => {
+// A send reports folders as well as files; both are shown.
+api.onCommandProgress(({ runId, done, folders }) => {
   const run = state.activeRuns.get(runId)
   if (!run) {
     return
   }
-  run.progress = formatProgress(done, run.total)
+  if (folders) {
+    run.folderProgress = formatFolderProgress(folders.done, folders.total)
+  } else {
+    run.fileProgress = formatProgress(done, run.total)
+  }
+  run.progress = [run.folderProgress, run.fileProgress].filter(Boolean).join(' · ')
   const span = elements.runningCommands.querySelector(`[data-run-row="${CSS.escape(runId)}"] .running-progress`)
   if (span) {
     span.textContent = run.progress
@@ -3126,7 +3170,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
   state.pendingCommands.add(commandName)
   syncDisconnectGating()
   const runId = createRunId()
-  trackRun(runId, actionLabel(commandName), progressTotal)
+  trackRun(runId, actionLabel(commandName), progressTotal, commandName === 'run')
   const pathCount = Array.isArray(request.paths) ? request.paths.length : 0
   if (commandName === 'save' && button === elements.saveProjectButton) {
     state.saveStep = { runId, saving: pathCount > BUSY_LABEL_FILE_COUNT_THRESHOLD ? `Saving ${pathCount} files…` : 'Saving…' }
@@ -3177,7 +3221,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     }
 
     if (result.notSent) {
-      setLastActionState(notSentText(result.notSent), 'warning')
+      setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning')
     } else if (result.ok) {
       setLastActionState(
         result.warnings?.length
@@ -4161,7 +4205,8 @@ const CHANGED_FILES_RENDER_LIMIT = 300
 const TM_RESTORE_FILES_RENDER_LIMIT = 100
 
 function renderChangedFilesSelection() {
-  resetDiffsOnProjectChange(readProjectPath())
+  // Not readProjectPath(): drawing a list is not an action, and says nothing to the person.
+  resetDiffsOnProjectChange(elements.commandProjectPath.value.trim() || null)
   const files = state.workingTreeSnapshot?.files ?? []
   if (files.length === 0) {
     elements.changedFilesOutput.textContent = 'No changed files detected.'
@@ -4529,7 +4574,7 @@ function buildWorkflowStatusLine(result) {
   }
 
   if (result.commandName === 'push') {
-    if (result.notSent) return notSentText(result.notSent)
+    if (result.notSent) return notSentText(result.notSent, { hasAnalyses: hasAnalyses() })
     return 'Send my saves finished.'
   }
 
@@ -4742,6 +4787,7 @@ async function refreshPrismInspect(projectPath) {
   }
   elements.currentProjectPrismBadge.hidden = state.rootProjectPrism?.kind !== 'prism'
   proposeAnalysisName()
+  drawView() // PRISM is known only now
   updateSaveButtonState()
 }
 
@@ -5597,6 +5643,33 @@ function initSaveTipsToggle() {
   })
 }
 
+// Read-only. Lines are collected either way, so turning it on after a slow Save still shows what happened.
+function initCommandLog() {
+  const KEY = 'worldlineDesktop.commandLog'
+  const { commandLog, commandLogToggle: toggle, commandLogOutput } = elements
+  try {
+    toggle.checked = localStorage.getItem(KEY) === '1'
+  } catch {}
+  const apply = () => {
+    commandLog.hidden = !toggle.checked
+  }
+  apply()
+  toggle.addEventListener('change', () => {
+    apply()
+    commandLog.open = toggle.checked
+    try {
+      localStorage.setItem(KEY, toggle.checked ? '1' : '0')
+    } catch {}
+  })
+  const kept = []
+  api.onCommandLog((lines) => {
+    // Follow the newest line, unless the person scrolled up to read.
+    const atEnd = commandLogOutput.scrollHeight - commandLogOutput.scrollTop - commandLogOutput.clientHeight < 40
+    commandLogOutput.textContent = appendLog(kept, lines)
+    if (atEnd) commandLogOutput.scrollTop = commandLogOutput.scrollHeight
+  })
+}
+
 function initBidsAutoNestToggle() {
   elements.bidsAutoNestToggle.checked = isBidsAutoNestEnabled()
   elements.bidsAutoNestToggle.addEventListener('change', () => {
@@ -5750,7 +5823,7 @@ function renderFileTreeNodes(children, expandAll, depth) {
         // whether it's registered in state.datasets, not its gitStatus.
         const isRegisteredSubdataset = (state.datasets ?? []).some((dataset) => dataset.relativePath === node.name)
         const convertButton =
-          depth === 0 && !isRegisteredSubdataset && !node.saved
+          depth === 0 && !isRegisteredSubdataset && !node.saved && node.name.toLowerCase() !== 'derivatives'
             ? `<button type="button" class="button button-ghost button-mini" data-convert-subdataset-path="${escapeHtml(node.name)}">Convert to subdataset</button>`
             : ''
         return (

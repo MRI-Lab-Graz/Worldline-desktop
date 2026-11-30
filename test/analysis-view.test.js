@@ -172,3 +172,19 @@ test('the open branch that is not the raw data has its switch off, with the reas
   assert.equal(row(branchRows(info({ current: 'idea', kind: 'other', rawBranch: null })), 'idea').switchNote,
     'To change this, switch to another branch first.')
 })
+
+const none = (extra = {}) => info({ current: 'main', kind: 'raw', rawBranch: null, analyses: [], branches: [{ name: 'main', kind: 'other' }], ...extra })
+
+test('a BIDS or PRISM project always shows the two buttons, also before there is an analysis', () => {
+  const view = describeView(none(), { dataset: true })
+  assert.deepEqual([view.show, view.mode, view.banner, view.choices, view.rawGoes], [true, 'raw', 'You are working on raw data', [], null])
+  assert.ok(!view.offer)
+  assert.equal(describeView(null, { dataset: true }).show, false) // no repository: nothing to tell apart
+})
+
+test('any other project is told about analyses without changing its look', () => {
+  const view = describeView(none())
+  assert.deepEqual([view.show, view.offer], [false, true])
+  assert.ok(!describeView(null).offer)
+  assert.ok(!describeView(info()).offer) // has one already
+})

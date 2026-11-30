@@ -23,5 +23,13 @@ test('many folders: plural, five names and a count of the rest', () => {
 
 test('every place that reported "not everything" shows this text instead', () => {
   assert.doesNotMatch(app, /Sent, but not everything/)
-  assert.equal(app.match(/notSentText\(result\.notSent\)/g)?.length, 3)
+  assert.equal(app.match(/notSentText\(result\.notSent, { hasAnalyses: hasAnalyses\(\) }\)/g)?.length, 3)
+})
+
+test('with analyses, derivatives is not a server problem: it does not belong in the raw data', () => {
+  assert.equal(notSentText(['derivatives'], { hasAnalyses: true }), 'Not sent: derivatives. It does not belong in the raw data. Everything else was sent.')
+  assert.equal(notSentText(['derivatives/fmriprep', 'derivatives'], { hasAnalyses: true }), 'Not sent: derivatives/fmriprep, derivatives. They do not belong in the raw data. Everything else was sent.')
+  // Anything else among them still needs a place on the server.
+  assert.match(notSentText(['derivatives', 'sub-01'], { hasAnalyses: true }), /server has no place for them/)
+  assert.match(notSentText(['derivatives']), /server has no place for it/)
 })

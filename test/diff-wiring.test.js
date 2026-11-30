@@ -107,7 +107,7 @@ test('open diffs belong to one project and are never revived or mixed up by a sl
   const refresh = fnBody('async function refreshOpenDiffs')
   assert.match(refresh, /resetDiffsOnProjectChange\(projectPath\)/)
   // ... and before the list is rebuilt, so another project's cached diff is never drawn as open
-  assert.match(fnBody('function renderChangedFilesSelection'), /resetDiffsOnProjectChange\(readProjectPath\(\)\)/)
+  assert.match(fnBody('function renderChangedFilesSelection'), /resetDiffsOnProjectChange\(elements\.commandProjectPath\.value\.trim\(\) \|\| null\)/)
   const reset = fnBody('function resetDiffsOnProjectChange')
   assert.match(reset, /state\.openDiffsProject === projectPath/)
   assert.match(reset, /state\.openDiffs\.clear\(\)/)

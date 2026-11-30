@@ -169,3 +169,9 @@ test('SECURITY.md lists the update network requests, and the code uses those hos
   assert.match(upd, /--exclude-newer/)
   assert.match(upd, /https:\/\/pypi\.org\/simple/)
 })
+
+test('SECURITY.md describes raw data and analyses, including what is not covered', () => {
+  for (const topic of [/\*\*Raw data and analyses\*\*/, /\.worldline-analysis\.json/, /worldline\.rawfolder/, /outside (the app|Worldline)/, /not (locked|write-protected) on disk/, /log\.showSignature/]) {
+    assert.match(doc, topic)
+  }
+})

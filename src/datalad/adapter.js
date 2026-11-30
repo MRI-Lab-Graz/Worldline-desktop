@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
@@ -699,6 +700,11 @@ export class DataLadAdapter {
       }
     }
     const commandSpec = this.#buildCommand(commandName, request, saveScope)
+    // Also heals a project saved before this check existed. If it cannot be healed, nothing is sent.
+    if (commandName === 'push' || commandName === 'pushTags') {
+      const repaired = await this.#recordNestedVersions(request.projectPath, runOptions)
+      if (repaired.failed) return buildCommandResult(commandName, repaired.failed, mapCommandError(commandName, repaired.failed))
+    }
     const raw = commandName === 'push'
       ? await this.#send(request, commandSpec, runOptions)
       : await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions })
@@ -712,6 +718,10 @@ export class DataLadAdapter {
     const warnings = this.#extractCommandWarnings(commandName, result)
 
     if (!result.failed) {
+      if (commandName === 'save' || commandName === 'run') {
+        const repaired = await this.#recordNestedVersions(request.projectPath, runOptions)
+        if (repaired.failed) return buildCommandResult(commandName, repaired.failed, mapCommandError(commandName, repaired.failed))
+      }
       if (commandName === 'merge' || commandName === 'finishMerge') {
         warnings.push(...(await this.syncSubdatasets(request.projectPath)))
       }
@@ -738,6 +748,100 @@ export class DataLadAdapter {
     }
 
     return buildCommandResult(commandName, result, mapCommandError(commandName, result), warnings)
+  }
+
+  // Adjusted branches (Windows): git-annex copies a save to the branch underneath but can leave out a new version of a
+  // nested folder that sits inside a plain folder (code/x). The signature: HEAD is git-annex's own commit on top of
+  // main, and differs from main in a 160000 entry. Rewrite main (and the adjustment above it) to hold HEAD's versions,
+  // deepest folder first; a folder whose main moved is recorded in its parent. Returns { moved: new main } or { failed }.
+  // ponytail: a hand-made commit not yet synced does not show the signature, so it is not healed.
+  async #recordNestedVersions(root, runOptions, depth = 0) {
+    if (depth > MAX_SUBDATASET_DEPTH) return {}
+    const git = (args, options) => this.runner.run('git', ['-C', root, ...args], { ...runOptions, ...options })
+    const moved = new Map()
+    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+      const folder = join(root, name)
+      // A symbolic link could point at another repository: only a real folder counts as installed.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      const inner = await this.#recordNestedVersions(folder, runOptions, depth + 1)
+      if (inner.failed) return inner
+      if (inner.moved) moved.set(name, inner.moved)
+    }
+    const current = await git(['symbolic-ref', '-q', '--short', 'HEAD'])
+    if (current.cancelled) return { failed: current }
+    if (current.failed) return {} // detached or not yet saved: nothing adjusted
+    const branch = current.stdout.trim()
+    const base = ADJUSTED_BRANCH_PATTERN.exec(branch)?.[1] ?? null
+    const updates = new Map()
+    let oldMain = null
+    if (base) {
+      const [commit, main, basis] = [await git(['cat-file', 'commit', 'HEAD']), await git(['rev-parse', `refs/heads/${base}`]), await git(['rev-parse', `refs/basis/${branch}`])]
+      for (const step of [commit, main, basis]) if (step.failed) return step.cancelled ? { failed: step } : {}
+      oldMain = main.stdout.trim()
+      const [headers, ...message] = commit.stdout.split('\n\n')
+      const parents = headers.split('\n').filter((line) => line.startsWith('parent '))
+      if (message.join('\n\n').trim() === 'git-annex adjusted branch' && parents.length === 1 &&
+        parents[0] === `parent ${oldMain}` && basis.stdout.trim() === oldMain) {
+        const diff = await git(['diff-tree', '-r', '-z', '--no-renames', '--ignore-submodules=none', oldMain, 'HEAD'])
+        if (diff.failed) return { failed: diff }
+        const fields = diff.stdout.split('\0')
+        for (let i = 0; i + 1 < fields.length; i += 2) {
+          const [, newMode, , newId] = fields[i].split(' ')
+          if (newMode === '160000' && isSafeRelativeSubdatasetPath(fields[i + 1])) updates.set(fields[i + 1], newId)
+        }
+      }
+    }
+    for (const [name, id] of moved) updates.set(name, id)
+    if (updates.size === 0) return {}
+
+    // A tree is built in a scratch index, so the project's own index and files stay as they are.
+    const index = join(tmpdir(), `dlad-index-${randomUUID()}`)
+    const tree = async (from) => {
+      for (const args of [['read-tree', from], ...[...updates].map(([path, id]) => ['update-index', '--add', '--cacheinfo', `160000,${id},${path}`]), ['write-tree']]) {
+        const step = await git(args, { env: { GIT_INDEX_FILE: index } })
+        if (step.failed) return { failed: step }
+        if (args[0] === 'write-tree') return { id: step.stdout.trim() }
+      }
+    }
+    const commit = async (treeId, parent, message) => {
+      const made = await git(['commit-tree', treeId, '-p', parent, '-m', message])
+      return made.failed ? { failed: made } : { id: made.stdout.trim() }
+    }
+    const refs = []
+    try {
+      const head = await git(['rev-parse', 'HEAD'])
+      if (head.failed) return { failed: head }
+      let newMain
+      if (base) {
+        const baseTree = await tree(oldMain)
+        if (baseTree.failed) return baseTree
+        newMain = await commit(baseTree.id, oldMain, 'Record the versions of nested datasets')
+        if (newMain.failed) return newMain
+        const adjustedTree = await tree('HEAD')
+        if (adjustedTree.failed) return adjustedTree
+        const adjusted = await commit(adjustedTree.id, newMain.id, 'git-annex adjusted branch')
+        if (adjusted.failed) return adjusted
+        refs.push([`refs/heads/${base}`, newMain.id], [`refs/basis/${branch}`, newMain.id], [`refs/heads/${branch}`, adjusted.id])
+      } else {
+        const headTree = await tree('HEAD')
+        if (headTree.failed) return headTree
+        newMain = await commit(headTree.id, head.stdout.trim(), 'Record the versions of nested datasets')
+        if (newMain.failed) return newMain
+        refs.push([`refs/heads/${branch}`, newMain.id])
+      }
+      for (const [ref, id] of refs) {
+        const set = await git(['update-ref', ref, id])
+        if (set.failed) return { failed: set }
+      }
+      // The index must follow HEAD, or the project would look as if the new versions were staged.
+      for (const [path, id] of updates) {
+        const staged = await git(['update-index', '--add', '--cacheinfo', `160000,${id},${path}`])
+        if (staged.failed) return { failed: staged }
+      }
+      return { moved: newMain.id }
+    } finally {
+      await rm(index, { force: true })
+    }
   }
 
   // A full send visits every nested folder, about a second each. When few have something new, send just those (each

@@ -11,6 +11,7 @@ import { analysisFolderName, createAnalysisFolder, getNewRawData, planAnalysisFo
 import { analysisInfo, analysisRefusal, startAnalysis } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 import { findExecVectors } from '../src/gui/folder-trust.js'
+import { onlyAdjusted, settle } from './helpers-adjusted.js'
 
 const config = join(mkdtempSync(join(tmpdir(), 'dlad-folder-config-')), 'gitconfig')
 writeFileSync(config, '[user]\n\tname = Ana\n\temail = ana@example.org\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n')
@@ -18,6 +19,7 @@ process.env.GIT_CONFIG_GLOBAL = config
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }
 const skip = !(has('datalad', ['--version']) && has('git', ['annex', 'version'])) && 'git-annex and datalad are needed'
+const noPlain = !skip && onlyAdjusted() && 'git-annex has no plain branches here'
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const datalad = (cwd, ...args) => execFileSync('datalad', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' })
 const runner = new ProcessRunner()
@@ -88,11 +90,12 @@ const missing = async (path) => assert.equal(await readdir(path).catch((error) =
 async function behavesAsAnalysis(dir) {
   const info = await analysisInfo(runner, dir)
   assert.deepEqual([info.kind, info.current, info.rawBranch], ['analysis', 'analysis/a', 'main'])
-  assert.equal(git(dir, 'status', '--porcelain'), '')
+  // Not `git status`: on an adjusted branch a nested folder always shows there.
+  assert.deepEqual((await adapter.getWorkingTreeStatus(dir)).files, [])
   await put(dir, 'result.txt')
   const saved = await adapter.runCommand('save', { projectPath: dir, message: 'a result' })
   assert.equal(saved.ok, true, saved.stderr)
-  assert.equal(git(dir, 'status', '--porcelain'), '')
+  assert.deepEqual((await adapter.getWorkingTreeStatus(dir)).files, [])
   await appendFile(join(dir, 'participants.tsv'), 'edited\n')
   assert.equal((await analysisRefusal(runner, 'save', { projectPath: dir, message: 'x' }))?.code, 'RAW_IS_READ_ONLY')
   git(dir, 'checkout', '-q', '--', 'participants.tsv')
@@ -129,7 +132,8 @@ test('opening from a server project: raw folder untouched, subjects installed, p
   assert.equal(branchOf(sub), 'main')
   assert.equal(tipOf(sub), git(dir, 'rev-parse', 'refs/heads/analysis/a:sub-01'))
   assert.ok(git(sub, 'config', 'annex.uuid'))
-  assert.match(git(dir, 'submodule', 'status'), /^ ?[0-9a-f]{40} sub-01/)
+  // "+" on an adjusted branch: git-annex's own commit lies above the recorded one.
+  assert.match(git(dir, 'submodule', 'status'), noPlain ? /^\+[0-9a-f]{40} sub-01/ : /^ ?[0-9a-f]{40} sub-01/)
   assert.equal(git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD'), 'refs/remotes/origin/main')
   assert.equal(git(dir, 'config', 'worldline.rawbranch'), 'main')
   assert.equal(git(dir, 'config', 'worldline.rawfolder'), p.raw)
@@ -481,6 +485,7 @@ test('a recorded version that only an adjusted branch reaches does not stop crea
   adjust(p.sub)
   git(p.raw, 'add', 'sub-01')
   git(p.raw, 'commit', '-qm', 'records the adjusted commit')
+  settle(p.raw)
   git(p.raw, 'branch', '-q', '-f', 'analysis/a', git(p.raw, 'commit-tree', '-p', 'main', '-m', 'mark', git(p.raw, 'merge-tree', '--write-tree', `--merge-base=main~1`, 'main', 'analysis/a')))
   const recorded = git(p.raw, 'rev-parse', 'main:sub-01')
   assert.equal(git(p.sub, 'branch', '--contains', recorded, '--format=%(refname:short)'), 'adjusted/main(unlocked)')
@@ -552,7 +557,7 @@ async function arrived(dir, subject = 'sub-02') {
 for (const adjusted of [false, true]) {
   const how = adjusted ? 'on adjusted branches' : 'on plain branches'
   for (const server of [true, false]) {
-    test(`new raw data arrives ${how}, ${server ? 'from the server' : 'from the raw data folder'}`, { skip }, async () => {
+    test(`new raw data arrives ${how}, ${server ? 'from the server' : 'from the raw data folder'}`, { skip: skip || (!adjusted && noPlain) }, async () => {
       const p = await rawProject({ server })
       const dir = await working(p, { adjusted })
       await moreRaw(p)
@@ -582,7 +587,7 @@ for (const adjusted of [false, true]) {
   }
 
   for (const keep of ['theirs', 'abort']) {
-    test(`a result that collides with new raw data is a merge to ${keep === 'abort' ? 'cancel' : 'finish'}, ${how}`, { skip }, async () => {
+    test(`a result that collides with new raw data is a merge to ${keep === 'abort' ? 'cancel' : 'finish'}, ${how}`, { skip: skip || (!adjusted && noPlain) }, async () => {
       const p = await rawProject()
       const dir = await working(p, { adjusted })
       await put(dir, 'new.txt', 'my own\n')
@@ -895,11 +900,12 @@ async function removeSubject(p, path = 'sub-01', repo = p.raw) {
   git(repo, 'config', '-f', '.gitmodules', '--remove-section', `submodule.${path}`)
   git(repo, 'add', '.gitmodules')
   git(repo, 'commit', '-qm', `without ${path}`)
+  settle(repo)
 }
 
 for (const adjusted of [false, true]) {
   const how = adjusted ? 'on adjusted branches' : 'on plain branches'
-  test(`a subject taken out of the raw data is never saved or sent, ${how}`, { skip }, async () => {
+  test(`a subject taken out of the raw data is never saved or sent, ${how}`, { skip: skip || (!adjusted && noPlain) }, async () => {
     const p = await rawProject()
     const dir = await working(p, { adjusted })
     await removeSubject(p)
@@ -978,7 +984,7 @@ test('a folder taken out of a subject is named too', { skip }, async () => {
 test('a subject on no branch is moved without touching its own nested folders', { skip }, async () => {
   const p = await rawProject()
   const dir = await working(p)
-  git(join(dir, 'sub-01'), 'checkout', '-q', '--detach')
+  git(join(dir, 'sub-01'), 'checkout', '-q', '--detach', recordedIn(dir, 'sub-01'))
   await moreRaw(p)
   const calls = []
   class Spy extends ProcessRunner {

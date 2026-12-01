@@ -3,11 +3,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { access, appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 import { LABEL_FILE, analysisRefusal, rawViolations, setAnalysisMark, startAnalysis } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
+import { onlyAdjusted } from './helpers-adjusted.js'
+
+// A CI machine has no git identity, and calls its first branch "master".
+const config = join(mkdtempSync(join(tmpdir(), 'dlad-ro-config-')), 'gitconfig')
+writeFileSync(config, '[user]\n\tname = Ana\n\temail = ana@example.org\n[init]\n\tdefaultBranch = main\n')
+process.env.GIT_CONFIG_GLOBAL = config
 
 const runner = new ProcessRunner()
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }
@@ -447,7 +454,9 @@ for (const adjusted of [false, true]) {
     return r
   }
 
-  test(`${name}: an untouched analysis has no violations, and new results are saved`, { skip: noDatalad }, async () => {
+  const impossible = noDatalad || (!adjusted && onlyAdjusted() && 'git-annex has no plain branches here')
+
+  test(`${name}: an untouched analysis has no violations, and new results are saved`, { skip: impossible }, async () => {
     const r = await opened()
     assert.deepEqual(await r.violations(), [])
     await put(r.dir, 'results.txt')
@@ -458,7 +467,7 @@ for (const adjusted of [false, true]) {
     assert.deepEqual(await r.violations(), [])
   })
 
-  test(`${name}: raw files and subject folders are read-only`, { skip: noDatalad }, async () => {
+  test(`${name}: raw files and subject folders are read-only`, { skip: impossible }, async () => {
     const r = await opened()
     await put(r.dir, 'sub-01/result.txt')
     await r.refused('save', { message: 'x' }, 'sub-01')
@@ -474,7 +483,7 @@ for (const adjusted of [false, true]) {
     await r.refused('save', { message: 'x' }, 'big.dat')
   })
 
-  test(`${name}: a save made by hand inside a subject folder is reported`, { skip: noDatalad }, async () => {
+  test(`${name}: a save made by hand inside a subject folder is reported`, { skip: impossible }, async () => {
     const r = await opened()
     const sub = sh(join(r.dir, 'sub-01'))
     await put(r.dir, 'sub-01/result.txt', 'r\n')
@@ -484,7 +493,7 @@ for (const adjusted of [false, true]) {
     assert.deepEqual(await r.violations(), ['sub-01'])
   })
 
-  test(`${name}: a raw change committed by hand is reported`, { skip: noDatalad }, async () => {
+  test(`${name}: a raw change committed by hand is reported`, { skip: impossible }, async () => {
     const r = await opened()
     await put(r.dir, 'participants.tsv', 'changed\n')
     r.git('commit', '-qm', 'by hand', '--', 'participants.tsv')

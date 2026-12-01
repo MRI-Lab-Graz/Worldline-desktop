@@ -517,6 +517,11 @@ test('ProcessRunner blanks datalad.clone.reckless for every child', async () => 
 })
 
 test("a cloned dataset's committed reckless setting does not loosen its subdatasets' permissions", { skip: (!hasDatalad || process.platform === 'win32') && 'needs datalad on POSIX' }, async () => {
+  // A CI machine has no git identity.
+  for (const who of ['AUTHOR', 'COMMITTER']) {
+    process.env[`GIT_${who}_NAME`] = 'Ana'
+    process.env[`GIT_${who}_EMAIL`] = 'ana@example.org'
+  }
   const dir = await mkdtemp(join(tmpdir(), 'reckless-'))
   const src = join(dir, 'src')
   execFileSync('datalad', ['create', src], { stdio: 'ignore' })

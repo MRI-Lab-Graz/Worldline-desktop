@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 import { analysisRefusal, rawViolations, startAnalysis } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
+import { settle } from './helpers-adjusted.js'
 
 const config = join(mkdtempSync(join(tmpdir(), 'dlad-send-config-')), 'gitconfig')
 writeFileSync(config, '[user]\n\tname = Ana\n\temail = ana@example.org\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n')
@@ -37,6 +38,7 @@ async function commit(dir, name, text) {
   await put(dir, name, text)
   git(dir, 'add', '--', name)
   git(dir, 'commit', '-qm', name)
+  settle(dir)
 }
 
 // Everything on a server repository except git-annex's own records.
@@ -276,11 +278,13 @@ test('from BIDS raw data: nothing new or changed under derivatives/ is sent, del
   assert.equal(nothingNew.ok, true, JSON.stringify(nothingNew.userError))
   git(p.raw, 'rm', '-q', 'derivatives/other.txt')
   git(p.raw, 'commit', '-qm', 'delete')
+  settle(p.raw)
   const deletion = await p.send(p.raw)
   assert.equal(deletion.ok, true, JSON.stringify(deletion.userError))
   const before = refs(p.server)
   git(p.raw, 'mv', 'participants.tsv', 'derivatives/participants.tsv')
   git(p.raw, 'commit', '-qm', 'moved')
+  settle(p.raw)
   git(p.raw, 'tag', '-a', '-m', 'v', 'v1')
   p.runner.pushes.length = 0
   await refused(p, await p.send(p.raw), 'DERIVATIVES_IN_RAW')

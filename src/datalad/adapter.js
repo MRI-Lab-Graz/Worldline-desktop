@@ -441,7 +441,9 @@ export class DataLadAdapter {
       return warnings
     }
     for (const line of (status.stdout ?? '').split(/\r?\n/)) {
-      const match = /^\+([0-9a-f]{40,64}) (.+?)(?: \([^)]*\))?$/.exec(line) // "+": checked out commit differs from the recorded one
+      // "+": checked out commit differs from the recorded one. The label in parentheses has no spaces, but may hold
+      // parentheses itself: (heads/adjusted/main(unlocked)).
+      const match = /^\+([0-9a-f]{40,64}) (.+?)(?: \([^ ]*\))?$/.exec(line)
       if (!match || !isSafeRelativeSubdatasetPath(match[2])) {
         continue
       }

@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 import { analysisRefusal, rawViolations, startAnalysis } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
-import { settle } from './helpers-adjusted.js'
+import { onlyAdjusted, settle } from './helpers-adjusted.js'
 
 const config = join(mkdtempSync(join(tmpdir(), 'dlad-send-config-')), 'gitconfig')
 writeFileSync(config, '[user]\n\tname = Ana\n\temail = ana@example.org\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n')
@@ -527,7 +527,7 @@ test('a raw subject folder that is only behind does not stop Send', { skip }, as
 })
 
 for (const [adjusted, from] of [[false, 'HEAD'], [true, 'HEAD'], [true, 'HEAD~1']]) {
-  test(`an annexed raw file can be restored and saved${adjusted ? ` on an adjusted branch (Windows) from ${from}` : ''}`, { skip }, async () => {
+  test(`an annexed raw file can be restored and saved${adjusted ? ` on an adjusted branch (Windows) from ${from}` : ''}`, { skip: skip || (!adjusted && onlyAdjusted() && 'git-annex has no plain branches here') }, async () => {
     const p = await rawProject({ analysis: false })
     await put(p.raw, '.gitattributes', `${'* annex.backend=MD5E'}\n*.bin annex.largefiles=anything\n`)
     await put(p.raw, 'scan.bin', 'original\n')

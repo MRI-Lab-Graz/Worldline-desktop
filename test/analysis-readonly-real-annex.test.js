@@ -721,6 +721,8 @@ test('a merge of another analysis is not finished', async () => {
 })
 
 // Windows: the index of the adjusted branch holds pointer files where the raw data has links into the annex.
+// Imitated here from a plain branch, which Windows itself does not have.
+const noImitation = noDatalad || (onlyAdjusted() && 'git-annex has no plain branches here')
 async function adjustedAnalysis() {
   const r = await annexed()
   const pointer = (commit, path) => {
@@ -736,7 +738,7 @@ async function adjustedAnalysis() {
   return { ...r, pointer, stage, adjustAnalysis }
 }
 
-test('on an adjusted branch (Windows) a correct merge of new raw data can be finished', { skip: noDatalad }, async () => {
+test('on an adjusted branch (Windows) a correct merge of new raw data can be finished', { skip: noImitation }, async () => {
   const r = await adjustedAnalysis()
   const old = r.git('rev-parse', 'main')
   execFileSync('datalad', ['unlock', 'big.dat'], { cwd: r.dir, stdio: 'pipe' })
@@ -756,7 +758,7 @@ test('on an adjusted branch (Windows) a correct merge of new raw data can be fin
   await r.kept(['big.dat'], 'finishMerge')
 })
 
-test('on an adjusted branch (Windows) a merge of the own copy can be finished', { skip: noDatalad }, async () => {
+test('on an adjusted branch (Windows) a merge of the own copy can be finished', { skip: noImitation }, async () => {
   const r = await adjustedAnalysis()
   r.git('checkout', '-q', '-b', 'theirs', 'analysis/a')
   await put(r.dir, 'theirs.txt')

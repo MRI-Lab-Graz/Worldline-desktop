@@ -18,7 +18,14 @@ process.env.GIT_CONFIG_GLOBAL = config
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }
 const skip = !(has('datalad', ['--version']) && has('git', ['annex', 'version'])) && 'git-annex and datalad are needed'
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
-const datalad = (cwd, ...args) => execFileSync('datalad', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' })
+// DataLad reports why on stdout, which the thrown error leaves out.
+const datalad = (cwd, ...args) => {
+  try {
+    return execFileSync('datalad', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' })
+  } catch (error) {
+    throw new Error(`${error.message}\nstdout: ${error.stdout}`)
+  }
+}
 const adapter = new DataLadAdapter({ runner: new ProcessRunner() })
 const NESTED = 'derivatives/fs é'
 

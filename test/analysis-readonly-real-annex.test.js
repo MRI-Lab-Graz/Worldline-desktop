@@ -409,7 +409,8 @@ async function annexed() {
     await writeFile(join(dir, 'sub-01', 'scan.nii'), Buffer.from([0, 9, 8, 7, 0, 6]))
     datalad('save', '-d', '.', '-r', '-m', 'raw')
     git('config', 'worldline.rawbranch', 'main')
-    assert.equal((await startAnalysis(runner, dir, { name: 'analysis/a' })).ok, true)
+    // The whole result, so a refusal says why.
+    assert.deepEqual(await startAnalysis(runner, dir, { name: 'analysis/a' }), { ok: true, branch: 'analysis/a' })
     return dir
   })()
   const source = await template

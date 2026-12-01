@@ -30,7 +30,26 @@ export async function repairNestedVersions(runner, repo) {
     const versions = async (ref) => new Map([...(await must(['ls-tree', '-r', '-z', '--full-tree', ref]))
       .matchAll(/(?<=^|\0)160000 commit ([0-9a-f]+)\t([^\0]+)/g)].map(([, version, path]) => [path, version]))
     const below = await versions(`refs/heads/${base}`)
-    const stale = [...await versions('HEAD')].filter(([path, version]) => path.includes('/') && below.has(path) && below.get(path) !== version)
+    // What belongs there: the branch underneath of the nested folder (the one that is sent), not git-annex's commit above it.
+    const wanted = async (path, version) => {
+      const nested = await runner.run('git', ['-C', join(repo, path), 'symbolic-ref', '-q', 'HEAD'])
+      const base = nested.failed ? undefined : ADJUSTED_BRANCH_PATTERN.exec(nested.stdout.trim().replace(/^refs\/heads\//, ''))?.[1]
+      if (!base) {
+        return version
+      }
+      const tip = await runner.run('git', ['-C', join(repo, path), 'rev-parse', '--verify', '-q', `refs/heads/${base}^{commit}`])
+      if (tip.failed) {
+        throw new Error('git rev-parse failed')
+      }
+      return tip.stdout.trim()
+    }
+    const stale = []
+    for (const [path, version] of await versions('HEAD')) {
+      const right = path.includes('/') && below.has(path) ? await wanted(path, version) : below.get(path)
+      if (right !== below.get(path)) {
+        stale.push([path, right])
+      }
+    }
     if (stale.length === 0) {
       return true
     }

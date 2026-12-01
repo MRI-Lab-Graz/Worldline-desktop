@@ -116,6 +116,9 @@ Each control below has a test; the file names are where to verify it.
 **Removed folders** (`src/datalad/adapter.js`)
 - A separately tracked folder (nested dataset, for example a withdrawn participant) that an update removed stays on disk. Save and Run refuse while such a folder would be recorded again, and Get updates and merges name it. The app never deletes it. It is recognised by its path in the history, so a folder renamed by hand is not recognised, and commands run outside the app are not checked. Ordinary files that could not be deleted (for example open in another program) are not covered.
 
+**Nested versions on Windows** (`src/datalad/adjusted-versions.js`)
+- On adjusted branches git-annex drops the new version of a nested dataset below a subfolder from the branch that is sent. After Save and Run, and before Send, the app writes it there (references only, no files), and only while that branch has not moved on its own. Send refuses when it cannot. Only the project saved or sent is looked at: not such a folder inside another nested folder, and not commands run outside the app.
+
 **Raw data and analyses** (`src/datalad/analysis.js`, `src/datalad/analysis-folder.js`)
 - Raw data lives on the main branch, each analysis on its own branch, marked by a file `.worldline-analysis.json`. Branch names and that file come from downloaded projects and are treated as untrusted. Anything that cannot be told for sure counts as "cannot tell", never as raw data.
 - The app refuses commands that would bring analysis results into the raw data (merge, update, switch, restore, Save, Run, Send) and, in an analysis folder, commands that would save or send changed raw data. The files are not locked on disk.

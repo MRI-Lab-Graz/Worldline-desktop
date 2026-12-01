@@ -237,7 +237,9 @@ async function sentResults(url) {
   datalad(first, 'create', '-c', 'text2git', '-d', '.', join('derivatives', 'fs'))
   const folder = join(first, 'derivatives', 'fs')
   await put(folder, 'out.txt')
-  datalad(first, 'save', '-d', '.', '-r', '-m', 'results')
+  // Through the app, as a person does: on Windows its Save also records the results folder's new version (git-annex does not).
+  const saved = await adapter.runCommand('save', { projectPath: first, message: 'results' })
+  assert.equal(saved.ok, true, saved.stderr)
   if (url) {
     git(first, 'config', '-f', '.gitmodules', 'submodule.derivatives/fs.url', url(p))
     git(first, 'commit', '-qm', 'url', '--', '.gitmodules')

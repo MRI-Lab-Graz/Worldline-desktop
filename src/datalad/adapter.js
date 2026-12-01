@@ -9,6 +9,7 @@ import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
+import { repairNestedVersions } from './adjusted-versions.js'
 import { foldersToSend } from './send-plan.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
@@ -775,6 +776,7 @@ export class DataLadAdapter {
     let notSent = null
     let checkRun = null
     let ofRawData = false
+    let savedIn = null // the dataset Save or Run recorded into
     if (commandName === 'update') {
       raw = await this.#update(request, runOptions)
       if (raw.refused) {
@@ -788,6 +790,7 @@ export class DataLadAdapter {
         // Run records the whole dataset even when started in a subfolder of it.
         const scope = saveScope ?? ((await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath }))
         const root = scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath
+        savedIn = root
         const left = await this.#removedFoldersStillHere(root, runOptions)
         if (left.failed) {
           return buildCommandResult(commandName, left.failed, mapCommandError(commandName, left.failed))
@@ -806,6 +809,17 @@ export class DataLadAdapter {
       const look = { signal: runOptions.signal }
       const checking = { run: (command, args, options) => this.runner.run(command, args, { ...options, signal: look.signal }) }
       const sends = commandName === 'push' || commandName === 'pushTags'
+      // Before the check below, so that what it checks is what is sent. Also catches saves made outside the app.
+      if (sends) {
+        const scope = (await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath })
+        if (!(await this.#nestedVersionsRecorded(scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath))) {
+          return this.#refusalResult(commandName, {
+            code: 'NESTED_VERSION_NOT_RECORDED',
+            title: 'Not everything was recorded',
+            message: 'Not sent: the new version of a folder inside another folder could not be recorded, so others would get old files.'
+          })
+        }
+      }
       const plan = sends ? await this.#checkSend(checking, commandName, request) : null
       if (sends && runOptions.signal?.aborted) {
         const stopped = { ...commandSpec, exitCode: 130, stdout: '', stderr: '', failed: true, cancelled: true }
@@ -848,6 +862,9 @@ export class DataLadAdapter {
     }
 
     if (!result.failed && !notSent) {
+      if (savedIn && !(await this.#nestedVersionsRecorded(savedIn))) {
+        warnings.push({ message: 'Saved, but the new version of a folder inside another folder was not recorded. It cannot be sent like this.' })
+      }
       if (ofRawData) {
         warnings.push({ message: 'Choose Get new raw data again to finish bringing in the subject folders.' })
       } else if (commandName === 'merge' || commandName === 'finishMerge') {
@@ -991,11 +1008,16 @@ export class DataLadAdapter {
     return refusal && this.#refusalResult(commandName, refusal)
   }
 
+  // Corrects what git-annex leaves behind on adjusted branches. false: it is behind and could not be corrected.
+  async #nestedVersionsRecorded(root) {
+    return !(await fileExists(join(root, '.gitmodules'))) || repairNestedVersions(this.runner, root)
+  }
+
   #refusalResult(commandName, refusal) {
     return buildCommandResult(
       commandName,
       { command: 'git', args: [], exitCode: 1, stdout: '', stderr: refusal.message, failed: true },
-      { ...refusal, title: ANALYSIS_REFUSAL_TITLE, technicalDetails: '' }
+      { title: ANALYSIS_REFUSAL_TITLE, ...refusal, technicalDetails: '' }
     )
   }
 

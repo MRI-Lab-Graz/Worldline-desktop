@@ -1088,11 +1088,29 @@ test('runCommand fetches updates through datalad update, without letting it merg
     failed: false
   })
 
+  runner.set('git', ['-C', '/tmp/project', 'rev-parse', '--show-toplevel', '--show-prefix'], { stdout: '/tmp/project\n\n' })
+  runner.set('git', ['-C', '/tmp', 'rev-parse', '--show-toplevel', '--show-prefix'], { exitCode: 128, failed: true })
+
   const adapter = new DataLadAdapter({ runner })
   const result = await adapter.runCommand('update', { projectPath: '/tmp/project' })
 
   assert.equal(result.ok, true)
-  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'update'])
+  assert.deepEqual(runner.calls.find((call) => call.command === 'datalad').args, ['-C', '/tmp/project', 'update'])
+})
+
+test('runCommand fetches the direct nested folders of a closed project too, so what comes in can be read', async () => {
+  const runner = new FakeRunner()
+  runner.set('git', ['-C', '/tmp/project', 'config', '--get-regexp', '^remote\\..*\\.url$'], { exitCode: 1, failed: true }) // no server
+  runner.set('git', ['-C', '/tmp/project', 'rev-parse', '--show-toplevel', '--show-prefix'], { stdout: '/tmp/project\n\n' })
+  runner.set('git', ['-C', '/tmp', 'rev-parse', '--show-toplevel', '--show-prefix'], { exitCode: 128, failed: true })
+  runner.set('git', ['-C', '/tmp/project', 'show', 'HEAD:project.json'], { stdout: JSON.stringify({ RawData: { Status: 'closed' } }) })
+  runner.set('datalad', ['-C', '/tmp/project', 'update', '-r', '-R', '1'], { stdout: 'update ok\n' })
+
+  const adapter = new DataLadAdapter({ runner, analysisGate: async () => null })
+  const result = await adapter.runCommand('update', { projectPath: '/tmp/project' })
+
+  assert.equal(result.ok, true, result.stderr)
+  assert.deepEqual(runner.calls.find((call) => call.command === 'datalad').args, ['-C', '/tmp/project', 'update', '-r', '-R', '1'])
 })
 
 test('runCommand routes disconnectRemote through datalad siblings remove', async () => {

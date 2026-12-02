@@ -384,6 +384,9 @@ test('closedRefusal: what would come in that cannot be read is refused', async (
   p.git('reset', '-q', '--hard', 'HEAD~1')
   for (const refusal of [await update(p, ref), await ask(p.dir, 'update', {}), await ask(p.dir, 'merge', { branchName: 'FETCH_HEAD' })]) {
     assert.equal(refusal?.code, 'RAW_CLOSED_UNKNOWN', JSON.stringify(refusal))
+    // The way out is said: reopening lets updates in.
+    assert.match(refusal.message, /Reopen(ing)? the raw data in PRISM Studio/, refusal.message)
+    assert.match(refusal.message, /updates/, refusal.message)
   }
 })
 
@@ -401,4 +404,28 @@ test('closedRefusal: a teammate taking away the folder that holds the subjects i
   const ref = p.git('rev-parse', 'HEAD')
   p.git('reset', '-q', 'HEAD~1')
   isClosed(await update(p, ref), 'rawdata')
+})
+
+test('closedRefusal: finishing a merge with a conflict on rawdata is refused', async () => {
+  const p = await makeProject()
+  await teammate(p, () => writeFile(join(p.raw, 'participants.tsv'), 'id\nsub-theirs\n'))
+  await writeFile(join(p.raw, 'participants.tsv'), 'id\nsub-ours\n')
+  execFileSync('git', ['-C', p.raw, 'commit', '-qam', 'ours'], { stdio: 'pipe' })
+  p.git('commit', '-qam', 'ours')
+  assert.throws(() => p.git('merge', '-q', '--no-commit', 'theirs')) // the two rawdata versions conflict
+  isClosed(await ask(p.dir, 'finishMerge'), 'rawdata')
+  // Taken away here, moved by the teammate: HEAD has nothing there. "rawdata." is rawdata on Windows.
+  const q = await makeProject()
+  const gitlink = (sha) => {
+    q.git('update-index', '--add', '--cacheinfo', `160000,${sha},rawdata.`)
+    q.git('commit', '-qm', 'rawdata.')
+  }
+  gitlink('1'.repeat(40))
+  q.git('checkout', '-q', '-b', 'theirs')
+  gitlink('2'.repeat(40))
+  q.git('checkout', '-q', 'main')
+  q.git('rm', '-q', '--cached', 'rawdata.')
+  q.git('commit', '-qm', 'gone')
+  assert.throws(() => q.git('merge', '-q', '--no-commit', 'theirs'))
+  isClosed(await ask(q.dir, 'finishMerge'), 'rawdata.')
 })

@@ -24,6 +24,12 @@ const CANNOT_TELL = {
   code: 'RAW_CLOSED_UNKNOWN',
   message: 'Worldline could not check whether this would change closed subject data, so nothing was changed.'
 }
+// Update and merges: what comes in could not be read. Reopening lets it in (an open project is not judged).
+const CANNOT_TELL_INCOMING = {
+  code: 'RAW_CLOSED_UNKNOWN',
+  message: 'Worldline could not check whether the updates would change closed subject data, so nothing was brought in. ' +
+    'Reopening the raw data in PRISM Studio lets updates in.'
+}
 const MAX_NESTED_DEPTH = 8
 const TIMEOUT_MS = 120000
 const hasGit = (dir) => lstat(join(dir, '.git')).then(() => true, () => false)
@@ -66,10 +72,11 @@ export async function closedRefusal(runner, commandName, request) {
   if (!WRITES.has(commandName) && !BRINGS_IN.has(commandName)) {
     return null
   }
+  const cannotTell = BRINGS_IN.has(commandName) ? CANNOT_TELL_INCOMING : CANNOT_TELL
   try {
     const around = await repositoriesAround(runner, request.projectPath)
     if (!around) {
-      return CANNOT_TELL
+      return cannotTell
     }
     const { levels, prefix } = around
     const closed = await closedLevels(runner, levels)
@@ -81,7 +88,7 @@ export async function closedRefusal(runner, commandName, request) {
     if (BRINGS_IN.has(commandName)) {
       const diffs = await mergeDiffs(runner, commandName, request)
       if (!diffs) {
-        return CANNOT_TELL
+        return cannotTell
       }
       for (const diff of diffs) {
         for (const path of await incomingLocked(runner, levels[0].root, closed, diff)) {
@@ -125,7 +132,7 @@ export async function closedRefusal(runner, commandName, request) {
     }
     return refusalFor(found)
   } catch {
-    return CANNOT_TELL
+    return cannotTell
   }
 }
 
@@ -149,14 +156,16 @@ async function incomingLocked(runner, root, closed, diff) {
     }
   }
   for (let i = 0; i + 1 < listed.length; i += 2) {
-    const [modeBefore, modeAfter, before, after] = listed[i].slice(1).split(' ')
+    const [modeBefore, modeAfter, before, after, state] = listed[i].slice(1).split(' ')
     const path = listed[i + 1]
-    const nested = [modeBefore, modeAfter].includes('160000') && closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
+    // Unmerged (an open merge): what it will hold is not known yet.
+    const nested = ([modeBefore, modeAfter].includes('160000') || state === 'U') &&
+      closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
     if (!nested) {
       add(path)
       continue
     }
-    // Taken away, or made a plain folder: the subjects it held go with it.
+    // Taken away, made a plain folder, or unmerged: the subjects it held go with it.
     if (modeAfter !== '160000') {
       found.push(nested)
       continue

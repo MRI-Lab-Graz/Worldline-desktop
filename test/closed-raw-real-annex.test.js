@@ -85,8 +85,8 @@ for (const adjusted of [false, true]) {
   })
 }
 
-// Update brings in a teammate's commits. Update does not fetch nested folders; here they are fetched by hand.
-async function teammateSaves(adjusted, change, { fetchNested = true } = {}) {
+// Update brings in a teammate's commits; the clone stands for the server, of the project and of rawdata.
+async function teammateSaves(adjusted, change) {
   const project = await closedProject(adjusted)
   const clone = join(await mkdtemp(join(tmpdir(), 'dlad-closed-clone-')), 'clone é')
   execFileSync('datalad', ['install', '-r', '-s', project.dir, clone], { stdio: 'pipe' })
@@ -95,11 +95,13 @@ async function teammateSaves(adjusted, change, { fetchNested = true } = {}) {
   for (const repo of [join(clone, 'rawdata', 'sub-é 1'), join(clone, 'rawdata'), clone]) {
     settle(repo)
   }
-  git(project.dir, 'remote', 'add', 'teammate', clone)
-  if (fetchNested) {
-    for (const inner of [join('rawdata', 'sub-é 1'), 'rawdata']) {
-      git(join(project.dir, inner), 'fetch', '-q', join(clone, inner), '+refs/heads/*:refs/remotes/teammate/*')
-    }
+  // Only what a server carries: never the clone's adjusted branch.
+  for (const inner of ['.', 'rawdata']) {
+    const repo = join(project.dir, inner)
+    git(repo, 'remote', 'add', 'teammate', join(clone, inner))
+    git(repo, 'config', '--replace-all', 'remote.teammate.fetch', '+refs/heads/main:refs/remotes/teammate/main')
+    git(repo, 'config', '--add', 'remote.teammate.fetch', '+refs/heads/synced/*:refs/remotes/teammate/synced/*')
+    git(repo, 'config', '--add', 'remote.teammate.fetch', '+refs/heads/git-annex:refs/remotes/teammate/git-annex')
   }
   return project
 }
@@ -116,10 +118,6 @@ for (const adjusted of [false, true]) {
     assert.equal(refused.userError?.code, 'RAW_IS_CLOSED', refused.stdout + refused.stderr)
     assert.ok(refused.userError.message.includes('rawdata/sub-é 1'), refused.userError.message)
     assert.equal(git(subject.dir, 'rev-parse', 'HEAD'), head)
-
-    const unread = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'participants.tsv'), 'participant_id\n'), { fetchNested: false })
-    const unknown = await adapter.runCommand('update', { projectPath: unread.dir })
-    assert.equal(unknown.userError?.code, 'RAW_CLOSED_UNKNOWN', unknown.stdout + unknown.stderr)
 
     const meta = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\nsub-02\n'))
     const before = git(meta.dir, 'rev-parse', 'HEAD')

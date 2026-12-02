@@ -1199,13 +1199,16 @@ export class DataLadAdapter {
   }
 
   // "Get updates": DataLad only fetches. What to merge is then looked up, checked, and merged by commit id, so that
-  // nothing unchecked can slip in between. Not recursive: nested folders are left alone.
+  // nothing unchecked can slip in between. Nested folders are not merged.
   async #update({ projectPath }, runOptions) {
     const run = (command, args) => this.runner.run(command, args, { cwd: projectPath, ...runOptions })
     const git = (...args) => run('git', ['-C', projectPath, ...args])
     // Looking up is quick and must not be cut short: Stop then takes effect at the merge, and is reported as such.
     const look = (...args) => this.runner.run('git', ['-C', projectPath, ...args])
-    const fetched = await run('datalad', ['-C', projectPath, 'update'])
+    // Closed raw data is judged by what comes into its nested folders too (rawdata), so those are fetched as well;
+    // only the direct ones: a moved subject inside is refused as a whole. Open projects stay as they were.
+    const nested = await inClosedProject(this.runner, projectPath)
+    const fetched = await run('datalad', ['-C', projectPath, 'update', ...(nested ? ['-r', '-R', '1'] : [])])
     if (fetched.failed) {
       return fetched
     }

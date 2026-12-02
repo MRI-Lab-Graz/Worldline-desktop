@@ -45,3 +45,25 @@ test('the Windows smoke job installs the git-annex version pinned in windows-ins
   const step = workflow.split('- name:').find((s) => s.includes('datalad-installer --sudo'))
   assert.ok(step.includes(`git-annex=${pinned} -m datalad/packages`), `expected git-annex=${pinned}`)
 })
+
+// One runner took over an hour on Windows (git and git-annex start slowly there). The unit tests are dealt out to
+// parallel jobs, the e2e tests and the packaging check get their own.
+test('the unit tests run in parallel shards, one job per shard, and the e2e tests in a job of their own', () => {
+  const parts = /part:\s*\[([^\]]*)\]/.exec(workflow)?.[1].split(',').map((p) => p.trim().replace(/['"]/g, ''))
+  assert.ok(parts, 'expected a part list in the matrix')
+  const shards = parts.filter((p) => /^unit-\d+$/.test(p))
+  assert.deepEqual(shards, shards.map((_, i) => `unit-${i + 1}`), 'shards are numbered from 1 without gaps')
+  assert.ok(shards.length >= 2)
+  assert.deepEqual(parts.filter((p) => !shards.includes(p)), ['e2e'])
+  assert.match(workflow, new RegExp(`--test-shard="\\$\\{PART#unit-\\}/${shards.length}"`), 'the shard count matches the parts')
+  const step = (title) => workflow.split('- name:').find((s) => s.includes(title))
+  assert.match(step('Run unit smoke tests'), /if: startsWith\(matrix\.part, 'unit-'\)/)
+  assert.match(step('Run UI e2e tests'), /if: matrix\.part == 'e2e'/)
+})
+
+test('the packaging check runs in the e2e job only, so it is built once', () => {
+  for (const title of ['Run packaging smoke build', 'Run packaged app smoke test (Windows)', 'Run packaged app smoke test (macOS)']) {
+    const step = workflow.split('- name:').find((s) => s.includes(title))
+    assert.match(step, /matrix\.part == 'e2e'/, title)
+  }
+})

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   smoke:
-    name: Smoke (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: Smoke (${{ matrix.os }}, Node ${{ matrix.node }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -30,6 +30,8 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
         node:
           - '22'
+        # One runner took over an hour on Windows: the unit tests are dealt out to three jobs, e2e and packaging get one.
+        part: [unit-1, unit-2, unit-3, e2e]
 
     steps:
       - name: Checkout
@@ -65,14 +67,20 @@ jobs:
           brew install --force-bottle git-annex
           python -m pip install datalad
 
+      # node deals the test files out round-robin, so the slow real-git-annex ones spread over the shards.
       - name: Run unit smoke tests
-        run: npm test
+        if: startsWith(matrix.part, 'unit-')
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: node --test --test-shard="${PART#unit-}/3"
 
       - name: Run UI e2e tests (real Electron window)
+        if: matrix.part == 'e2e'
         run: npm run test:e2e
 
       - name: Run packaging smoke build (unpacked)
-        if: github.event_name != 'pull_request'
+        if: matrix.part == 'e2e' && github.event_name != 'pull_request'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run package:dir
@@ -80,13 +88,13 @@ jobs:
       # Launches the unpacked app built above (real asar, real main process)
       # and drives it over CDP, so packaging-only breakage fails CI.
       - name: Run packaged app smoke test (Windows)
-        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e' && runner.os == 'Windows' && github.event_name != 'pull_request'
         env:
           DLAD_APP_EXECUTABLE: dist/win-unpacked/Worldline Desktop.exe
         run: node --test e2e/packaged.e2e.mjs
 
       - name: Run packaged app smoke test (macOS)
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e' && runner.os == 'macOS' && github.event_name != 'pull_request'
         env:
           DLAD_APP_EXECUTABLE: dist/mac-arm64/Worldline Desktop.app/Contents/MacOS/Worldline Desktop
         run: node --test e2e/packaged.e2e.mjs

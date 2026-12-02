@@ -487,6 +487,7 @@ handle('prism:inspect', async (_event, projectPath) => {
 })
 
 // Display only (the "valid / not valid" badge): the Save gate never relies on it. The page names a folder and a run id.
+const checkCache = new Map() // the last badge answer per folder: switching back to an unchanged folder is instant
 handle('prism:check', async (event, projectPath, runId) => {
   requireAuthorizedRoot(projectPath)
   return runWithHandle(event, runId, (runOptions) =>
@@ -496,7 +497,8 @@ handle('prism:check', async (event, projectPath, runId) => {
         projectPath,
         validatorBin: envBin(managedEnvDir(), 'prism-validator'),
         checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
-        signal: runOptions.signal
+        signal: runOptions.signal,
+        cache: checkCache
       })
     )
   )

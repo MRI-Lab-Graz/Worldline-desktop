@@ -36,6 +36,7 @@ import {
   branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
   rawDataBanner
 } from './analysis-view.js'
+import { isHiddenInView } from './view-filter.js'
 import { DIFF_DEFAULT_LINES, DIFF_MAX_LINES, renderDiffHtml } from './diff-view.js'
 import { linesOf, defaultRunMessage, computeRunGating } from './run-dialog.js'
 import { identityMissingResult, shouldBlockForIdentity } from './identity-guard.js'
@@ -289,6 +290,8 @@ const elements = {
   openActiveFolderButton: document.getElementById('open-active-folder'),
   refreshFilesButton: document.getElementById('refresh-files'),
   filesSearchInput: document.getElementById('files-search'),
+  filesShowRaw: document.getElementById('files-show-raw'),
+  filesShowRawLabel: document.getElementById('files-show-raw-label'),
   message: document.getElementById('message'),
   messageFieldLabel: document.getElementById('message-field-label'),
   projectActionsTitle: document.getElementById('project-actions-title'),
@@ -1720,7 +1723,10 @@ function drawView() {
     state.pendingView = null
   }
   const view = state.pendingView ? { ...known, show: true, offer: false, ...state.pendingView } : known
+  const listChanged = state.view?.mode !== view.mode
   state.view = view
+  elements.filesShowRawLabel.hidden = view.mode !== 'analysis' || !view.show
+  if (listChanged && state.fileListing) renderCurrentFileBrowser()
   if (view.show) {
     document.body.dataset.view = view.mode
   } else {
@@ -2415,6 +2421,11 @@ elements.openActiveFolderButton.addEventListener('click', async () => {
 elements.filesSearchInput.addEventListener('input', () => {
   renderCurrentFileBrowser()
 })
+elements.filesShowRaw.addEventListener('change', renderCurrentFileBrowser)
+
+// Raw data and analysis each show their own files (see view-filter.js).
+const visibleEntries = (entries) =>
+  entries.filter((entry) => !isHiddenInView(entry.relativePath, { mode: state.view?.mode, showRaw: elements.filesShowRaw.checked }))
 
 elements.filesOutput.addEventListener('click', async (event) => {
   const target = event.target.closest('[data-entry-path]')
@@ -3612,7 +3623,7 @@ function fillOpenedFolder(details, relativeDir) {
   }
 
   const segments = relativeDir.split('/')
-  let node = buildFileTree(state.fileListing.rootPath, state.fileListing.entries)
+  let node = buildFileTree(state.fileListing.rootPath, visibleEntries(state.fileListing.entries))
   for (const segment of segments) {
     node = node?.children.get(segment)
   }
@@ -5727,9 +5738,10 @@ function initBidsAutoNestToggle() {
 
 function renderFileListing(listing, query) {
   const normalizedQuery = query.trim().toLowerCase()
+  const shown = visibleEntries(listing.entries)
   const filteredEntries = normalizedQuery
-    ? listing.entries.filter((entry) => entry.relativePath.toLowerCase().includes(normalizedQuery))
-    : listing.entries
+    ? shown.filter((entry) => entry.relativePath.toLowerCase().includes(normalizedQuery))
+    : shown
 
   if (!filteredEntries.length) {
     return '<p>No matching files or folders.</p>'

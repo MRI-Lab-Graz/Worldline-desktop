@@ -407,3 +407,58 @@ test('gateSave says when the validator is about to run, and only then', async ()
   await gateSave({ ...options, checkValidator: async () => false })
   assert.deepEqual(order, [])
 })
+
+// --- the badge check is not repeated for a folder that is exactly as it was ---
+const cachingRunner = (state) => ({
+  validatorRuns: 0,
+  async run(command, args) {
+    if (command === 'git') {
+      const out = args.includes('rev-parse') ? state.head : args.includes('status') ? state.status : ''
+      return { failed: false, exitCode: 0, stdout: out, stderr: '' }
+    }
+    this.validatorRuns += 1
+    return { failed: false, exitCode: 0, stdout: JSON.stringify(validReport), stderr: '' }
+  }
+})
+
+test('checkProject with a cache: an unchanged folder is not validated again, a changed one is', async () => {
+  const dir = await prismDir()
+  const state = { head: 'aaa\n', status: '' }
+  const runner = cachingRunner(state)
+  const cache = new Map()
+  const again = () => check(runner, dir, { cache })
+  assert.equal((await again()).verdict, 'valid')
+  assert.equal((await again()).verdict, 'valid')
+  assert.equal(runner.validatorRuns, 1)
+  state.head = 'bbb\n' // a new save
+  await again()
+  assert.equal(runner.validatorRuns, 2)
+  state.status = ' M sub-01/x.json\0' // an unsaved change
+  await again()
+  assert.equal(runner.validatorRuns, 3)
+})
+
+test('checkProject with a cache: a file edited again while it was already changed is noticed', async () => {
+  const dir = await prismDir()
+  await writeFile(join(dir, 'edited.json'), '{}')
+  const state = { head: 'aaa\n', status: ' M edited.json\0' }
+  const runner = cachingRunner(state)
+  const cache = new Map()
+  await check(runner, dir, { cache })
+  await writeFile(join(dir, 'edited.json'), '{"more": true}')
+  await check(runner, dir, { cache })
+  assert.equal(runner.validatorRuns, 2)
+})
+
+test('checkProject with a cache: only valid and invalid answers are kept, and a git failure never skips the check', async () => {
+  const dir = await prismDir()
+  const state = { head: 'aaa\n', status: '' }
+  const runner = cachingRunner(state)
+  const cache = new Map()
+  await check({ ...runner, run: async (c, a) => (c === 'git' ? { failed: true, exitCode: 1, stdout: '', stderr: '' } : runner.run(c, a)) }, dir, { cache })
+  await check({ ...runner, run: async (c, a) => (c === 'git' ? { failed: true, exitCode: 1, stdout: '', stderr: '' } : runner.run(c, a)) }, dir, { cache })
+  assert.equal(runner.validatorRuns, 2)
+  const unchecked = new Map()
+  await check(checker('not json'), dir, { cache: unchecked })
+  assert.equal(unchecked.size, 0)
+})

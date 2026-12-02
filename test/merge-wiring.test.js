@@ -51,6 +51,6 @@ test('the Merge handler reports a stop honestly, refuses on an unreadable status
   assert.match(update, /workingTreeSnapshot\?\.mergeInProgress/)
   assert.match(update, /Finish or cancel the current merge first\./)
   assert.match(app, /friendlyIpcError\(error\)/)
-  const branches = app.slice(app.indexOf('async function refreshBranchList'))
+  const branches = app.slice(app.indexOf('async function loadBranchList'))
   assert.match(branches.slice(0, branches.indexOf('} catch (error)')), /switchBranchButton\.disabled = false\n\s*renderMergeBanner\(\)/)
 })

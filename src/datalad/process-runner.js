@@ -39,7 +39,7 @@ export const HOOKS_DIR = resolveHooksDir()
 // hooks run, and datalad never runs procedures a dataset ships.
 function childEnv(extra = {}) {
   const env = withToolDirs({ ...process.env, ...extra })
-  for (const [key, value] of [['core.fsmonitor', 'false'], ['core.hooksPath', HOOKS_DIR], ['safe.bareRepository', 'explicit'], ['protocol.ext.allow', 'never']]) {
+  for (const [key, value] of [['core.fsmonitor', 'false'], ['core.hooksPath', HOOKS_DIR], ['safe.bareRepository', 'explicit'], ['protocol.ext.allow', 'never'], ['log.showSignature', 'false']]) {
     const n = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10) || 0
     env[`GIT_CONFIG_KEY_${n}`] = key
     env[`GIT_CONFIG_VALUE_${n}`] = value
@@ -103,6 +103,8 @@ export class ProcessRunner {
 
   async #runOnce(command, args, options) {
     const { signal, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onOutput, onData, onStderr, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = options
+    // input: written to the command's stdin. encoding: of stdout ('latin1' keeps one character per byte).
+    const { input, encoding = 'utf8' } = options
 
     // Bare names are looked up on PATH ourselves: Windows would otherwise try the
     // (dataset-controlled) cwd first.
@@ -176,11 +178,16 @@ export class ProcessRunner {
       const child = spawn(exe ?? command, args, {
         cwd: options.cwd,
         env: childEnv(options.env),
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         shell: false,
         // POSIX: lead our own process group so cancel/timeout can signal the whole tree.
         detached: process.platform !== 'win32'
       })
+
+      if (input !== undefined) {
+        child.stdin.on('error', () => {}) // the command may end without reading it: its exit code says what happened
+        child.stdin.end(input)
+      }
 
       signal?.addEventListener('abort', onAbort, { once: true })
 
@@ -229,7 +236,7 @@ export class ProcessRunner {
 
       child.stdout.on('data', (chunk) => {
         if (accept(chunk)) {
-          stdout += String(chunk)
+          stdout += chunk.toString(encoding)
           log?.out(chunk)
           report(chunk)
           onData?.(String(chunk))

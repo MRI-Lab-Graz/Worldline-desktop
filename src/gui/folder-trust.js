@@ -3,6 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { ProcessRunner } from '../datalad/process-runner.js'
+import { isAnalysisBranchName } from '../datalad/analysis.js'
 
 // A repo copied from a zip, USB stick or shared folder brings its own .git/config, and git runs
 // programs named there (filters, ssh commands, ...). Hooks are not part of this: every command the app
@@ -57,6 +58,18 @@ function isHarmless(key, value) {
   }
   if (/^remote\..+\.(url|pushurl)$/.test(key)) {
     return !/^(ext|fd)::/i.test(value)
+  }
+  if (key === 'worldline.rawbranch') {
+    return isAnalysisBranchName(value)
+  }
+  if (key === 'worldline.rawfolder') {
+    return isAbsolute(value) && !CONTROL.test(value) // only ever compared, never run
+  }
+  if (key === 'worldline.ready') {
+    return value === 'true'
+  }
+  if (key === 'worldline.sourceaccepts') {
+    return value === 'yes' || value === 'no'
   }
   const annex = /^annex\.(.+)$/.exec(key)
   if (annex) {

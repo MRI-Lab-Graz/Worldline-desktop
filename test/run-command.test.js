@@ -1,8 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DataLadAdapter, CURATED_COMMANDS } from '../src/datalad/adapter.js'
+import { DataLadAdapter as RealAdapter, CURATED_COMMANDS } from '../src/datalad/adapter.js'
 import { assertCommandRequest } from '../src/datalad/schema.js'
 import { mapCommandError } from '../src/datalad/errors.js'
+
+// These tests pin each command's own git and datalad calls with a fake runner. The analysis gate in front of them
+// is tested with real git in analysis-guard-real-git.test.js.
+class DataLadAdapter extends RealAdapter {
+  constructor(options) {
+    super({ analysisGate: async () => null, sendCheck: async () => null, runWatch: async () => async () => null, ...options })
+  }
+}
 
 class Runner {
   constructor(result = {}) {

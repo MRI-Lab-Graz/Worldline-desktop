@@ -36,6 +36,19 @@ Large projects do not have to be downloaded as a whole. In the **Files** tab, op
 
 Known limitation: subject folders that are not set up on this computer yet (a project copied without its sub-datasets) do not appear in the panel, and the panel then cannot tell you they exist. To set them up, either create the project again with **Based on a remote dataset** (this installs the sub-datasets too), or run `datalad get -n -r .` in a terminal inside the project folder (it installs the sub-datasets without downloading any file content). Then press Refresh Files.
 
+## Raw data and analyses
+
+Keep what was measured apart from what you computed from it. This is optional. BIDS and PRISM projects always show the **Raw data** and **Analysis** buttons at the top, next to the version. Any other project shows one line on the project card with **New analysis…**, and otherwise looks as before until it has an analysis.
+
+- **Start an analysis** under **Tools > Branches**: type a name and press **Start analysis**. For BIDS and PRISM projects the name `derivatives` is proposed. The analysis opens in its own folder next to the project.
+- **Always know where you are.** A line at the top says "You are working on raw data" or "You are working on analysis: …", the window has a different colour for each, and the Save button area says where the save goes.
+- **Switch** with those two buttons. The colour changes as you click; Save and Send wait until the folder is open. With one analysis a click opens it; with several you choose from a list. Inside an analysis, **Analysis** also offers **New analysis…**.
+- **`derivatives` is never made into a nested dataset**, in any project.
+- **In an analysis the raw data is for reading.** Worldline does not save or send changes to it. Results never go into the raw data.
+- **New raw data** arrives in an analysis with **Get new raw data** (Tools > Branches). If a file changed on both sides, only the raw data's version can be kept.
+- **Send my saves** sends the branch that is open, so send each analysis from its own folder.
+- If a participant was removed from the raw data, move that folder out of the analysis folder; until then Save refuses.
+
 ## Sending renamed or new subjects
 
 When you renamed a subject folder or added a new one, the lab server does not have a place for it yet. **Send my saves** takes care of this for you, when the project's remote lies on a server you saved as a **Connection Favorite**:

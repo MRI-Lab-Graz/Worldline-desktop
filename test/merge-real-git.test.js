@@ -278,6 +278,15 @@ test('a subdataset checkout is moved to the commit the merge recorded', async ()
   assert.equal(subHead(), c2)
 })
 
+// git prints the branch after the folder name: " (heads/adjusted/main(unlocked))" for Windows' adjusted branches.
+test('a subdataset on a branch with parentheses in its name is moved too', async () => {
+  const { r, subHead, c2 } = await parentRecordsNewerSub()
+  r.git('-C', 'sub', 'checkout', '-q', '-b', 'adjusted/main(unlocked)')
+  assert.match(r.git('submodule', 'status'), /sub \(.*\(unlocked\)\)/)
+  assert.deepEqual(await r.adapter.syncSubdatasets(r.dir), [])
+  assert.equal(subHead(), c2)
+})
+
 test('a subdataset with unsaved work is left alone and the researcher is told', async () => {
   const { r, subHead, c1 } = await parentRecordsNewerSub({ dirtySub: true })
   const warnings = await r.adapter.syncSubdatasets(r.dir)

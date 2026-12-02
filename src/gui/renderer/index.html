@@ -12,10 +12,22 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <p id="view-banner" class="view-banner" role="status" hidden></p>
     <div class="app-shell">
       <header id="app-header" class="hero card reveal reveal-1">
         <div class="hero-top">
           <p class="eyebrow">Worldline Desktop <span data-app-version></span></p>
+          <div id="view-switch" class="view-switch" role="group" aria-label="What are you working on?" hidden>
+            <button id="view-raw" class="view-button" type="button" title="What was measured">
+              <span class="view-button-title"><span aria-hidden="true">🧪</span> Raw data</span>
+            </button>
+            <details id="view-analysis" class="view-analysis">
+              <summary id="view-analysis-button" class="view-button" title="Results worked out from the data">
+                <span class="view-button-title"><span aria-hidden="true">📊</span> Analysis</span><span id="view-analysis-name" class="view-button-sub"></span>
+              </summary>
+              <ul id="view-analysis-list" class="view-analysis-list" aria-label="Analyses"></ul>
+            </details>
+          </div>
           <div class="hero-meta-stack">
             <div class="hero-meta-text">
               <div class="hero-actions">
@@ -74,12 +86,12 @@
           <div id="bids-auto-nest-help" class="lede-small">
             <p>
               <strong>On (recommended for BIDS):</strong> when you open or create a project that follows BIDS, the app
-              gives each <em>sub-…</em> folder, and the <em>rawdata</em>, <em>derivatives</em> and <em>sourcedata</em>
+              gives each <em>sub-…</em> folder, and the <em>rawdata</em> and <em>sourcedata</em>
               folders, its own nested dataset with its own history. Large data sets then stay fast, and one person's data
               can be shared or downloaded without the rest. The app saves the files already in those folders for you, so
               this adds saves to your project history. When you press Save, a new <em>sub-…</em> folder is set up this way
               first. A folder that is already saved is never changed, and a project whose subject folders are already saved
-              as ordinary folders stays that way.
+              as ordinary folders stays that way. <em>derivatives</em> is never made into a nested dataset.
             </p>
             <p>
               <strong>Off:</strong> your folders stay as they are. You can still turn a single new folder into a nested
@@ -351,7 +363,7 @@
 
             <p class="hint-inline" id="create-project-path-hint">
               The project is created as a new folder with this name inside the location. If it looks like a BIDS
-              dataset, subject/rawdata/derivatives/sourcedata folders are automatically nested into subdatasets.
+              dataset, subject, rawdata and sourcedata folders are automatically nested into subdatasets.
             </p>
 
             <div class="row-actions">
@@ -364,6 +376,8 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
+        <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
+          <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">
           <div class="project-strip-identity">
             <span id="current-project-icon" class="project-strip-icon" aria-hidden="true">📁</span>
@@ -499,6 +513,7 @@
             </section>
           </div>
 
+          <p id="save-view" class="save-view" hidden></p>
           <button
             id="save-project"
             class="button button-save-hero"
@@ -664,6 +679,31 @@
             </label>
 
             <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
+            <p id="analysis-folder-note" class="hint-inline analysis-text" hidden>
+              This folder is for one analysis and stays on it. To switch, merge or start another analysis, open the raw data
+              folder.
+            </p>
+          </section>
+
+          <section class="status-box" aria-labelledby="analysis-title">
+            <div class="section-head branch-head">
+              <h3 id="analysis-title">New analysis</h3>
+              <button id="get-raw-data" class="button button-ghost button-inline" type="button" hidden>Get new raw data</button>
+            </div>
+            <p class="lede-small">
+              It starts from the current raw data, is marked automatically, and opens in its own folder. Results never go
+              into the raw data.
+            </p>
+            <label class="field">
+              <span>Name of the analysis</span>
+              <div class="field-row">
+                <input id="new-analysis-name" type="text" value="analysis/" maxlength="200" spellcheck="false" />
+                <button id="start-analysis" class="button button-primary button-inline" type="button">Start analysis</button>
+              </div>
+            </label>
+            <p id="analysis-status" class="hint-inline analysis-text" role="status"></p>
+            <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
+            <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
           </section>
 
           <section class="status-box" aria-labelledby="ignore-rules-title">

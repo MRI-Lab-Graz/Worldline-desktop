@@ -2,7 +2,8 @@
 // with a checked-out copy then deletes them there, and if the folder has no place of its own nothing replaces them.
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ADJUSTED_BRANCH_PATTERN, SAFE_NAME_PATTERN } from './adapter.js'
+import { SAFE_NAME_PATTERN } from './adapter.js'
+import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 const couldNotCheck = (detail) => `Could not check what is already on the server (${detail}), so nothing was sent. Try again.`
 

@@ -12,7 +12,8 @@ test('looking for removed folders never lets git check signatures', async () => 
   const seen = []
   const runner = { run: async (command, args) => (seen.push(args), { failed: false, exitCode: 0, stdout: '', stderr: '', args, command }) }
 
-  await new DataLadAdapter({ runner }).runCommand('run', { projectPath: dir, message: 'm', command: 'git --version' })
+  // The analysis checks have their own tests; this fake runner cannot answer them.
+  await new DataLadAdapter({ runner, analysisGate: async () => null, runWatch: async () => async () => null }).runCommand('run', { projectPath: dir, message: 'm', command: 'git --version' })
 
   assert.ok(seen.find((args) => args.includes('log'))?.includes('--no-show-signature'))
 })

@@ -11,6 +11,10 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+  # Every night everything runs, the slow real git-annex tests included (a pull request runs them only when
+  # something they test changed).
+  schedule:
+    - cron: '17 2 * * *'
 
 permissions:
   contents: read
@@ -20,8 +24,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which parts to run. The real git-annex tests take most of the time on Windows: a pull request runs them only when
+  # src/datalad, those tests, their helpers, the dependencies or this workflow changed. Pushes to main and the nightly run all.
+  changes:
+    name: Choose what to run
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.choose.outputs.parts }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: Choose the parts
+        id: choose
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          fast='"unit-1","unit-2","e2e"'
+          annex='"annex-1","annex-2","annex-3","annex-4"'
+          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE" HEAD | grep -Eq '^(src/datalad/|test/.*real-annex|test/helpers|package(-lock)?\.json$|\.github/workflows/smoke)'; then
+            echo "parts=[$fast,$annex]" >> "$GITHUB_OUTPUT"
+          else
+            echo "parts=[$fast]" >> "$GITHUB_OUTPUT"
+          fi
+
   smoke:
-    name: Smoke (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: changes
+    name: Smoke (${{ matrix.os }}, Node ${{ matrix.node }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -30,6 +61,8 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
         node:
           - '22'
+        # Which parts exist is decided by the "changes" job above.
+        part: ${{ fromJSON(needs.changes.outputs.parts) }}
 
     steps:
       - name: Checkout
@@ -65,14 +98,27 @@ jobs:
           brew install --force-bottle git-annex
           python -m pip install datalad
 
+      # node deals the test files out round-robin over the files it is given.
       - name: Run unit smoke tests
-        run: npm test
+        if: startsWith(matrix.part, 'unit-')
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: node --test --test-shard="${PART#unit-}/2" $(ls test/*.test.js | grep -v real-annex)
+
+      - name: Run real git-annex tests
+        if: startsWith(matrix.part, 'annex-')
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: node --test --test-shard="${PART#annex-}/4" $(ls test/*.test.js | grep real-annex)
 
       - name: Run UI e2e tests (real Electron window)
+        if: matrix.part == 'e2e'
         run: npm run test:e2e
 
       - name: Run packaging smoke build (unpacked)
-        if: github.event_name != 'pull_request'
+        if: matrix.part == 'e2e' && github.event_name != 'pull_request'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run package:dir
@@ -80,13 +126,13 @@ jobs:
       # Launches the unpacked app built above (real asar, real main process)
       # and drives it over CDP, so packaging-only breakage fails CI.
       - name: Run packaged app smoke test (Windows)
-        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e' && runner.os == 'Windows' && github.event_name != 'pull_request'
         env:
           DLAD_APP_EXECUTABLE: dist/win-unpacked/Worldline Desktop.exe
         run: node --test e2e/packaged.e2e.mjs
 
       - name: Run packaged app smoke test (macOS)
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e' && runner.os == 'macOS' && github.event_name != 'pull_request'
         env:
           DLAD_APP_EXECUTABLE: dist/mac-arm64/Worldline Desktop.app/Contents/MacOS/Worldline Desktop
         run: node --test e2e/packaged.e2e.mjs

@@ -12,6 +12,9 @@ const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x.io', 
 const run = (command, args) => execFileSync(command, args, { env, stdio: 'ignore' })
 
 const adapterFor = (stdout, stderr = '', extra = {}) => new DataLadAdapter({
+  // The checks in front of Send are tested with real DataLad in analysis-send-real-annex.test.js.
+  analysisGate: async () => null,
+  sendCheck: async () => null,
   runner: { run: async (command, args) => ({ command, args, exitCode: 1, failed: true, stdout, stderr, durationMs: 1, ...extra }) }
 })
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }

@@ -32,6 +32,10 @@ import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
+import {
+  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
+  rawDataBanner
+} from './analysis-view.js'
 import { DIFF_DEFAULT_LINES, DIFF_MAX_LINES, renderDiffHtml } from './diff-view.js'
 import { linesOf, defaultRunMessage, computeRunGating } from './run-dialog.js'
 import { identityMissingResult, shouldBlockForIdentity } from './identity-guard.js'
@@ -70,6 +74,11 @@ const state = {
   currentBranch: null,
   detachedHead: false,
   localBranches: [],
+  analysis: null, // api.analysisInfo of the open project, or null
+  view: null, // describeView of what is shown
+  viewInfo: null, // what renderView was last given
+  switching: false, // another folder is being opened: nothing is claimed, committed or sent
+  pendingView: null, // what a click asked for, shown until it is there
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -225,6 +234,22 @@ const elements = {
   createBranchButton: document.getElementById('create-branch'),
   newBranchNameInput: document.getElementById('new-branch-name'),
   branchStatus: document.getElementById('branch-status'),
+  newAnalysisName: document.getElementById('new-analysis-name'),
+  startAnalysisButton: document.getElementById('start-analysis'),
+  analysisList: document.getElementById('analysis-list'),
+  analysisStatus: document.getElementById('analysis-status'),
+  analysisFolderNote: document.getElementById('analysis-folder-note'),
+  getRawDataButton: document.getElementById('get-raw-data'),
+  viewBanner: document.getElementById('view-banner'),
+  viewSwitch: document.getElementById('view-switch'),
+  viewOffer: document.getElementById('view-offer'),
+  viewOfferStart: document.getElementById('view-offer-start'),
+  viewRaw: document.getElementById('view-raw'),
+  viewAnalysis: document.getElementById('view-analysis'),
+  viewAnalysisButton: document.getElementById('view-analysis-button'),
+  viewAnalysisName: document.getElementById('view-analysis-name'),
+  viewAnalysisList: document.getElementById('view-analysis-list'),
+  saveView: document.getElementById('save-view'),
   workingTreeSummary: document.getElementById('working-tree-summary'),
   changedFilesOutput: document.getElementById('changed-files-output'),
   changedFilesRefreshButton: document.getElementById('changed-files-refresh'),
@@ -455,7 +480,7 @@ elements.continueProjectButton.addEventListener('click', async () => {
 async function openRecentProject(projectPath) {
   setLastActionState('Switching to recent project...', 'idle')
   elements.projectPath.value = projectPath
-  elements.commandProjectPath.value = projectPath
+  // detectProjectType makes it the active folder, once it is open.
   // Don't set the header before detectProjectType: that call awaits
   // adapter:detectProject, which is what authorizes projectPath in main.js.
   // Setting the header first fires refreshLastCommitMeta/refreshProjectHealth
@@ -774,7 +799,7 @@ function updateCreateProjectSourceMode() {
   elements.createProjectPathHint.textContent = isRemote
     ? 'The dataset is copied into a new folder with this name inside the location.'
     : 'The project is created as a new folder with this name inside the location. If it looks like a BIDS ' +
-      'dataset, subject/rawdata/derivatives/sourcedata folders are automatically nested into subdatasets.'
+      'dataset, subject, rawdata and sourcedata folders are automatically nested into subdatasets.'
 }
 
 elements.createSourceNewRadio.addEventListener('change', updateCreateProjectSourceMode)
@@ -895,6 +920,10 @@ elements.runForm.addEventListener('submit', async (event) => {
     command: elements.runCommand.value.trim(),
     inputs: linesOf(elements.runInputs.value),
     outputs: linesOf(elements.runOutputs.value)
+  }
+  if (!(await viewStillHolds(projectPath))) {
+    elements.runHint.textContent = elements.commandOutput.textContent // the form stays, with what was typed
+    return
   }
   // Close first: the running strip (progress, Cancel) must not sit behind the dimmed form.
   closeRunDialog()
@@ -1038,13 +1067,19 @@ async function runCreateNewProject(targetPath) {
     await api.ensureBidsMarker(targetPath).catch(() => {})
   }
 
-  elements.commandProjectPath.value = targetPath
   elements.projectPath.value = targetPath
-  setCurrentProjectHeader(targetPath, 'unknown')
   const nestResult = await detectAndMaybeNestBids(targetPath, elements.createProjectButton)
   if (nestResult) {
     elements.createProjectOutput.innerHTML += renderBidsNestSummary(nestResult)
   }
+  noteNotOpened(targetPath)
+}
+
+// Made but not opened (not trusted, say): the project open before stays, so say where the new one is.
+function noteNotOpened(targetPath) {
+  if (state.rootProjectPath === targetPath) return
+  elements.createProjectOutput.hidden = false
+  elements.createProjectOutput.insertAdjacentText('beforeend', ' It was created but not opened: open it under Open Project.')
 }
 
 // Replaces the old standalone Get from Remote action: clones exactly as
@@ -1079,10 +1114,9 @@ async function runCreateFromRemote(targetPath) {
     return
   }
 
-  elements.commandProjectPath.value = targetPath
   elements.projectPath.value = targetPath
-  setCurrentProjectHeader(targetPath, 'unknown')
   await detectProjectType(targetPath)
+  noteNotOpened(targetPath)
 }
 
 // Full-app modal overlay shown for the duration of a multi-step automated
@@ -1117,7 +1151,7 @@ function hideGlobalBusyOverlay() {
 // [] once everything is already nested, so calling this on every open/detect
 // is a no-op in the common case.
 async function detectAndMaybeNestBids(projectPath, button) {
-  await detectProjectType(projectPath)
+  if (!(await detectProjectType(projectPath))) return null
   if (!state.rootProjectIsBids || !isBidsAutoNestEnabled()) {
     return null
   }
@@ -1263,6 +1297,8 @@ elements.saveProjectButton.addEventListener('click', async () => {
     if (!latestStatus) {
       return
     }
+    // After the scan, whose own errors say more; before anything is committed.
+    if (!(await viewStillHolds(projectPath))) return
 
     if (latestStatus.conflictCount > 0) {
       elements.commandOutput.textContent =
@@ -1373,7 +1409,7 @@ elements.updateProjectButton.addEventListener('click', async () => {
 
 elements.publishProjectButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
-  if (!projectPath) {
+  if (!projectPath || !(await viewStillHolds(projectPath))) {
     return
   }
 
@@ -1405,7 +1441,7 @@ elements.publishProjectButton.addEventListener('click', async () => {
   const result = await runWorkflowCommand('push', { projectPath, remoteName }, elements.publishProjectButton)
   // A failed send keeps its own error line; the server-folder note would hide it.
   if (prepNote && result?.ok === true) setLastActionState(prepNote.text, prepNote.tone)
-  if (result?.notSent) setLastActionState(notSentText(result.notSent), 'warning') // matters more than the note
+  if (result?.notSent) setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning') // matters more than the note
   if (isSourceRefusal('push', result)) {
     // Learn from the refusal (wording only): a network problem or a stop never gets here.
     try {
@@ -1541,13 +1577,15 @@ elements.refreshBranchesButton.addEventListener('click', async () => {
   await refreshBranchList(projectPath)
 })
 
-elements.switchBranchButton.addEventListener('click', async () => {
+elements.switchBranchButton.addEventListener('click', () =>
+  switchToBranch(elements.branchSelect.value.trim(), elements.switchBranchButton))
+
+async function switchToBranch(branchName, button) {
   const projectPath = readProjectPath()
   if (!projectPath) {
     return
   }
 
-  const branchName = elements.branchSelect.value.trim()
   if (!branchName) {
     setBranchStatus('Select a branch before switching.', 'error')
     setLastActionState('Select a branch before switching.', 'error')
@@ -1559,13 +1597,465 @@ elements.switchBranchButton.addEventListener('click', async () => {
     return
   }
 
-  const result = await runWorkflowCommand('switchBranch', { projectPath, branchName }, elements.switchBranchButton)
+  const fromList = Boolean(button) && elements.analysisList.contains(button)
+  const result = await runWorkflowCommand('switchBranch', { projectPath, branchName }, button)
   if (!result?.ok) {
+    button?.focus() // a busy button loses the keyboard
     return
   }
 
-  setBranchStatus(`Switched to ${branchName}.`, 'success')
   await refreshBranchList(projectPath)
+  setBranchStatus(`Switched to ${displayName(branchName)}.`, 'success')
+  // The list was rebuilt without this button: the keyboard stays on the same branch.
+  const row = fromList ? elements.analysisList.querySelector(`li[data-branch="${CSS.escape(branchName)}"]`) : button
+  row?.focus()
+}
+
+// A run the person can Stop, listed with the other running commands.
+async function trackedRun(label, call) {
+  const runId = createRunId()
+  trackRun(runId, label)
+  try {
+    return await call(runId)
+  } finally {
+    untrackRun(runId)
+  }
+}
+
+// These save something too. Same rule and dialog as Save.
+async function identityMissingForAnalysis() {
+  if (!shouldBlockForIdentity('save', state.gitIdentity)) return false
+  await refreshGitIdentity()
+  if (!shouldBlockForIdentity('save', state.gitIdentity)) return false
+  setAnalysisStatus(identityMissingResult('save').userError.message)
+  openIdentityDialog()
+  return true
+}
+
+function setAnalysisStatus(message) {
+  elements.analysisStatus.textContent = message
+}
+
+// Warnings in full: in the panel's status line and, one per line, under "Details of last action".
+function reportAnalysis(headline, messages, tone) {
+  setAnalysisStatus([headline, ...messages].join(' '))
+  setLastActionState(headline, tone)
+  elements.commandOutput.replaceChildren(...[headline, ...messages].map((line) => {
+    const paragraph = document.createElement('p')
+    paragraph.className = 'analysis-text'
+    paragraph.textContent = line
+    return paragraph
+  }))
+}
+
+function renderAnalysisList() {
+  const info = state.analysis
+  elements.analysisList.replaceChildren(...branchRows(info).map((row) => {
+    const item = document.createElement('li')
+    item.dataset.branch = row.name
+    item.tabIndex = -1
+    const name = document.createElement('span')
+    name.className = 'analysis-name'
+    name.textContent = row.label
+    const what = document.createElement('span')
+    what.className = 'hint-inline'
+    what.textContent = row.what
+    const mark = document.createElement('label')
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = row.switchState === 'on' || (row.switchState === 'disabled' && info.analyses.includes(row.name))
+    box.disabled = row.switchState === 'disabled'
+    box.dataset.branch = row.name
+    box.setAttribute('aria-label', `Analysis: ${row.label}`)
+    mark.append(box, 'Analysis')
+    item.append(name, what, mark)
+    if (row.switchNote) {
+      const note = document.createElement('span')
+      note.className = 'hint-inline'
+      note.textContent = row.switchNote
+      item.append(note)
+    }
+    if (row.action) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'button button-ghost button-inline'
+      button.textContent = row.action
+      button.dataset.branch = row.name
+      button.dataset.action = row.action
+      button.setAttribute('aria-label', `${row.action} ${row.label}`)
+      item.append(button)
+    }
+    return item
+  }))
+  applyAnalysisLock()
+  proposeAnalysisName()
+}
+
+// A function, not a const: the first draw runs while this module is still loading.
+function isDatasetProject() {
+  return Boolean(state.rootProjectIsBids || state.rootProjectPrism)
+}
+
+// Never over a name somebody typed.
+function proposeAnalysisName() {
+  if (['', 'analysis/', 'derivatives'].includes(elements.newAnalysisName.value.trim())) {
+    elements.newAnalysisName.value = proposedName(state.analysis, isDatasetProject())
+  }
+}
+
+const hasAnalyses = () => (state.analysis?.analyses?.length ?? 0) > 0
+
+// The two buttons, the colour of the window, the line at the top and the one by the Save button. Branch names are
+// untrusted: text only.
+function renderView(info) {
+  state.viewInfo = info
+  drawView()
+}
+
+function drawView() {
+  const known = describeView(state.switching ? null : state.viewInfo, { dataset: isDatasetProject() })
+  // There as soon as the window knows it is where the click asked to go; the file list may take longer.
+  const want = state.pendingView
+  if (want && known.show && known.mode === want.mode && (want.mode !== 'analysis' || known.chosen === want.chosen)) {
+    state.pendingView = null
+  }
+  const view = state.pendingView ? { ...known, show: true, offer: false, ...state.pendingView } : known
+  state.view = view
+  if (view.show) {
+    document.body.dataset.view = view.mode
+  } else {
+    delete document.body.dataset.view
+    elements.viewAnalysis.open = false
+  }
+  elements.viewBanner.hidden = elements.viewSwitch.hidden = elements.saveView.hidden = !view.show
+  elements.viewOffer.hidden = !view.offer
+  elements.viewBanner.textContent = view.banner
+  elements.saveView.textContent = view.saveLabel
+  // On another branch of the raw data folder a click still goes somewhere, so it is not "here".
+  elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw' && !view.rawGoes))
+  elements.viewAnalysisButton.setAttribute('aria-current', String(view.mode === 'analysis'))
+  elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : ''
+  const entry = (label, data) => {
+    const item = document.createElement('li')
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'button button-ghost'
+    button.textContent = label
+    Object.assign(button.dataset, data)
+    if (data.branch && data.branch === view.chosen) button.setAttribute('aria-current', 'true')
+    item.append(button)
+    return item
+  }
+  // ponytail: an analysis folder lists what it knows; ones started later appear after going to Raw data.
+  elements.viewAnalysisList.replaceChildren(
+    ...view.choices.map((branch) => entry(displayName(branch), { branch })), entry('New analysis…', { new: '' }))
+}
+
+function setSwitching(switching) {
+  state.switching = switching
+  document.body.toggleAttribute('data-opening', switching)
+  drawView()
+  updateSaveButtonState()
+}
+
+// Colour and words change with the click, before the other folder is there. Nothing is saved or sent meanwhile.
+async function showingOpening(mode, what, chosen, task) {
+  const before = state.pendingView
+  state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: 'Wait until the folder is open.', rawGoes: null }
+  drawView()
+  updateSaveButtonState()
+  try {
+    return await task()
+  } finally {
+    state.pendingView = before
+    drawView()
+    updateSaveButtonState()
+  }
+}
+
+// Right before something is committed or sent: is the folder still what the window says? A branch switched outside
+// the app may give no sign of its own. false: nothing is to be done, and the window is drawn again.
+async function viewStillHolds(projectPath) {
+  if (state.pendingView) {
+    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    return false
+  }
+  if (state.rootProjectClassification === 'unknown') return true // no repository: nothing to tell apart
+  const claim = (info) => JSON.stringify([describeView(info).mode, info?.current ?? null])
+  const info = await api.analysisInfo(projectPath).catch(() => null)
+  if (readProjectPath() !== projectPath) return false // another project meanwhile
+  if (claim(info ?? { failed: true }) === claim(state.viewInfo)) return true
+  const message = 'Nothing was done: this folder is no longer what the window showed. Read the line at the top, then try again.'
+  elements.commandOutput.textContent = message
+  setLastActionState(message, 'warning')
+  await refreshBranchList(projectPath)
+  return false
+}
+
+// A branch switched outside the app must not leave the old claim on the screen.
+// ponytail: asks git on every file change and window focus; compare HEAD first if Windows timing shows it.
+async function recheckView() {
+  const projectPath = state.rootProjectPath
+  if (!projectPath || state.pendingCommands.size > 0) return
+  const info = await api.analysisInfo(projectPath).catch(() => null)
+  if (projectPath === state.rootProjectPath && JSON.stringify(info) !== JSON.stringify(state.analysis)) {
+    await refreshBranchList(projectPath)
+  }
+}
+window.addEventListener('focus', () => void recheckView())
+
+// "Raw data" in an analysis folder: the main process says which folder that is. Returns it once it is open.
+async function openRawFolder() {
+  const projectPath = readProjectPath()
+  if (!projectPath) return null
+  try {
+    const result = await api.openRawData(projectPath)
+    if (!result.ok) {
+      reportAnalysis('Could not open the raw data.', [result.reason], 'error')
+      return null
+    }
+    if (readProjectPath() !== projectPath) return null // another project was opened meanwhile: stay there
+    await openRecentProject(result.path)
+    return state.rootProjectPath === result.path ? result.path : null
+  } catch (error) {
+    reportAnalysis('Could not open the raw data.', [friendlyIpcError(error)], 'error')
+    return null
+  }
+}
+
+// One change of view at a time: both buttons would otherwise open folders over each other.
+let changingView = false
+async function changeView(task) {
+  if (changingView) return
+  changingView = true
+  elements.viewSwitch.setAttribute('aria-busy', 'true')
+  elements.viewAnalysis.open = false
+  try {
+    await task()
+  } finally {
+    changingView = false
+    elements.viewSwitch.removeAttribute('aria-busy')
+  }
+}
+
+elements.viewRaw.addEventListener('click', () => changeView(async () => {
+  const { rawGoes } = state.view
+  const go = async () => {
+    if (rawGoes === 'folder' && !(await openRawFolder())) return false
+    if (rawGoes === 'switch') await switchToBranch(state.analysis.rawBranch, null)
+    return true
+  }
+  if (rawGoes && !(await showingOpening('raw', 'the raw data', null, go))) return
+  showHome()
+  elements.viewRaw.focus()
+}))
+
+const nameNewAnalysis = () => {
+  showTools('project-setup-zone')
+  elements.newAnalysisName.focus()
+}
+elements.viewOfferStart.addEventListener('click', nameNewAnalysis)
+
+// branch undefined: a new one.
+const chooseAnalysis = (branch) => changeView(async () => {
+  elements.viewAnalysisButton.focus()
+  if (branch !== undefined && branch === state.view.chosen) return
+  // Analyses are started and opened from the raw data folder.
+  const fromRaw = async () => !state.analysis?.inAnalysisFolder || Boolean(await openRawFolder())
+  if (branch === undefined) {
+    if (await fromRaw()) nameNewAnalysis()
+    return
+  }
+  await showingOpening('analysis', `the analysis: ${displayName(branch)}`, branch, async () => {
+    if (await fromRaw()) await openAnalysisBranch(branch, null)
+  })
+  elements.viewAnalysisButton.focus()
+})
+
+elements.viewAnalysisList.addEventListener('click', (event) => {
+  const button = event.target.closest('button')
+  if (button) void chooseAnalysis(button.dataset.branch)
+})
+
+// One click where there is nothing to choose; the pull-down only with several, or inside an analysis.
+elements.viewAnalysisButton.addEventListener('click', (event) => {
+  const { mode, choices } = state.view
+  if (mode === 'analysis' || choices.length > 1) return
+  event.preventDefault()
+  if (choices.length === 0) nameNewAnalysis()
+  else void chooseAnalysis(choices[0])
+})
+
+elements.viewAnalysis.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return
+  elements.viewAnalysis.open = false
+  elements.viewAnalysisButton.focus()
+})
+elements.viewAnalysis.addEventListener('focusout', (event) => {
+  if (!elements.viewAnalysis.contains(event.relatedTarget)) elements.viewAnalysis.open = false
+})
+
+// An analysis folder stays on its analysis. Also called after a busy button is switched on again.
+function applyAnalysisLock() {
+  const info = state.analysis
+  const locked = Boolean(info?.inAnalysisFolder)
+  elements.analysisFolderNote.hidden = !locked
+  elements.getRawDataButton.hidden = !locked
+  elements.newAnalysisName.disabled = locked
+  elements.startAnalysisButton.disabled = locked || !info
+  elements.createBranchButton.disabled = locked
+  elements.newBranchNameInput.disabled = locked
+  elements.branchSelect.disabled = locked
+  elements.timeMachineBranchFromHereButton.disabled = locked
+  elements.timeMachineBranchName.disabled = locked
+  elements.timeMachineBranchFromHereButton.title = locked ? 'This folder is for one analysis and stays on it.' : ''
+  if (locked) elements.switchBranchButton.disabled = true
+}
+
+// Opens the analysis in its own folder and makes that the current project.
+async function openAnalysisBranch(branch, button) {
+  const projectPath = readProjectPath()
+  if (!projectPath) {
+    return
+  }
+  const label = displayName(branch)
+  setButtonBusy(button, true)
+  await showingOpening('analysis', `the analysis: ${label}`, branch, async () => {
+    try {
+      setAnalysisStatus(`Opening ${label}…`)
+      const result = await trackedRun(`Open analysis ${label}`, (runId) => api.openAnalysis(projectPath, branch, runId))
+      if (result.cancelled) {
+        setAnalysisStatus('Nothing was created. Choose Open to try again.')
+        return
+      }
+      if (!result.ok) {
+        reportAnalysis('Could not open the analysis.', [result.reason], 'error')
+        return
+      }
+      if (readProjectPath() !== projectPath) {
+        return // another project was opened meanwhile: stay there
+      }
+      await openRecentProject(result.path)
+      setAnalysisStatus('')
+      if (result.reason) {
+        reportAnalysis('The analysis is open, but not everything is there.', [result.reason], 'warning')
+      }
+    } catch (error) {
+      reportAnalysis('Could not open the analysis.', [friendlyIpcError(error)], 'error')
+    } finally {
+      setButtonBusy(button, false)
+      applyAnalysisLock()
+    }
+  })
+}
+
+elements.startAnalysisButton.addEventListener('click', async () => {
+  const projectPath = readProjectPath()
+  const name = elements.newAnalysisName.value.trim()
+  if (!projectPath) {
+    return
+  }
+  const problem = newAnalysisProblem(name)
+  if (problem) {
+    setAnalysisStatus(problem)
+    return
+  }
+  if (await identityMissingForAnalysis()) {
+    return
+  }
+  setButtonBusy(elements.startAnalysisButton, true)
+  let result
+  try {
+    result = await api.startAnalysis(projectPath, name)
+  } catch (error) {
+    result = { ok: false, reason: friendlyIpcError(error) }
+  } finally {
+    setButtonBusy(elements.startAnalysisButton, false)
+  }
+  if (!result.ok) {
+    reportAnalysis('The analysis was not started.', [result.reason], 'error')
+    return
+  }
+  elements.newAnalysisName.value = 'analysis/'
+  await refreshBranchList(projectPath)
+  await openAnalysisBranch(result.branch, elements.startAnalysisButton)
+})
+
+elements.analysisList.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action]')
+  if (!button) {
+    return
+  }
+  if (button.dataset.action === 'Open') {
+    await openAnalysisBranch(button.dataset.branch, button)
+  } else {
+    await switchToBranch(button.dataset.branch, button)
+  }
+})
+
+elements.analysisList.addEventListener('change', async (event) => {
+  const box = event.target.closest('input[data-branch]')
+  if (!box) {
+    return
+  }
+  const projectPath = readProjectPath()
+  if (!projectPath) {
+    box.checked = !box.checked // nothing was changed, so the switch must not look as if
+    return
+  }
+  const { branch } = box.dataset
+  const on = box.checked
+  if (!on && !window.confirm(markConfirmText(branch))) {
+    box.checked = true
+    return
+  }
+  if (await identityMissingForAnalysis()) {
+    box.checked = !on
+    return
+  }
+  box.disabled = true
+  try {
+    const result = await api.markAnalysis(projectPath, branch, on)
+    if (result.ok) {
+      setAnalysisStatus(markedText(on, result.folderExists))
+    } else {
+      reportAnalysis('The switch was not changed.', [result.reason], 'error')
+    }
+  } catch (error) {
+    reportAnalysis('The switch was not changed.', [friendlyIpcError(error)], 'error')
+  }
+  await refreshBranchList(projectPath)
+  // The list was rebuilt: the keyboard stays on the same switch.
+  elements.analysisList.querySelector(`input[data-branch="${CSS.escape(branch)}"]`)?.focus()
+})
+
+elements.getRawDataButton.addEventListener('click', async () => {
+  const projectPath = readProjectPath()
+  if (!projectPath || await identityMissingForAnalysis()) {
+    return
+  }
+  setButtonBusy(elements.getRawDataButton, true)
+  try {
+    setAnalysisStatus('Getting new raw data…')
+    const result = await trackedRun('Get new raw data', (runId) => api.getNewRawData(projectPath, runId))
+    const headline = result.conflicts
+      ? 'New raw data: some files need a decision.'
+      : result.ok ? 'New raw data is in this analysis.' : 'New raw data was not brought in completely.'
+    const tone = result.ok && !result.conflicts && result.warnings.length === 0 ? 'success' : result.ok ? 'warning' : 'error'
+    reportAnalysis(headline, result.warnings.map((warning) => warning.message), tone)
+    await refreshBranchList(projectPath)
+    await refreshWorkingTreeStatus(projectPath)
+    await refreshFileBrowser(projectPath)
+    void refreshLastCommitMeta(projectPath)
+    void refreshProjectHealth(projectPath, { fresh: true })
+    if (result.conflicts) {
+      showHome({ focus: true }) // the banner lives on the project page, not in Tools
+    }
+  } catch (error) {
+    reportAnalysis('New raw data was not brought in.', [friendlyIpcError(error)], 'error')
+  } finally {
+    setButtonBusy(elements.getRawDataButton, false)
+  }
 })
 
 elements.mergeBranchButton.addEventListener('click', async () => {
@@ -2309,6 +2799,7 @@ elements.deleteProjectForm.addEventListener('submit', async (event) => {
     if (state.rootProjectPath === target.projectPath) {
       state.rootProjectPath = null
       elements.commandProjectPath.value = ''
+      renderView(null)
       setProjectDependentSectionsVisible(false)
       setOnboardingExpanded(true)
     }
@@ -2516,16 +3007,24 @@ api.onFilesChanged(({ projectPath }) => {
     return
   }
 
+  void recheckView()
+
   void refreshWorkingTreeStatus(state.rootProjectPath)
   void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
 })
 
+// Makes `projectPath` the open project. false: it was not opened, or a later open took over.
 async function detectProjectType(projectPath) {
+  const token = nextRequestToken('open')
+  const latest = () => isLatestRequestToken('open', token)
+  setSwitching(projectPath !== state.rootProjectPath)
   try {
     const result = await api.detectProject(projectPath)
+    if (!latest()) return false
     elements.classificationOutput.hidden = false
     elements.classificationOutput.innerHTML = renderProjectCheckOutput(result)
     state.rootProjectPath = projectPath
+    elements.commandProjectPath.value = projectPath
     state.rootProjectClassification = result.classification
     state.rootProjectIsBids = Boolean(result.isBids)
     resetDataPanel()
@@ -2547,19 +3046,31 @@ async function detectProjectType(projectPath) {
     // making project opens feel sluggish. Only fall back to refreshing them
     // directly if dataset listing itself failed and skipped that work.
     const datasetsRefreshed = await refreshDatasetList(projectPath)
-    await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
     if (!datasetsRefreshed) {
-      await refreshWorkingTreeStatus(elements.commandProjectPath.value.trim() || projectPath)
-      updateSaveButtonState()
+      await refreshBranchList(projectPath) // raw data or analysis must show
+      await refreshWorkingTreeStatus(projectPath)
     }
+    if (latest()) setSwitching(false) // the file list may take long: not worth waiting for
+    await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
+    return true
   } catch (error) {
+    if (!latest()) return false
+    // The project that was open stays the one that is acted on.
+    elements.commandProjectPath.value = state.rootProjectPath ?? ''
     elements.classificationOutput.hidden = false
     elements.classificationOutput.textContent = String(error.message)
     setLastActionState('Could not check this project folder.', 'error')
+    return false
+  } finally {
+    if (latest()) setSwitching(false)
   }
 }
 
 function readProjectPath() {
+  if (state.switching) {
+    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    return null
+  }
   const path = elements.commandProjectPath.value.trim()
   if (!path) {
     elements.commandOutput.textContent = 'Set an active project folder first.'
@@ -2675,6 +3186,15 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     return cancelledResult(commandName)
   }
 
+  // Whatever commits, sends or merges waits until the window shows the folder it would act on.
+  if (state.switching || (state.pendingView && commandName !== 'switchBranch')) {
+    // These change no history and send nothing; a download started before keeps going.
+    if (!['get', 'drop', 'verify', 'cloneInstall', 'createProject'].includes(commandName)) {
+      setLastActionState('Wait: the other folder is still opening.', 'warning')
+      return null
+    }
+  }
+
   if (shouldBlockForIdentity(commandName, state.gitIdentity)) {
     // Re-read once: the identity may have been fixed in a terminal since launch.
     await refreshGitIdentity()
@@ -2745,7 +3265,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     }
 
     if (result.notSent) {
-      setLastActionState(notSentText(result.notSent), 'warning')
+      setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning')
     } else if (result.ok) {
       setLastActionState(
         result.warnings?.length
@@ -2774,6 +3294,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
 
     if (state.pendingCommands.size === 0 && state.watchRefreshPending) {
       state.watchRefreshPending = false
+      void recheckView()
       void refreshWorkingTreeStatus(state.rootProjectPath)
       void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
     }
@@ -3133,13 +3654,22 @@ elements.filesOutput.addEventListener(
   true
 )
 
-async function refreshBranchList(projectPath) {
+// A reload overtaken by a newer one waits for it: whoever called finds the new list on screen.
+let latestBranchList
+function refreshBranchList(projectPath) {
+  return (latestBranchList = loadBranchList(projectPath))
+}
+
+async function loadBranchList(projectPath) {
   if (!projectPath) {
     elements.branchSelect.innerHTML = ''
     elements.switchBranchButton.disabled = true
     state.currentBranch = null
     state.localBranches = []
+    state.analysis = null
     renderMergeBranchSelect()
+    renderAnalysisList()
+    renderView(null)
     setBranchStatus('Load a project to manage branches.', 'idle')
     return
   }
@@ -3148,16 +3678,23 @@ async function refreshBranchList(projectPath) {
   setBranchStatus('Loading branches...', 'idle')
 
   try {
-    const branchSnapshot = await api.listBranches(projectPath)
+    const [branchSnapshot, analysis] = await Promise.all([
+      api.listBranches(projectPath),
+      api.analysisInfo(projectPath).catch(() => null) // the list stays empty; the main process still guards every command
+    ])
     if (!isLatestRequestToken('branches', requestToken)) {
-      return
+      return latestBranchList
     }
 
     const branchNames = Array.isArray(branchSnapshot.branches) ? branchSnapshot.branches : []
     state.currentBranch = branchSnapshot.currentBranch || null
     state.detachedHead = Boolean(branchSnapshot.detachedHead)
     state.localBranches = branchNames
+    state.analysis = analysis
     renderMergeBranchSelect()
+    renderAnalysisList()
+    // A folder that is no repository has nothing to tell apart; for any other, no answer means "cannot tell".
+    renderView(state.rootProjectClassification === 'unknown' ? null : analysis ?? { failed: true })
     elements.branchSelect.innerHTML = ''
 
     if (branchNames.length === 0) {
@@ -3170,7 +3707,8 @@ async function refreshBranchList(projectPath) {
       return
     }
 
-    for (const branchName of branchNames) {
+    const offered = branchesToOffer(branchNames, analysis)
+    for (const branchName of offered) {
       const option = document.createElement('option')
       option.value = branchName
       option.textContent = branchName
@@ -3179,8 +3717,8 @@ async function refreshBranchList(projectPath) {
 
     const currentBranch = branchSnapshot.currentBranch?.trim()
     if (currentBranch && branchNames.includes(currentBranch)) {
-      elements.branchSelect.value = currentBranch
-      setBranchStatus(`Current branch: ${currentBranch}`, 'success')
+      if (offered.includes(currentBranch)) elements.branchSelect.value = currentBranch
+      setBranchStatus(`Current branch: ${displayName(currentBranch)}`, 'success')
     } else if (branchSnapshot.detachedHead) {
       setBranchStatus('Detached HEAD detected. Choose a branch to switch.', 'error')
     } else {
@@ -3189,11 +3727,15 @@ async function refreshBranchList(projectPath) {
 
     elements.switchBranchButton.disabled = false
     renderMergeBanner()
+    if (analysis?.inAnalysisFolder || offered.length === 0) elements.switchBranchButton.disabled = true
   } catch (error) {
     if (!isLatestRequestToken('branches', requestToken)) {
       return
     }
 
+    state.analysis = null
+    renderAnalysisList()
+    renderView(state.rootProjectClassification === 'unknown' ? null : { failed: true })
     elements.branchSelect.innerHTML = ''
     const fallbackOption = document.createElement('option')
     fallbackOption.value = ''
@@ -3707,7 +4249,8 @@ const CHANGED_FILES_RENDER_LIMIT = 300
 const TM_RESTORE_FILES_RENDER_LIMIT = 100
 
 function renderChangedFilesSelection() {
-  resetDiffsOnProjectChange(readProjectPath())
+  // Not readProjectPath(): drawing a list is not an action, and says nothing to the person.
+  resetDiffsOnProjectChange(elements.commandProjectPath.value.trim() || null)
   const files = state.workingTreeSnapshot?.files ?? []
   if (files.length === 0) {
     elements.changedFilesOutput.textContent = 'No changed files detected.'
@@ -3837,7 +4380,7 @@ function updateSaveButtonState() {
     prismMode
   })
 
-  elements.saveProjectButton.disabled = gating.disabled
+  elements.saveProjectButton.disabled = gating.disabled || state.switching || Boolean(state.pendingView)
   elements.saveProjectButton.title = gating.disabled ? gating.guidance.text : SAVE_BUTTON_TITLE
   elements.saveProjectButton.hidden = Boolean(snapshot?.mergeInProgress)
   renderSaveValidity() // "files changed since the check" follows every status refresh
@@ -3872,15 +4415,16 @@ elements.useSuggestionButton.addEventListener('click', () => {
 })
 
 function renderMergeBranchSelect() {
-  const candidates = mergeCandidates(state.localBranches, state.currentBranch)
+  const candidates = branchesToOffer(mergeCandidates(state.localBranches, state.currentBranch), state.analysis)
   const chosen = mergeSelection(candidates, elements.mergeBranchSelect.value)
   elements.mergeBranchSelect.innerHTML = candidates.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('')
   elements.mergeBranchSelect.value = chosen
   elements.mergeBranchButton.disabled = candidates.length === 0
+  elements.mergeBranchSelect.disabled = Boolean(state.analysis?.inAnalysisFolder)
 }
 
 function renderMergeBanner() {
-  const model = mergeBannerModel(state.workingTreeSnapshot, state.currentBranch)
+  const model = rawDataBanner(mergeBannerModel(state.workingTreeSnapshot, state.currentBranch), state.workingTreeSnapshot, state.analysis)
   elements.mergeBanner.hidden = !model.visible
   if (!model.visible) {
     return
@@ -3889,13 +4433,14 @@ function renderMergeBanner() {
   elements.mergeSummary.textContent = model.summary
   elements.mergeFinishButton.disabled = !model.canFinish
   elements.mergeConflictList.innerHTML = model.conflicts
-    .map(
-      (file) =>
-        `<li><span>${escapeHtml(file.path)}</span> ` +
-        `<button type="button" class="button button-ghost button-inline" data-side="ours" data-path="${escapeHtml(file.path)}">${escapeHtml(file.oursLabel)}</button> ` +
-        `<button type="button" class="button button-ghost button-inline" data-side="theirs" data-path="${escapeHtml(file.path)}">${escapeHtml(file.theirsLabel)}</button> ` +
-        `<button type="button" class="button button-ghost button-inline" data-side="manual" data-path="${escapeHtml(file.path)}">I fixed it myself</button></li>`
-    )
+    .map((file) => {
+      const choice = (side, label) =>
+        `<button type="button" class="button button-ghost button-inline" data-side="${side}" data-path="${escapeHtml(file.path)}">${escapeHtml(label)}</button>`
+      const buttons = model.rawOnly
+        ? [choice('theirs', file.theirsLabel)]
+        : [choice('ours', file.oursLabel), choice('theirs', file.theirsLabel), choice('manual', 'I fixed it myself')]
+      return `<li><span>${escapeHtml(file.path)}</span> ${buttons.join(' ')}</li>`
+    })
     .join('')
 }
 
@@ -4073,7 +4618,7 @@ function buildWorkflowStatusLine(result) {
   }
 
   if (result.commandName === 'push') {
-    if (result.notSent) return notSentText(result.notSent)
+    if (result.notSent) return notSentText(result.notSent, { hasAnalyses: hasAnalyses() })
     return 'Send my saves finished.'
   }
 
@@ -4250,6 +4795,12 @@ function setCurrentProjectHeader(projectPath, classification) {
   // Only a different project sends us Home; re-rendering the same one (e.g. Convert to subdataset) must not close Tools.
   if (projectPath !== state.headerProjectPath) {
     state.headerProjectPath = projectPath
+    // The colour and the claim belong to the project that was open; a late answer about it is dropped.
+    nextRequestToken('branches')
+    state.analysis = null
+    renderView(null)
+    elements.analysisStatus.textContent = ''
+    elements.newAnalysisName.value = 'analysis/'
     showHome()
   }
 
@@ -4279,6 +4830,8 @@ async function refreshPrismInspect(projectPath) {
     state.rootProjectPrism = null
   }
   elements.currentProjectPrismBadge.hidden = state.rootProjectPrism?.kind !== 'prism'
+  proposeAnalysisName()
+  drawView() // PRISM is known only now
   updateSaveButtonState()
 }
 
@@ -5314,7 +5867,7 @@ function renderFileTreeNodes(children, expandAll, depth) {
         // whether it's registered in state.datasets, not its gitStatus.
         const isRegisteredSubdataset = (state.datasets ?? []).some((dataset) => dataset.relativePath === node.name)
         const convertButton =
-          depth === 0 && !isRegisteredSubdataset && !node.saved
+          depth === 0 && !isRegisteredSubdataset && !node.saved && node.name.toLowerCase() !== 'derivatives'
             ? `<button type="button" class="button button-ghost button-mini" data-convert-subdataset-path="${escapeHtml(node.name)}">Convert to subdataset</button>`
             : ''
         return (

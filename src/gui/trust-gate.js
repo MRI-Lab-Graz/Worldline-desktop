@@ -22,7 +22,7 @@ export async function isEmptyOrMissing(path) {
 // The path is shown the way the folder really is: ".." resolved, control and bidi characters removed, and kept
 // short with both ends visible. A folder name from an archive must not be able to reorder or hide what the prompt says.
 const MAX_PATH = 300
-function cleanPath(path) {
+export function cleanPath(path) {
   const flat = resolve(String(path)).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()
   return flat.length > MAX_PATH ? `${flat.slice(0, 60)}…${flat.slice(-(MAX_PATH - 61))}` : flat
 }

@@ -4,7 +4,15 @@ import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, basename, parse } from 'node:path'
-import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { DataLadAdapter as RealAdapter } from '../src/datalad/adapter.js'
+
+// These tests pin each command's own git and datalad calls with a fake runner. The analysis gate in front of them
+// is tested with real git in analysis-guard-real-git.test.js.
+class DataLadAdapter extends RealAdapter {
+  constructor(options) {
+    super({ analysisGate: async () => null, sendCheck: async () => null, runWatch: async () => async () => null, ...options })
+  }
+}
 
 class FakeRunner {
   constructor() {
@@ -1068,9 +1076,10 @@ test('runCommand routes get without explicit paths to datalad get on the whole d
   assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'get', '-d', '.'])
 })
 
-test('runCommand routes update through datalad update --merge', async () => {
+test('runCommand fetches updates through datalad update, without letting it merge', async () => {
   const runner = new FakeRunner()
-  runner.set('datalad', ['-C', '/tmp/project', 'update', '--merge'], {
+  runner.set('git', ['-C', '/tmp/project', 'config', '--get-regexp', '^remote\\..*\\.url$'], { exitCode: 1, failed: true }) // no server
+  runner.set('datalad', ['-C', '/tmp/project', 'update'], {
     exitCode: 0,
     stdout: 'update ok\n',
     stderr: '',
@@ -1081,7 +1090,7 @@ test('runCommand routes update through datalad update --merge', async () => {
   const result = await adapter.runCommand('update', { projectPath: '/tmp/project' })
 
   assert.equal(result.ok, true)
-  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'update', '--merge'])
+  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'update'])
 })
 
 test('runCommand routes disconnectRemote through datalad siblings remove', async () => {
@@ -1425,7 +1434,7 @@ test('inspectBidsCandidate reports medium confidence from folder-name heuristics
 
   assert.equal(result.confidence, 'medium')
   assert.equal(result.bidsLikely, true)
-  assert.deepEqual(new Set(result.candidateSubpaths), new Set(['sub-02', 'rawdata', 'derivatives', 'sourcedata']))
+  assert.deepEqual(new Set(result.candidateSubpaths), new Set(['sub-02', 'rawdata', 'sourcedata']))
 })
 
 test('inspectBidsCandidate returns bidsLikely=false for a nonexistent folder without throwing', async () => {
@@ -1491,7 +1500,7 @@ test('findUnnestedBidsCandidates returns un-registered sub-*/rawdata/derivatives
   const adapter = new DataLadAdapter({ runner: new FakeRunner() })
   const candidates = await adapter.findUnnestedBidsCandidates(root)
 
-  assert.deepEqual(new Set(candidates), new Set(['sub-02', 'rawdata', 'derivatives', 'sourcedata']))
+  assert.deepEqual(new Set(candidates), new Set(['sub-02', 'rawdata', 'sourcedata']))
 })
 
 test('findUnnestedBidsCandidates returns an empty array once everything is nested', async () => {

@@ -71,9 +71,13 @@ export function checkingElapsedText(ms) {
 }
 
 // A send that left nested folders behind: which ones, why, and what to do.
-export function notSentText(folders) {
+export function notSentText(folders, { hasAnalyses = false } = {}) {
   const names = folders.slice(0, 5).join(', ') + (folders.length > 5 ? ` and ${folders.length - 5} more` : '')
-  const it = folders.length === 1 ? 'it' : 'them'
+  const one = folders.length === 1
+  if (hasAnalyses && folders.every((folder) => /^derivatives(\/|$)/i.test(folder))) {
+    return `Not sent: ${names}. ${one ? 'It does' : 'They do'} not belong in the raw data. Everything else was sent.`
+  }
+  const it = one ? 'it' : 'them'
   return `Not sent: ${names}. The server has no place for ${it} yet, so ${folders.length === 1 ? 'it is' : 'they are'} only on this computer. Everything else was sent. Sending again will not change this: ask the person who looks after the server to add ${it}.`
 }
 

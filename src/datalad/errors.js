@@ -23,6 +23,9 @@ export const MERGE_PREFLIGHT_ERRORS = Object.freeze({
   }
 })
 
+// Refusals of analysis.js, raised by the adapter before any command runs.
+export const ANALYSIS_REFUSAL_TITLE = 'Raw data and analyses are kept apart'
+
 function hasPattern(text, pattern) {
   return pattern.test((text ?? '').toLowerCase())
 }

@@ -26,3 +26,15 @@ test('smoke skips docs-only commits', async () => {
 test('security checks are never path-filtered', async () => {
   assert.doesNotMatch(await read('security-checks'), /paths(-ignore)?:/)
 })
+
+// Most of src/datalad is tested against real git-annex and DataLad: without them those tests skip, and the coverage
+// number says nothing. Installed from a hash-locked list.
+test('the coverage job has git-annex and DataLad, hash-locked', async () => {
+  const workflow = await read('test-coverage')
+  assert.match(workflow, /pip" install --require-hashes -r build\/coverage-requirements\.txt/)
+  assert.ok(workflow.indexOf('coverage-requirements') < workflow.indexOf('npm run test:coverage'))
+  const lock = await readFile(new URL('../build/coverage-requirements.txt', import.meta.url), 'utf8')
+  for (const pin of [/^datalad==1\.8\.0 /m, /^git-annex==10\.20261026 /m, /--hash=sha256:[0-9a-f]{64}/]) {
+    assert.match(lock, pin)
+  }
+})

@@ -3,14 +3,17 @@ import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
-import { mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
+import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
+import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
+import { repairNestedVersions } from './adjusted-versions.js'
 import { foldersToSend } from './send-plan.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
+import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 import { MAC_PRIVATE_BIN } from './resolve-tool.js'
 import { parseGitStatusPorcelain, parseUnmerged, parseMergeBranch } from './status.js'
 import {
@@ -19,6 +22,54 @@ import {
 } from './schema.js'
 
 const NEST_WORKERS = 4
+
+// What "Get updates" merges into the branch, chosen as `datalad update --merge` chooses it: the server's copy of
+// the branch, plus the "synced/" branches git-annex merges with it. Returns {incoming, adjusted, problem?}.
+async function updateSources(git) {
+  const head = await git('symbolic-ref', '-q', 'HEAD')
+  const current = head.failed ? null : head.stdout.trim().replace(/^refs\/heads\//, '')
+  const adjusted = ADJUSTED_BRANCH_PATTERN.test(current ?? '')
+  const branch = ADJUSTED_BRANCH_PATTERN.exec(current ?? '')?.[1] ?? current
+  const none = (problem) => ({ incoming: [], adjusted, problem })
+
+  const listed = await git('config', '--get-regexp', '^remote\\..*\\.url$')
+  if (listed.failed && listed.exitCode !== 1) {
+    return none('The servers of this folder could not be read.')
+  }
+  const remotes = [...(listed.failed ? '' : listed.stdout).matchAll(/^remote\.(.+)\.url /gm)].map((match) => match[1])
+  if (remotes.length === 0) {
+    return none() // no server: nothing to get
+  }
+  if (!branch) {
+    return none('Could not determine update target: this folder is on no branch.')
+  }
+  let remote = remotes[0]
+  let target = `refs/remotes/${remote}/${branch}`
+  if (remotes.length > 1) {
+    remote = (await git('config', '--get', `branch.${branch}.remote`)).stdout?.trim()
+    if (!remotes.includes(remote)) {
+      return none('Multiple siblings, please specify from which to update.')
+    }
+    const upstream = await git('rev-parse', '--verify', '-q', '--symbolic-full-name', '--end-of-options', `${branch}@{upstream}`)
+    if (upstream.failed) {
+      return none(`Could not determine update target: the branch "${branch}" is not set to take from any branch of ${remote}.`)
+    }
+    target = upstream.stdout.trim()
+  }
+
+  const annex = !(await git('config', '--get', 'annex.uuid')).failed
+  const names = [target, adjusted && `refs/remotes/${remote}/synced/${branch}`, annex && `refs/heads/synced/${branch}`]
+  const incoming = []
+  for (const name of names.filter(Boolean)) {
+    const found = await git('rev-parse', '--verify', '-q', '--end-of-options', name)
+    if (!found.failed) {
+      incoming.push({ ref: found.stdout.trim(), name })
+    } else if (name === target && !adjusted) {
+      return none(`Could not determine update target: the server has no branch "${branch}".`)
+    }
+  }
+  return { incoming, adjusted }
+}
 
 // One plain folder name directly in the project. Never a name git or DataLad use themselves: ".git." and "git~1" reach
 // .git on Windows.
@@ -30,6 +81,15 @@ function isPlainNestName(relativePath) {
   )
 }
 
+// Results are not given nested datasets of their own, whether or not the project has analyses. Existing ones stay.
+const isDerivatives = (path) => inDerivatives(String(path).replaceAll('\\', '/').replace(/^(\.\/)+/, ''))
+const NEVER_NESTED = { code: 'DERIVATIVES_NEVER_NESTED', message: 'derivatives is never made into a nested dataset. Its files are saved like other files.' }
+const refusedNesting = (commandName) => buildCommandResult(
+  commandName,
+  { command: 'git', args: [], exitCode: 1, stdout: '', stderr: NEVER_NESTED.message, failed: true },
+  { ...NEVER_NESTED, title: 'Not nested', technicalDetails: '' }
+)
+
 function removedFolderMessage(paths) {
   const names = paths.slice(0, 5).join(', ') + (paths.length > 5 ? ` and ${paths.length - 5} more` : '')
   const one = paths.length === 1
@@ -39,9 +99,6 @@ function removedFolderMessage(paths) {
 
 // Below this a full send is quick enough.
 const MIN_FOLDERS_TO_PLAN = 3
-
-// git-annex's "adjusted/<branch>(unlocked)": what Windows datasets are checked out on.
-export const ADJUSTED_BRANCH_PATTERN = /^adjusted\/(.+)\([^)]*\)$/
 
 export const CURATED_COMMANDS = new Set([
   'cloneInstall',
@@ -142,24 +199,46 @@ function macPrivatePython() {
   return process.platform === 'darwin' && existsSync(python) ? python : null
 }
 
+// For a project with analyses: only the branch being sent goes, under its own name, and nested folders only when
+// named. The project's own settings cannot change that (a branch set to follow the raw data would be sent into it).
+const SAFE_SEND_ENV = Object.fromEntries([['push.default', 'current'], ['push.recurseSubmodules', 'no'], ['submodule.recurse', 'false'], ['push.followTags', 'false']]
+  .flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])
+  .concat([['GIT_CONFIG_COUNT', '4']]))
+
 // A nested folder without that remote makes `datalad push -r` fail although everything else is sent (it carries on).
 // Returns those folders only when that is the one thing that went wrong; anything unexpected stays a failure.
-function onlyMissingNestedRemote(result, remoteName) {
+// `folder`: the nested folder the push ran in, if not the project itself.
+function onlyMissingNestedRemote(result, remoteName, folder = '') {
   if (!remoteName || result.exitCode !== 1 || result.cancelled || result.timedOut) return null
   const lines = `${result.stdout}\n${result.stderr}`.split(/\r?\n/)
   if (lines.some((line) => /^(fatal|error):|\[ERROR\s*\]/i.test(line))) return null
   const suffix = ` (dataset) [Unknown target sibling '${remoteName}'.]`
   const folders = []
+  // A nested folder sent on its own that has no server at all says it differently.
+  const noTargets = `publish(error): . [Unknown push target '${remoteName}'. No targets configured in dataset.]`
   for (const line of lines.filter((entry) => /^\w+\((error|impossible)\):/.test(entry))) {
-    const folder = line.startsWith('publish(error): ') && line.endsWith(suffix) ? line.slice('publish(error): '.length, -suffix.length) : ''
-    if (!folder || folder === '.') return null
-    folders.push(folder)
+    if (folder && line === noTargets) {
+      folders.push(folder)
+      continue
+    }
+    const named = line.startsWith('publish(error): ') && line.endsWith(suffix) ? line.slice('publish(error): '.length, -suffix.length) : ''
+    if (!named || (named === '.' && !folder)) return null
+    folders.push(folder ? (named === '.' ? folder : `${folder}/${named}`) : named)
   }
   return folders.length > 0 ? folders : null
 }
 
 export class DataLadAdapter {
-  constructor({ runner, privatePython = macPrivatePython() } = {}) {
+  #analysisGate
+  #checkSend
+  #watchRun
+
+  // analysisGate, sendCheck, runWatch: replaced only by tests that pin a command's own git calls; the app always uses
+  // the defaults.
+  constructor({ runner, privatePython = macPrivatePython(), analysisGate = analysisRefusal, sendCheck = checkSend, runWatch = watchRun } = {}) {
+    this.#analysisGate = analysisGate
+    this.#checkSend = sendCheck
+    this.#watchRun = runWatch
     this.runner = runner ?? new ProcessRunner()
     this.privatePython = privatePython
   }
@@ -283,7 +362,7 @@ export class DataLadAdapter {
     if (subjectDirs.length > 0) signals.push(`${subjectDirs.length} sub-* folder(s)`)
 
     const confidence = names.has(BIDS_MARKER_FILE) ? 'high' : signals.length > 0 ? 'medium' : 'none'
-    const candidateSubpaths = [...subjectDirs, ...presentTopLevelDirs]
+    const candidateSubpaths = [...subjectDirs, ...presentTopLevelDirs.filter((name) => !isDerivatives(name))]
 
     return { folderPath, exists: true, isEmpty: entries.length === 0, bidsLikely: confidence !== 'none', confidence, signals, candidateSubpaths }
   }
@@ -329,6 +408,7 @@ export class DataLadAdapter {
       .filter((entry) => entry.isDirectory() && !registered.has(entry.name))
       .filter((entry) => BIDS_SUBJECT_DIR_PATTERN.test(entry.name) || BIDS_TOP_LEVEL_DIR_NAMES.includes(entry.name))
       .map((entry) => entry.name)
+      .filter((name) => !isDerivatives(name))
     if (!onlyNew) return candidates
     // Nesting is decided once per project: a flat one (subjects saved as ordinary folders, none nested) stays flat.
     if (![...registered].some((name) => name.startsWith('sub-'))) {
@@ -361,7 +441,9 @@ export class DataLadAdapter {
       return warnings
     }
     for (const line of (status.stdout ?? '').split(/\r?\n/)) {
-      const match = /^\+([0-9a-f]{40,64}) (.+?)(?: \([^)]*\))?$/.exec(line) // "+": checked out commit differs from the recorded one
+      // "+": checked out commit differs from the recorded one. The label in parentheses has no spaces, but may hold
+      // parentheses itself: (heads/adjusted/main(unlocked)).
+      const match = /^\+([0-9a-f]{40,64}) (.+?)(?: \([^ ]*\))?$/.exec(line)
       if (!match || !isSafeRelativeSubdatasetPath(match[2])) {
         continue
       }
@@ -563,6 +645,9 @@ export class DataLadAdapter {
       )
     // One plain folder name directly in the project (auto-nest only ever sends those). Never a name git or DataLad use
     // themselves: ".git." and "git~1" reach .git on Windows.
+    if (isDerivatives(relativePath)) {
+      return refusedNesting('nestSubdataset')
+    }
     if (!isPlainNestName(relativePath)) {
       return refuse(`"${relativePath}" is not a folder name this can nest.`)
     }
@@ -665,11 +750,21 @@ export class DataLadAdapter {
 
     assertCommandRequest(commandName, request)
 
+    // Before anything else, so that no path around it exists: analysis results never reach the raw data.
+    // ('update' asks after fetching, when it knows what it would merge.)
+    const refused = commandName !== 'update' && await this.#refused(commandName, request)
+    if (refused) {
+      return refused
+    }
+
     if (commandName === 'nestSubdataset') {
       return this.#nestSubdataset(request, runOptions)
     }
     if (commandName === 'nestSubdatasets') {
       return this.#nestSubdatasets(request, runOptions)
+    }
+    if (commandName === 'createSubdataset' && isDerivatives(request.relativePath)) {
+      return refusedNesting(commandName)
     }
 
     if (commandName === 'merge') {
@@ -679,29 +774,82 @@ export class DataLadAdapter {
       }
     }
 
-    const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
-    // Both record whatever lies in the project, so neither may run while a removed folder is still in it.
-    if (commandName === 'save' || commandName === 'run') {
-      // Run records the whole dataset even when started in a subfolder of it.
-      const scope = saveScope ?? ((await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath }))
-      const root = scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath
-      const left = await this.#removedFoldersStillHere(root, runOptions)
-      if (left.failed) {
-        return buildCommandResult(commandName, left.failed, mapCommandError(commandName, left.failed))
+    let raw
+    let notSent = null
+    let checkRun = null
+    let ofRawData = false
+    let savedIn = null // the dataset Save or Run recorded into
+    if (commandName === 'update') {
+      raw = await this.#update(request, runOptions)
+      if (raw.refused) {
+        return raw.refused
       }
-      if (left.paths.length > 0) {
-        return buildCommandResult(commandName, { ...left.ran, failed: true }, {
-          code: 'REMOVED_FOLDER_STILL_HERE',
-          title: 'A removed folder is still here',
-          message: removedFolderMessage(left.paths),
-          technicalDetails: left.paths.join('\n')
-        })
+    } else {
+      ofRawData = commandName === 'finishMerge' && await mergesRawData(this.runner, request.projectPath)
+      const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
+      // Both record whatever lies in the project, so neither may run while a removed folder is still in it.
+      if (commandName === 'save' || commandName === 'run') {
+        // Run records the whole dataset even when started in a subfolder of it.
+        const scope = saveScope ?? ((await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath }))
+        const root = scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath
+        savedIn = root
+        const left = await this.#removedFoldersStillHere(root, runOptions)
+        if (left.failed) {
+          return buildCommandResult(commandName, left.failed, mapCommandError(commandName, left.failed))
+        }
+        if (left.paths.length > 0) {
+          return buildCommandResult(commandName, { ...left.ran, failed: true }, {
+            code: 'REMOVED_FOLDER_STILL_HERE',
+            title: 'A removed folder is still here',
+            message: removedFolderMessage(left.paths),
+            technicalDetails: left.paths.join('\n')
+          })
+        }
+      }
+      const commandSpec = this.#buildCommand(commandName, request, saveScope)
+      // The git calls of the checks around a command end with Stop too.
+      const look = { signal: runOptions.signal }
+      const checking = { run: (command, args, options) => this.runner.run(command, args, { ...options, signal: look.signal }) }
+      const sends = commandName === 'push' || commandName === 'pushTags'
+      // Before the check below, so that what it checks is what is sent. Also catches saves made outside the app.
+      if (sends) {
+        const scope = (await fileExists(join(request.projectPath, '.git'))) ? null : await this.#resolveSaveScope({ projectPath: request.projectPath })
+        if (!(await this.#nestedVersionsRecorded(scope && scope.datasetRoot !== '.' ? scope.datasetRoot : request.projectPath))) {
+          return this.#refusalResult(commandName, {
+            code: 'NESTED_VERSION_NOT_RECORDED',
+            title: 'Not everything was recorded',
+            message: 'Not sent: the new version of a folder inside another folder could not be recorded, so others would get old files.'
+          })
+        }
+      }
+      const plan = sends ? await this.#checkSend(checking, commandName, request) : null
+      if (sends && runOptions.signal?.aborted) {
+        const stopped = { ...commandSpec, exitCode: 130, stdout: '', stderr: '', failed: true, cancelled: true }
+        return buildCommandResult(commandName, stopped, mapCommandError(commandName, stopped))
+      }
+      if (plan?.refusal) {
+        return this.#refusalResult(commandName, plan.refusal)
+      }
+      if (plan) {
+        commandSpec.options.env = SAFE_SEND_ENV
+      }
+      const watched = commandName === 'run' ? await this.#watchRun(checking, request.projectPath) : null
+      checkRun = watched && (() => {
+        if (look.signal?.aborted) {
+          look.signal = undefined // a stopped run is still looked at
+        }
+        return watched()
+      })
+      if (commandName === 'push' && plan?.results) {
+        ({ raw, notSent } = await this.#sendAnalysis(commandSpec, plan, request.remoteName, runOptions))
+      } else {
+        // What the check above allowed is the whole project; sending only the folders with something new stays inside it.
+        raw = commandName === 'push'
+          ? await this.#send(request, commandSpec, runOptions)
+          : await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions })
+        notSent = commandName === 'push' ? onlyMissingNestedRemote(raw, request.remoteName) : null
       }
     }
-    const commandSpec = this.#buildCommand(commandName, request, saveScope)
-    const raw = commandName === 'push'
-      ? await this.#send(request, commandSpec, runOptions)
-      : await this.runner.run(commandSpec.command, commandSpec.args, { ...commandSpec.options, ...runOptions })
     // What the page shows (and a pasted bug report carries) never includes a URL password or token.
     const result = {
       ...raw,
@@ -710,10 +858,22 @@ export class DataLadAdapter {
       stderr: redactUrlCredentials(raw.stderr)
     }
     const warnings = this.#extractCommandWarnings(commandName, result)
+    const runWarning = await checkRun?.()
+    if (runWarning) {
+      warnings.push({ message: runWarning })
+    }
 
-    if (!result.failed) {
-      if (commandName === 'merge' || commandName === 'finishMerge') {
+    if (!result.failed && !notSent) {
+      if (savedIn && !(await this.#nestedVersionsRecorded(savedIn))) {
+        warnings.push({ message: 'Saved, but the new version of a folder inside another folder was not recorded. It cannot be sent like this.' })
+      }
+      if (ofRawData) {
+        warnings.push({ message: 'Choose Get new raw data again to finish bringing in the subject folders.' })
+      } else if (commandName === 'merge' || commandName === 'finishMerge') {
         warnings.push(...(await this.syncSubdatasets(request.projectPath)))
+      }
+      if ((commandName === 'finishMerge' || commandName === 'abortMerge') && !(await readjust(this.runner, request.projectPath))) {
+        warnings.push({ message: 'The folder could not be set back to how it was. Choose Get new raw data again.' })
       }
       if (commandName === 'update' || commandName === 'merge' || commandName === 'finishMerge') {
         const left = await this.#removedFoldersStillHere(request.projectPath, runOptions)
@@ -730,7 +890,6 @@ export class DataLadAdapter {
       return { ...buildCommandResult(commandName, { ...result, failed: false }, null, warnings), conflicts: true }
     }
 
-    const notSent = commandName === 'push' ? onlyMissingNestedRemote(result, request.remoteName) : null
     if (notSent) {
       const names = notSent.slice(0, 5).join(', ') + (notSent.length > 5 ? ` and ${notSent.length - 5} more` : '')
       warnings.push({ message: `Not sent: ${names}. The server has no place for ${notSent.length === 1 ? 'it' : 'them'} yet, so ${notSent.length === 1 ? 'it stays' : 'they stay'} only on this computer. Everything else was sent.` })
@@ -816,6 +975,88 @@ export class DataLadAdapter {
     return { paths, ran: head }
   }
 
+  // From an analysis: the analysis itself without -r, so that no raw nested folder is sent, then each result folder
+  // with everything in it. Stops at the first real failure. notSent: folders the server has no place for.
+  async #sendAnalysis({ command, options }, { top, results }, remoteName, runOptions) {
+    const to = remoteName ? ['--to', remoteName] : []
+    const send = (folder) => {
+      const cwd = folder ? join(top, folder) : top
+      return this.runner.run(command, ['-C', cwd, 'push', ...(folder ? ['-r'] : []), ...to], { ...options, cwd, ...runOptions })
+    }
+    let raw = await send('')
+    const missing = []
+    for (const folder of raw.failed ? [] : results) {
+      const next = await send(folder)
+      const without = next.failed ? onlyMissingNestedRemote(next, remoteName, folder) : null
+      missing.push(...(without ?? []))
+      const failed = next.failed && !without
+      raw = {
+        ...raw,
+        ...(failed ? { exitCode: next.exitCode, failed: true, cancelled: next.cancelled, timedOut: next.timedOut } : {}),
+        stdout: `${raw.stdout}${next.stdout}`,
+        stderr: `${raw.stderr}${next.stderr}`,
+        durationMs: raw.durationMs + next.durationMs
+      }
+      if (failed) {
+        break
+      }
+    }
+    return { raw, notSent: !raw.failed && missing.length > 0 ? missing : null }
+  }
+
+  // The finished refusal of the analysis gate, or null to go ahead.
+  async #refused(commandName, request) {
+    const refusal = await this.#analysisGate(this.runner, commandName, request)
+    return refusal && this.#refusalResult(commandName, refusal)
+  }
+
+  // Corrects what git-annex leaves behind on adjusted branches. false: it is behind and could not be corrected.
+  async #nestedVersionsRecorded(root) {
+    return !(await fileExists(join(root, '.gitmodules'))) || repairNestedVersions(this.runner, root)
+  }
+
+  #refusalResult(commandName, refusal) {
+    return buildCommandResult(
+      commandName,
+      { command: 'git', args: [], exitCode: 1, stdout: '', stderr: refusal.message, failed: true },
+      { title: ANALYSIS_REFUSAL_TITLE, ...refusal, technicalDetails: '' }
+    )
+  }
+
+  // "Get updates": DataLad only fetches. What to merge is then looked up, checked, and merged by commit id, so that
+  // nothing unchecked can slip in between. Not recursive: nested folders are left alone.
+  async #update({ projectPath }, runOptions) {
+    const run = (command, args) => this.runner.run(command, args, { cwd: projectPath, ...runOptions })
+    const git = (...args) => run('git', ['-C', projectPath, ...args])
+    // Looking up is quick and must not be cut short: Stop then takes effect at the merge, and is reported as such.
+    const look = (...args) => this.runner.run('git', ['-C', projectPath, ...args])
+    const fetched = await run('datalad', ['-C', projectPath, 'update'])
+    if (fetched.failed) {
+      return fetched
+    }
+    const { incoming, adjusted, problem } = await updateSources(look)
+    const refused = await this.#refused('update', { projectPath, incoming })
+    if (refused) {
+      return { refused }
+    }
+    if (problem) {
+      return { ...fetched, exitCode: 1, failed: true, stderr: `${fetched.stderr}\n${problem}`.trim() }
+    }
+    let result = fetched
+    for (const { ref, name } of incoming) {
+      const label = name.replace(/^refs\/remotes\//, "remote-tracking branch '").replace(/^refs\/heads\//, "branch '")
+      const merged = adjusted
+        ? await git('annex', 'merge', ref) // merges into the branch underneath and into the adjusted one
+        : await git('merge', '--no-edit', '-m', `Merge ${label}'`, ref)
+      result = { ...merged, stdout: result.stdout + merged.stdout, stderr: result.stderr + merged.stderr }
+      if (merged.failed) {
+        result.stderr += merged.stdout // git reports conflicts on stdout
+        break
+      }
+    }
+    return result
+  }
+
   async #mergeInProgress(projectPath, runOptions) {
     const head = await this.runner.run('git', ['-C', projectPath, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'], runOptions)
     return !head.failed
@@ -895,6 +1136,8 @@ export class DataLadAdapter {
   async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh } = {}) {
     assertSafeRemoteName(remoteName)
     const result = { created: [], exists: [], refused: [], pointed: [], kept: [] }
+    // An analysis sends no raw subject, so no server folder is made and no subject is repointed from here.
+    if (await inAnalysis(this.runner, projectPath)) return { ...result, skipped: 'analysis' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }
@@ -1191,6 +1434,12 @@ export class DataLadAdapter {
     const cleanPatterns = [...new Set((patterns ?? []).map((pattern) => pattern.trim()).filter(Boolean))]
     const targetPaths = [...new Set(relativeDatasetPaths ?? [])]
 
+    // This writes files outside runCommand, so the analysis gate is asked here: all targets before any is written.
+    const refusal = await this.#analysisGate(this.runner, 'addIgnorePatterns', { projectPath, paths: targetPaths.map((path) => join(path, '.gitignore')) })
+    if (refusal) {
+      throw Object.assign(new Error(refusal.message), { code: refusal.code })
+    }
+
     const results = []
     for (const relativeDatasetPath of targetPaths) {
       results.push(await this.#addIgnorePatternsToDataset(projectPath, relativeDatasetPath, cleanPatterns))
@@ -1431,28 +1680,14 @@ export class DataLadAdapter {
     return listed.filter(Boolean)
   }
 
-  // On Windows a nested dataset sits on an adjusted branch, one commit of git-annex's own above the version the
-  // project records, so git calls it modified although nothing is to be saved. Only exactly that case counts;
-  // anything unclear stays listed. Plumbing only: `git log` could run programs named in the dataset's settings.
+  // On Windows a nested dataset sits on an adjusted branch, so git calls it modified although nothing is to be saved
+  // (see isAdjustedCommitOn). Only exactly that case counts; anything unclear stays listed.
   async #isOnlyAdjusted(parentPath, file, nestedFiles) {
     if (file.statusCode !== ' M' || nestedFiles.length > 0) {
       return false
     }
-    const git = (...args) => this.runner.run('git', ['-C', ...args])
-    const folder = join(parentPath, file.path)
-    const branch = await git(folder, 'symbolic-ref', '-q', '--short', 'HEAD')
-    if (branch.failed || !ADJUSTED_BRANCH_PATTERN.test(branch.stdout.trim())) {
-      return false
-    }
-    const commit = await git(folder, 'cat-file', 'commit', 'HEAD')
-    const recorded = await git(parentPath, 'rev-parse', `:${file.path}`)
-    if (commit.failed || recorded.failed) {
-      return false
-    }
-    const [headers, ...message] = commit.stdout.split('\n\n')
-    const parents = headers.split('\n').filter((line) => line.startsWith('parent '))
-    return message.join('\n\n').trim() === 'git-annex adjusted branch' &&
-      parents.length === 1 && parents[0] === `parent ${recorded.stdout.trim()}`
+    const recorded = await this.runner.run('git', ['-C', parentPath, 'rev-parse', `:${file.path}`])
+    return !recorded.failed && isAdjustedCommitOn(this.runner, join(parentPath, file.path), recorded.stdout.trim())
   }
 
   async listRecentCommits(projectPath, options = {}) {
@@ -2199,14 +2434,6 @@ export class DataLadAdapter {
           options: { cwd: projectPath, retryOnLock: false }
         }
       }
-      case 'update': {
-        const projectPath = request.projectPath
-        return {
-          command: 'datalad',
-          args: ['-C', projectPath, 'update', '--merge'],
-          options: { cwd: projectPath }
-        }
-      }
       case 'push': {
         const projectPath = request.projectPath
         // -r: nested subject datasets keep their own commits; without it the project is sent but the subjects stay local.
@@ -2415,7 +2642,7 @@ function isDriftedOrigin(url, project) {
 // An address that may be written into a second repository: no option look-alike, no helper program ("x::..."), no
 // "~" (git reads it as the home folder, a relative folder otherwise), no control character such as a second line, and
 // no password or token (it would be stored a second time).
-function isCopyableRemoteUrl(url) {
+export function isCopyableRemoteUrl(url) {
   return !/^[-~]|[\u0000-\u001f\u007f]/.test(url) && !/^[\w+.-]+::/.test(url) && !/^https?:\/\/[^/]*@/i.test(url) && !/^[\w+.-]+:\/\/[^/@]*:[^/@]*@/.test(url)
 }
 

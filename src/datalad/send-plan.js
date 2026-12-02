@@ -3,7 +3,7 @@
 // anything unclear gives null: send everything, as before.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { ADJUSTED_BRANCH_PATTERN } from './adapter.js'
+import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 const AT_ONCE = 8 // Windows spawns are slow
 const SERVER_TIMEOUT_MS = 30_000

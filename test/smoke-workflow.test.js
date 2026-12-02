@@ -45,3 +45,45 @@ test('the Windows smoke job installs the git-annex version pinned in windows-ins
   const step = workflow.split('- name:').find((s) => s.includes('datalad-installer --sudo'))
   assert.ok(step.includes(`git-annex=${pinned} -m datalad/packages`), `expected git-annex=${pinned}`)
 })
+
+// One runner took over an hour on Windows (git and git-annex start slowly there). The unit tests are dealt out to
+// parallel jobs; the slow real-git-annex tests run on a pull request only when something they test changed, and every
+// night; e2e and packaging get a job of their own.
+const changesJob = workflow.slice(workflow.indexOf('  changes:'), workflow.indexOf('  smoke:'))
+const partList = (name) => [...changesJob.matchAll(new RegExp(`${name}-\\d+`, 'g'))].map((m) => m[0])
+const step = (title) => workflow.split('- name:').find((s) => s.includes(title))
+
+test('a "changes" job chooses the parts: the real-annex ones only when src/datalad or those tests changed, always off pull requests', () => {
+  assert.ok(changesJob.length > 0, 'expected a changes job before the smoke job')
+  assert.match(workflow, /needs: changes/)
+  assert.match(workflow, /part: \$\{\{ fromJSON\(needs\.changes\.outputs\.parts\) \}\}/)
+  for (const path of ['src/datalad/', 'real-annex', '\\.github/workflows/smoke', 'package']) {
+    assert.ok(changesJob.includes(path), `a change to ${path} must run the real-annex tests`)
+  }
+  assert.match(changesJob, /"\$EVENT" != pull_request/) // pushes to main and the nightly run everything
+  assert.match(changesJob, /fetch-depth: 0/)
+  assert.doesNotMatch(changesJob.slice(changesJob.indexOf('run:')), /\$\{\{/) // event data goes through env, not into the script
+})
+
+test('the unit tests and the real-annex tests are sharded, and every shard count matches its part list', () => {
+  const unit = partList('unit')
+  const annex = partList('annex')
+  assert.ok(unit.length >= 1 && annex.length >= 2)
+  assert.match(step('Run unit smoke tests'), new RegExp(`--test-shard="\\$\\{PART#unit-\\}/${unit.length}"`))
+  assert.match(step('Run unit smoke tests'), /grep -v real-annex/)
+  assert.match(step('Run real git-annex tests'), new RegExp(`--test-shard="\\$\\{PART#annex-\\}/${annex.length}"`))
+  assert.match(step('Run real git-annex tests'), /grep real-annex/)
+  assert.match(step('Run unit smoke tests'), /if: startsWith\(matrix\.part, 'unit-'\)/)
+  assert.match(step('Run real git-annex tests'), /if: startsWith\(matrix\.part, 'annex-'\)/)
+  assert.match(step('Run UI e2e tests'), /if: matrix\.part == 'e2e'/)
+})
+
+test('the full set runs every night', () => {
+  assert.match(workflow, /schedule:\s*\n\s*- cron: '[^']+'/)
+})
+
+test('the packaging check runs in the e2e job only, so it is built once', () => {
+  for (const title of ['Run packaging smoke build', 'Run packaged app smoke test (Windows)', 'Run packaged app smoke test (macOS)']) {
+    assert.match(step(title), /matrix\.part == 'e2e'/, title)
+  }
+})

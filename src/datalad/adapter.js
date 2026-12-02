@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
+import { inClosedProject } from './closed-raw.js'
 import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
@@ -924,6 +925,10 @@ export class DataLadAdapter {
         }
       }
       const commandSpec = this.#buildCommand(commandName, request, saveScope)
+      // Closed raw data: a run saves only the outputs it names (refused without), never what it wrote elsewhere.
+      if (commandName === 'run' && await inClosedProject(this.runner, request.projectPath)) {
+        commandSpec.args.splice(commandSpec.args.indexOf('run') + 1, 0, '--explicit')
+      }
       // The git calls of the checks around a command end with Stop too.
       const look = { signal: runOptions.signal }
       const checking = { run: (command, args, options) => this.runner.run(command, args, { ...options, signal: look.signal }) }

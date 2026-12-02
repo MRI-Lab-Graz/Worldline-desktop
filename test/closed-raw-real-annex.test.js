@@ -66,4 +66,21 @@ for (const adjusted of [false, true]) {
     assert.ok(result.userError.message.includes('rawdata/sub-é 1/scan.nii'), result.userError.message)
     assert.equal(git(dir, 'rev-parse', 'HEAD'), head)
   })
+
+  test(`${name}: a run in closed raw data saves only its outputs`, { skip: impossible }, async () => {
+    const { dir, subject } = await closedProject(adjusted)
+    const adapter = new DataLadAdapter({ runner })
+    const before = { top: git(dir, 'rev-parse', 'HEAD'), subject: git(subject, 'rev-parse', 'HEAD') }
+    const result = await adapter.runCommand('run', {
+      projectPath: dir,
+      message: 'run',
+      command: 'echo x > "rawdata/sub-é 1/new.tsv" && mkdir -p derivatives && echo y > derivatives/out.txt',
+      outputs: ['derivatives/out.txt']
+    })
+    assert.equal(result.ok, true, result.userError?.message ?? result.stderr)
+    assert.equal(git(subject, 'rev-parse', 'HEAD'), before.subject)
+    assert.match(git(subject, 'status', '--porcelain', '--untracked-files=all'), /new\.tsv/)
+    assert.notEqual(git(dir, 'rev-parse', 'HEAD'), before.top) // the outputs were saved
+    assert.equal(git(dir, 'ls-tree', 'HEAD', '--', 'rawdata'), git(dir, 'ls-tree', before.top, '--', 'rawdata'))
+  })
 }

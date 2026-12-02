@@ -233,3 +233,45 @@ test('closedRefusal: a subject folder taken away is refused', async () => {
   await rm(p.sub, { recursive: true, force: true })
   isClosed(await ask(p.dir), 'rawdata/sub-01')
 })
+
+// Fix round 1: a named path above sub-*, or one that is a pattern, reaches subject data too.
+test('closedRefusal: restoreFileFromCommit of a folder above subjects, or of a pattern, is refused', async () => {
+  const p = await makeProject()
+  const restore = (paths, at = p.dir) => ask(at, 'restoreFileFromCommit', { commitHash: 'HEAD', paths })
+  for (const paths of [['sourcedata'], ['.'], ['*a.tsv'], ['Rawdata.'], [':(icase)rawdata/sub-01'], ['rawdata/sub-0?/a.tsv'], ['raw*']]) {
+    assert.notEqual(await restore(paths), null, JSON.stringify(paths))
+  }
+  assert.notEqual(await restore(['.'], p.raw), null)
+  for (const paths of [['rawdata/participants.tsv'], ['CITATION.cff'], ['rawdata/dataset_description.json'], ['derivatives/*.csv']]) {
+    assert.equal(await restore(paths), null, JSON.stringify(paths))
+  }
+})
+
+test('closedRefusal: unlock of the whole folder is refused', async () => {
+  const p = await makeProject()
+  assert.notEqual(await ask(p.dir, 'unlock', { paths: ['.'] }), null)
+  assert.equal(await ask(p.dir, 'unlock', { paths: ['CITATION.cff'] }), null)
+})
+
+test('closedRefusal: nesting a folder that holds subjects is refused', async () => {
+  const p = await makeProject()
+  assert.notEqual(await ask(p.dir, 'nestSubdataset', { relativePath: 'sourcedata' }), null)
+  assert.notEqual(await ask(p.dir, 'nestSubdatasets', { relativePaths: ['code', 'rawdata'] }), null)
+  assert.equal(await ask(p.dir, 'nestSubdatasets', { relativePaths: ['code'] }), null)
+})
+
+test('closedRefusal: a run in a closed project must name its outputs', async () => {
+  const p = await makeProject()
+  isClosed(await ask(p.dir, 'run', { command: 'echo x' }))
+  assert.equal(await ask(p.dir, 'run', { command: 'echo x', outputs: ['derivatives/out.txt'] }), null)
+})
+
+test('closedRefusal: saving only named files counts only their changes, so reopening stays possible', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  await writeFile(join(p.dir, 'project.json'), status('open'))
+  assert.equal(await ask(p.dir, 'save', { paths: ['project.json'] }), null)
+  isClosed(await ask(p.dir), 'rawdata/sub-01/a.tsv')
+  isClosed(await ask(p.dir, 'save', { paths: ['rawdata/sub-01/a.tsv'] }), 'rawdata/sub-01/a.tsv')
+  isClosed(await ask(p.raw, 'save', { paths: ['sub-01\\a.tsv'] }), 'rawdata/sub-01/a.tsv')
+})

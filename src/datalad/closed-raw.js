@@ -28,6 +28,37 @@ const MAX_NESTED_DEPTH = 8
 const TIMEOUT_MS = 120000
 const hasGit = (dir) => lstat(join(dir, '.git')).then(() => true, () => false)
 
+// Where the command's repository lies in each closed project around it.
+async function closedLevels(runner, levels) {
+  const closed = []
+  for (const { root, inner } of levels) {
+    if (await rawDataClosed(runner, root)) {
+      closed.push(inner)
+    }
+  }
+  return closed
+}
+
+// Is `folder` in a closed project? Cannot tell: yes.
+export async function inClosedProject(runner, folder) {
+  try {
+    const around = await repositoriesAround(runner, folder)
+    return !around || (await closedLevels(runner, around.levels)).length > 0
+  } catch {
+    return true
+  }
+}
+
+// A named path (from the project's top) that is a folder holding subjects, or a pattern that could match one.
+function holdsSubjects(path) {
+  const folded = fold(path)
+  const literal = folded.split(/[*?[]/)[0]
+  if (literal !== folded) {
+    return ['rawdata/sub-', 'sourcedata/sub-'].some((top) => top.startsWith(literal)) || isLockedPath(literal)
+  }
+  return ['', '.', 'rawdata', 'sourcedata'].includes(folded)
+}
+
 // The gate's first link: null to go ahead, else {code, message}. Only commands that write are judged here.
 export async function closedRefusal(runner, commandName, request) {
   if (!WRITES.has(commandName)) {
@@ -39,27 +70,35 @@ export async function closedRefusal(runner, commandName, request) {
       return CANNOT_TELL
     }
     const { levels, prefix } = around
-    // Where the command's repository lies in each closed project around it.
-    const closed = []
-    for (const { root, inner } of levels) {
-      if (await rawDataClosed(runner, root)) {
-        closed.push(inner)
-      }
-    }
+    const closed = await closedLevels(runner, levels)
     if (closed.length === 0) {
       return null
     }
-    // ponytail: a run that writes into subjects outside its named outputs (or by a wildcard above sub-*) is not seen beforehand.
+    // The run is saved with --explicit here (adapter): only what it names is saved, so it must name something.
+    if (commandName === 'run' && !(request.outputs?.length > 0)) {
+      return { code: 'RAW_IS_CLOSED', message: `${CLOSED} Name the files this command makes (outputs): only they are saved.` }
+    }
     const named = [request.relativePath, ...(request.relativePaths ?? []), ...(request.outputs ?? []), ...(request.paths ?? [])]
       .filter((path) => path !== undefined)
     const placed = place(prefix, named)
     if (!placed) {
       return CANNOT_TELL
     }
-    // Paths from the top of the command's repository: the folder itself, what it names, what it would save.
-    const paths = [prefix.replace(/\/$/, '') || '.', ...placed, ...(await changedPaths(runner, levels[0].root))]
     const found = new Set()
-    for (const path of paths) {
+    // A named folder that holds subjects, or a pattern that can match one: git restore and datalad read patterns.
+    for (const path of placed) {
+      const above = closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
+      if (above || named.some((name) => name.startsWith(':'))) {
+        found.add(above ?? path)
+      }
+    }
+    // Saving named files saves only them: their changes count, not others (reopening saves only project.json).
+    let changed = await changedPaths(runner, levels[0].root)
+    if (commandName === 'save' && placed.length > 0) {
+      changed = changed.filter((path) => placed.some((top) => fold(path) === fold(top) || fold(path).startsWith(`${fold(top)}/`)))
+    }
+    // Paths from the top of the command's repository: the folder itself, what it names, what it would save.
+    for (const path of [prefix.replace(/\/$/, '') || '.', ...placed, ...changed]) {
       const locked = closed.map((inner) => posix.join(inner, path)).find((inProject) => isLockedPath(fold(inProject)))
       if (locked) {
         found.add(locked)

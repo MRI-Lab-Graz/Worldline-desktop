@@ -1,11 +1,11 @@
 // Pure logic behind the Merge controls and the merge banner. DOM wiring is in app.js.
 
 // git-annex's own "adjusted/<branch>(unlocked)" branches (Windows) are internal; merging one is never what is meant.
-const ADJUSTED = /^adjusted\/.+\(\w+\)$/
+const ADJUSTED = /^adjusted\/(.+)\(\w+\)$/
 
 // On an adjusted branch the branch underneath is the same work: merging it in would do nothing.
 export function mergeCandidates(branches, currentBranch) {
-  const base = /^adjusted\/(.+)\(\w+\)$/.exec(currentBranch ?? '')?.[1]
+  const base = ADJUSTED.exec(currentBranch ?? '')?.[1]
   return branches.filter((branch) => branch !== currentBranch && branch !== base && !ADJUSTED.test(branch))
 }
 

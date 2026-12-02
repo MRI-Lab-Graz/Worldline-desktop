@@ -57,6 +57,7 @@ const PYPI_URL = 'https://pypi.org/pypi/prism-validator/json'
 const STATE = 'validator-update.json'
 const COMPILE_TIMEOUT_MS = 120000
 export const BUILD_TIMEOUT_MS = 20 * 60 * 1000
+const CHECK_WAIT_MS = 10 * 60 * 1000 // a check is stopped after 5 minutes; two can follow each other
 const LATER = 'It will try again when an even newer version comes out.'
 const DOWNLOAD_FAILED = `The newer version could not be installed, so the current one stays. ${LATER}`
 const NOT_COMPATIBLE = `The new version did not pass the safety test, so the current one stays. ${LATER}`
@@ -107,7 +108,7 @@ function notTheVersionsFault(failure, uvPath) {
 // silent, nothing remembered. 'failed' = the version's own fault (install error, wrong version, safety test, broken after
 // the swap): remembered and shown once.
 // `rename` (synchronous) is injectable so tests can simulate a Windows file lock (EBUSY/EPERM).
-export async function updateValidator({ runner, uvPath, envDir, userDataDir, fetchJson, now, isBusy, confirmedVersion, platform = process.platform, rename = renameSync }) {
+export async function updateValidator({ runner, uvPath, envDir, userDataDir, fetchJson, now, isBusy, confirmedVersion, platform = process.platform, rename = renameSync, onWaiting, waitMs = CHECK_WAIT_MS, pollMs = 500 }) {
   const next = `${envDir}.next`
   const old = `${envDir}.old`
   const stateFile = join(userDataDir, STATE)
@@ -164,10 +165,16 @@ export async function updateValidator({ runner, uvPath, envDir, userDataDir, fet
     if (!got || compareVersions(got, to) !== 0) return await failed(DOWNLOAD_FAILED)
     if (!(await compatCheck({ runner, envDir: next, platform, tmpDir: tmp }))) return await failed(NOT_COMPATIBLE)
 
-    // Never swap under a running Save/validation: build again next start.
+    // Never swap under a running Save/validation. After a click, wait for it instead of throwing the new version away;
+    // the background update just builds again next start.
+    if (confirmedVersion && isBusy()) {
+      try { onWaiting?.() } catch {}
+      const end = Date.now() + waitMs
+      while (isBusy() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
     if (isBusy()) {
       await removeDir(next)
-      return { status: 'deferred', from, to }
+      return { status: 'deferred', from, to, busy: 'check' }
     }
     // Synchronous on purpose: no event-loop turn between isBusy() and the renames, so no Save can start in between.
     const moved = (a, b) => { try { rename(a, b); return true } catch { return false } }

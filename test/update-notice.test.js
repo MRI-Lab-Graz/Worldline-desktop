@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { describeUpdates } from '../src/gui/renderer/update-notice.js'
+import { describeUpdates, updateNowMessage } from '../src/gui/renderer/update-notice.js'
 
 const notice = { tool: 'datalad', installed: '1.7.0', latest: '99.0.0', message: 'DataLad 99.0.0 is available.' }
 
@@ -86,7 +86,25 @@ test('Setup card has the "Update now" button and its line; the page shows versio
 })
 
 test('"Update now": if a newer release appeared after the confirmation, the page says so instead of "did not work"', () => {
+  assert.match(updateNowMessage({ status: 'current', newer: '2.0' }), /came out/)
   const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8')
   const click = app.slice(app.indexOf('elements.prismUpdateNow.addEventListener'), app.indexOf('elements.prismUpdateNow.addEventListener') + 1400)
-  assert.match(click, /result\.status === 'current'[\s\S]{0,260}came out/)
+  assert.match(click, /message = updateNowMessage\(result\)/)
+})
+
+test('updateNowMessage: a running data check is named, and not called an install', () => {
+  const message = updateNowMessage({ status: 'deferred', busy: 'check' })
+  assert.match(message, /data check/i)
+  assert.doesNotMatch(message, /install/i)
+  assert.match(updateNowMessage({ status: 'deferred' }), /Another update or install/)
+  assert.equal(updateNowMessage({ status: 'updated' }), '')
+  assert.equal(updateNowMessage({ status: 'cancelled' }), '')
+  assert.match(updateNowMessage({ status: 'current', newer: '2.0' }), /2\.0/)
+  assert.equal(updateNowMessage({ status: 'retry', reason: 'Offline.' }), 'Offline.')
+  assert.match(updateNowMessage(undefined), /did not work/)
+})
+
+test('describeUpdates: waiting for a data check replaces the newer-version line', () => {
+  assert.match(describeUpdates({ disabled: false, validator: null, notices: [], waiting: true }).waiting, /Waiting for the data check/)
+  assert.equal(describeUpdates({ disabled: false, validator: null, notices: [] }).waiting, undefined)
 })

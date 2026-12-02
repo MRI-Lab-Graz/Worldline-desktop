@@ -238,10 +238,23 @@ test('updateNow: runs a manual update inside the guard, stores the result and em
     notices: async () => []
   })
   const result = await checks.updateNow(() => changes++, '1.1.0')
-  assert.deepEqual(seen, [{ confirmedVersion: '1.1.0' }])
+  assert.deepEqual(seen.map((o) => o.confirmedVersion), ['1.1.0'])
   assert.deepEqual(result, { status: 'updated', from: '1.0.0', to: '1.1.0' })
   assert.deepEqual(checks.status().validator, result)
   assert.equal(changes, 1)
+})
+
+test('updateNow: while the update waits for a data check the status says so, and no longer afterwards', async () => {
+  const seen = []
+  let checks
+  checks = createUpdateChecks({
+    disabled: false,
+    guard: guard(),
+    update: async ({ onWaiting }) => { onWaiting(); return { status: 'deferred', busy: 'check' } },
+    notices: async () => []
+  })
+  await checks.updateNow(() => seen.push(checks.status().waiting), '1.1.0')
+  assert.deepEqual(seen, [true, false])
 })
 
 test('updateNow: disabled by policy = no network, busy lock = deferred, never throws', async () => {

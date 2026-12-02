@@ -217,6 +217,24 @@ test('(e) busy: deferred, original env unchanged', async () => {
   assert.equal(await exists(`${envDir}.next`), false)
 })
 
+test('(e2) Update now while a data check runs: waits for it, says so once, then swaps', async () => {
+  let polls = 0
+  let waits = 0
+  const { deps, envDir } = await setup({ isBusy: () => ++polls < 4 })
+  const result = await updateValidator({ ...deps, confirmedVersion: '1.21.0', onWaiting: () => waits++, pollMs: 1 })
+  assert.equal(result.status, 'updated')
+  assert.equal(await versionIn(envDir), 'prism-validator 1.21.0')
+  assert.equal(waits, 1)
+})
+
+test('(e3) Update now: a check that never ends is given up on, and named as the reason', async () => {
+  const { deps, envDir } = await setup({ isBusy: () => true })
+  const result = await updateValidator({ ...deps, confirmedVersion: '1.21.0', waitMs: 5, pollMs: 1 })
+  assert.deepEqual(result, { status: 'deferred', from: '1.20.0', to: '1.21.0', busy: 'check' })
+  assert.equal(await versionIn(envDir), 'prism-validator 1.20.0')
+  assert.equal(await exists(`${envDir}.next`), false)
+})
+
 test('(f) failed compat check: old env stays, version remembered and not retried', async () => {
   const { deps, runner, envDir, stateFile } = await setup({ runner: updateRunner({ compat: 'not json' }) })
   const result = await updateValidator(deps)

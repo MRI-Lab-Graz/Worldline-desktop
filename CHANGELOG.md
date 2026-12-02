@@ -1,6 +1,21 @@
 # Changelog
 
-Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9.
+Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0.
+
+## 0.7.0
+
+Raw data and analyses, kept apart.
+
+- **Raw data and Analysis** are two buttons at the top of BIDS and PRISM projects. Raw data stays on the main branch; each analysis has its own branch and its own folder, and its results never go into the raw data. **Get new raw data** brings later raw saves into an analysis. Other projects can start one with **New analysis…**.
+- **The Files list follows the view.** Raw data hides `derivatives`; an analysis hides the raw subject folders until you switch on **Show raw data too**.
+- **Switching back to an unchanged folder no longer checks it again.** Save still runs its own full check.
+- **`derivatives` is never turned into a nested dataset.** In an analysis, changed raw data is not saved or sent. If a participant was removed, Save refuses until their folder is moved out.
+- **"Update now" for the PRISM Validator works.** It installs the version you confirmed, and waits for a running data check first.
+- **Sending is faster and clearer:** only nested folders with something new are sent, with "folder 40 of 122" while it runs and a count of saves not sent yet. A folder you removed from the project is never saved back.
+- **Command log** (Setup, off by default) shows the commands the app runs, for advanced users.
+- **Lab server helper:** team subjects stay writable for the group and use the project's branch. Reinstall `worldline-ensure-subjects` on the server to get this.
+
+Known limits: removing an "analysis" mark stays on your computer; a removed subject folder renamed by hand is not recognised; Get new raw data needs git 2.38 or newer.
 
 ## 0.6.9
 

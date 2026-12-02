@@ -1,4 +1,4 @@
-import { lstat } from 'node:fs/promises'
+import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const PRISM_MARKER = 'project.json'
@@ -140,20 +140,42 @@ export async function inspectProject({ runner, projectPath, checkValidator }) {
   return { kind: prism ? 'prism' : 'bids', validatorReady, introducesPrism }
 }
 
+// What the folder looks like right now: the last save, every changed file's size and time, and the validator's own
+// time (a new validator may judge differently). null when git cannot say: then nothing is skipped.
+// ponytail: files git ignores are not looked at. The badge is display only and Save checks again itself.
+async function fingerprint({ runner, projectPath, validatorBin }) {
+  const git = (...args) => runner.run('git', ['-C', projectPath, ...args])
+  const [head, status] = await Promise.all([
+    git('rev-parse', 'HEAD'),
+    git('status', '--porcelain=v1', '-z', '--untracked-files=all')
+  ])
+  if (head.failed || status.failed) return null
+  const files = status.stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3))
+  const times = await Promise.all([validatorBin, ...files.map((file) => join(projectPath, file))].map((file) =>
+    stat(file).then((info) => `${info.size}:${info.mtimeMs}`, () => 'gone')))
+  return [head.stdout.trim(), status.stdout, ...times].join('\n')
+}
+
 // The same validator run as the Save check, for the "valid / not valid" badge. Display only: Save runs its own check and
 // never trusts this. Never throws and never says "valid" unless the validator did.
-export async function checkProject({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+// cache (a Map, optional): a folder that is exactly as when it was last judged valid or invalid is not validated again.
+export async function checkProject({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
   const prism = await isPrismProject(projectPath)
   if (!prism && !(await isBidsProject(projectPath))) return { kind: null, verdict: 'none' }
   const kind = prism ? 'prism' : 'bids'
   try {
     if (!(await checkValidator())) return { kind, verdict: 'unchecked', reason: 'validator-missing' }
+    const now = cache ? await fingerprint({ runner, projectPath, validatorBin }).catch(() => null) : null
+    const kept = cache?.get(projectPath)
+    if (now && kept?.now === now) return kept.result
     const run = await runner.run(validatorBin, validatorArgs(projectPath, prism), { signal, onOutput, timeoutMs })
     if (run.cancelled) return { kind, verdict: 'unchecked', reason: 'cancelled' }
     const report = interpretReport(run.stdout)
-    if (report.verdict === 'valid') return { kind, verdict: 'valid' }
-    if (report.verdict === 'invalid') return { kind, verdict: 'invalid', errorCount: report.errorCount, errors: report.errors }
-    return { kind, verdict: 'unchecked', reason: 'unreadable' }
+    let result = { kind, verdict: 'unchecked', reason: 'unreadable' }
+    if (report.verdict === 'valid') result = { kind, verdict: 'valid' }
+    if (report.verdict === 'invalid') result = { kind, verdict: 'invalid', errorCount: report.errorCount, errors: report.errors }
+    if (now && result.verdict !== 'unchecked') cache.set(projectPath, { now, result })
+    return result
   } catch {
     return { kind, verdict: 'unchecked', reason: 'failed' }
   }

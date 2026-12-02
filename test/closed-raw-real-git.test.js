@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closedRefusal, isLockedPath, rawDataClosed } from '../src/datalad/closed-raw.js'
-import { analysisRefusal } from '../src/datalad/analysis.js'
+import { analysisInfo, analysisRefusal } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 
 const runner = new ProcessRunner()
@@ -428,4 +428,18 @@ test('closedRefusal: finishing a merge with a conflict on rawdata is refused', a
   q.git('commit', '-qm', 'gone')
   assert.throws(() => q.git('merge', '-q', '--no-commit', 'theirs'))
   isClosed(await ask(q.dir, 'finishMerge'), 'rawdata.')
+})
+
+test('analysisInfo says closed for closed raw data, and false otherwise or when it cannot read', async () => {
+  for (const [json, closed] of [[status('closed'), true], [status('open'), false], [undefined, false]]) {
+    const { dir } = await makeRepo(json)
+    try {
+      const info = await analysisInfo(runner, dir)
+      assert.equal(info.closed, closed)
+      assert.equal(info.kind, 'raw')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+  assert.equal((await analysisInfo(runner, join(tmpdir(), 'dlad-no-such-folder'))).closed, false)
 })

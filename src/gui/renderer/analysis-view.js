@@ -40,7 +40,7 @@ export function branchRows(info, { dataset = false } = {}) {
 export function describeView(info, { dataset = false } = {}) {
   const analyses = info?.analyses ?? []
   // Any other project without an analysis looks as it always did, and is only told that it can have one (offer).
-  if (!info || !(info.failed || info.kind === 'unknown' || info.inAnalysisFolder || analyses.length > 0 || dataset)) {
+  if (!info || !(info.failed || info.kind === 'unknown' || info.inAnalysisFolder || analyses.length > 0 || dataset || info.closed)) {
     return { show: false, mode: null, banner: '', saveLabel: '', choices: [], chosen: null, rawGoes: null, offer: Boolean(info) }
   }
   const current = displayName(info.current ?? '')
@@ -63,7 +63,8 @@ export function describeView(info, { dataset = false } = {}) {
   if (info.kind === 'analysis') {
     return unsure(`This is the ${dataset ? 'raw data' : 'original'} folder, but it is on ${anText}: ${current}. Worldline cannot tell what is in it. Choose ${words.raw} to switch back.`)
   }
-  const banner = info.kind === 'other' ? `You are working on ${rawText} (branch: ${current})` : `You are working on ${rawText}`
+  const banner = (info.kind === 'other' ? `You are working on ${rawText} (branch: ${current})` : `You are working on ${rawText}`) +
+    (info.closed ? '. The raw data is closed: subject data cannot be changed.' : '')
   return view('raw', banner, '', back)
 }
 

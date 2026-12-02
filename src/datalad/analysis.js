@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
-import { closedRefusal } from './closed-raw.js'
+import { closedRefusal, rawDataClosed } from './closed-raw.js'
 import { studyOf } from './prism-gate.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
@@ -182,7 +182,7 @@ async function isAnalysis(git, name, { local, server }, rawBranch, textOf) {
   return (await git('merge-base', '--is-ancestor', server, local)).failed
 }
 
-export async function analysisInfo(runner, repo) {
+async function readInfo(runner, repo) {
   const git = gitIn(runner, repo)
   const rawBranch = await findRawBranch(runner, repo)
   const listed = await git('for-each-ref', '--format=%(refname) %(tree)', 'refs/heads', 'refs/remotes/origin')
@@ -232,6 +232,12 @@ export async function analysisInfo(runner, repo) {
   }
   const kind = current === rawBranch ? 'raw' : analyses.includes(current) ? 'analysis' : 'other'
   return { rawBranch, current, kind, analyses, branches }
+}
+
+// What the banner and the branches list show. `closed` only for them: the guards below read the info without it.
+export async function analysisInfo(runner, repo) {
+  const info = await readInfo(runner, repo)
+  return { ...info, closed: await rawDataClosed(runner, repo).catch(() => false) }
 }
 
 // The ref that stands for the raw data.
@@ -415,7 +421,7 @@ export async function keepsDerivativesOut(runner, repo) {
   if (!(await isDatasetProject(runner, repo))) {
     return false
   }
-  const info = await analysisInfo(runner, repo)
+  const info = await readInfo(runner, repo)
   return info.kind === 'unknown' || (info.analyses.length > 0 && info.kind !== 'analysis')
 }
 
@@ -598,7 +604,7 @@ async function derivativesRefusal(runner, commandName, request) {
     if (adds === false) {
       continue
     }
-    const info = await analysisInfo(runner, root)
+    const info = await readInfo(runner, root)
     if (info.kind === 'unknown') {
       return cannotTell(info.reason)
     }
@@ -1405,7 +1411,7 @@ async function readOnlyRefusal(runner, commandName, request) {
   }
   try {
     for (const [depth, { root, inner }] of around.levels.entries()) {
-      const info = await analysisInfo(runner, root)
+      const info = await readInfo(runner, root)
       let refusal = null
       if (depth === 0 && commandName === 'switchBranch' && info.current !== info.rawBranch &&
         await isRawData(gitIn(runner, root), request.branchName, info.rawBranch)) {
@@ -1450,7 +1456,7 @@ async function nestedProjectRefusal(runner, commandName, { targetPath }) {
     if (depth === 0 && around.prefix === '') {
       continue // the folder's own repository: nothing is inside it yet
     }
-    const info = await analysisInfo(runner, root)
+    const info = await readInfo(runner, root)
     if (info.analyses.length > 0 || info.kind === 'unknown') {
       return { code: 'INSIDE_PROJECT_WITH_ANALYSES', message: 'This folder is part of a project that has analyses, so it cannot become a project of its own.' }
     }
@@ -1483,7 +1489,7 @@ async function sendLevels(runner, folder) {
   }
   const levels = []
   for (const level of around.levels) {
-    levels.push({ ...level, info: await analysisInfo(runner, level.root) })
+    levels.push({ ...level, info: await readInfo(runner, level.root) })
   }
   return { levels, involved: levels.some(({ info }) => info.kind === 'unknown' || info.analyses.length > 0) }
 }
@@ -1866,7 +1872,7 @@ async function historyRefusal(runner, commandName, request) {
     return null // nothing to conclude, and a new branch from here changes no file
   }
 
-  const info = await analysisInfo(runner, repo)
+  const info = await readInfo(runner, repo)
   if (LEAVES_BRANCH.has(commandName) && anythingOpen && await analysisInvolved(git, info, open)) {
     return cannotTell('A merge, cherry-pick or revert is unfinished in this folder. Finish or cancel it first.')
   }
@@ -1944,7 +1950,7 @@ async function rawBranchToUse(runner, repo) {
   if (server.exitCode !== 1 || noted.exitCode !== 1 || head.failed || !isAnalysisBranchName(name) || !(await isLocalBranch(git, name))) {
     return { reason: 'Worldline cannot tell which branch holds the raw data. Switch to the raw data first.' }
   }
-  const info = await analysisInfo(runner, repo)
+  const info = await readInfo(runner, repo)
   const held = info.analyses.some((analysis) => sameName(analysis, name))
   const refs = [head.stdout.trim(), `refs/heads/${name}`, `refs/remotes/origin/${name}`]
   for (const ref of refs) {

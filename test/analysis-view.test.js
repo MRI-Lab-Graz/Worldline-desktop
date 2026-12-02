@@ -206,3 +206,17 @@ test('the two switch buttons are named by project type', () => {
   assert.deepEqual(viewWords(true), { raw: 'Raw data', analysis: 'Derivatives' })
   assert.deepEqual(viewWords(false), { raw: 'Original', analysis: 'Analysis' })
 })
+
+const CLOSED_BANNER = 'You are working on raw data. The raw data is closed: subject data cannot be changed.'
+
+test('closed raw data says so on the banner, also in a project without analyses; an open one is unchanged', () => {
+  const closed = describeView(info({ closed: true }), { dataset: true })
+  assert.equal(closed.banner, CLOSED_BANNER)
+  assert.equal(closed.show, true)
+  assert.equal(describeView(info({ closed: true, analyses: [] }), { dataset: true }).banner, CLOSED_BANNER)
+  assert.equal(describeView(info({ closed: true, analyses: [] }), { dataset: true }).show, true)
+  assert.equal(describeView(info(), { dataset: true }).banner, 'You are working on raw data')
+  assert.equal(describeView(info({ analyses: [], closed: false })).show, false)
+  // Analysis views stay as they are.
+  assert.equal(describeView(info({ current: 'analysis/a', kind: 'analysis', inAnalysisFolder: true, closed: true })).banner, 'You are working on analysis: analysis/a')
+})

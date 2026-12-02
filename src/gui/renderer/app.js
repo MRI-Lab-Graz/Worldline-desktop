@@ -21,7 +21,7 @@ import { deleteRefusedNote, describeDeletionRisk, describeFolderSize, projectNam
 import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
-import { describeUpdates } from './update-notice.js'
+import { describeUpdates, updateNowMessage } from './update-notice.js'
 import { setupBadge } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
@@ -943,7 +943,7 @@ api.getCapabilities().then((capabilities) => {
 async function refreshUpdateNotice() {
   try {
     const updateStatus = await api.getUpdateStatus()
-    const { lines, refreshEnv, validatorNewer } = describeUpdates(updateStatus)
+    const { lines, refreshEnv, validatorNewer, waiting } = describeUpdates(updateStatus)
     if (refreshEnv) refreshPrismEnvStatus().catch(() => {})
     elements.updateNotice.replaceChildren(
       ...lines.map((line) => {
@@ -978,6 +978,10 @@ async function refreshUpdateNotice() {
         `Currently installed: ${updateStatus.validator.from}. Newer version available: ${validatorNewer}. ` +
         'The app installs it by itself 3 days after it came out. "Update now" does it right away.'
     }
+    if (waiting) {
+      elements.prismNewer.hidden = false
+      elements.prismNewer.textContent = waiting
+    }
   } catch {
     elements.updateNotice.hidden = true
   }
@@ -992,9 +996,7 @@ elements.prismUpdateNow.addEventListener('click', async () => {
   try {
     const result = await api.updateValidatorNow()
     if (result.status === 'updated') await refreshPrismEnvStatus()
-    else if (result.status === 'deferred') message = 'Another update or install is running. Please try again in a minute.'
-    else if (result.status === 'current' && result.newer) message = `An even newer version (${result.newer}) came out meanwhile. Check it above and click Update now again if you want it.`
-    else if (result.status !== 'cancelled') message = result.reason ?? 'The update did not work, so the current version stays.'
+    message = updateNowMessage(result)
   } catch {
     message = 'The update did not work, so the current version stays.'
   } finally {

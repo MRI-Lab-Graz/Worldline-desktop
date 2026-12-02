@@ -14,9 +14,19 @@ export function describeUpdates(status) {
     lines.push({ text: n.message, skip: { tool: n.tool, version: n.latest } })
   }
   const result = refreshEnv ? { lines, refreshEnv } : { lines }
+  if (status.waiting) result.waiting = 'Waiting for the data check to finish, then the new version is put in…'
   // A newer release that is still waiting out the cooldown: the Setup card offers "Update now". Plain version numbers only.
   if (validator?.status === 'current' && typeof validator.newer === 'string' && /^\d+(\.\d+)*$/.test(validator.newer)) {
     result.validatorNewer = validator.newer
   }
   return result
+}
+
+// What to say after "Update now"; '' when there is nothing to add.
+export function updateNowMessage(result) {
+  if (result?.status === 'updated' || result?.status === 'cancelled') return ''
+  if (result?.busy === 'check') return 'A data check was still running, so the validator was not changed. When it is finished, click Update now again.'
+  if (result?.status === 'deferred') return 'Another update or install is running. Please try again in a minute.'
+  if (result?.status === 'current' && result.newer) return `An even newer version (${result.newer}) came out meanwhile. Check it above and click Update now again if you want it.`
+  return result?.reason ?? 'The update did not work, so the current version stays.'
 }

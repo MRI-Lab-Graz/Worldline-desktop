@@ -12,7 +12,7 @@ worldline-ensure-subjects <project-path> <subject>...
 
 The script only **adds**:
 
-- A project must be a direct child of the server root (default `/datalad/mri/MRI-Lab_Repository`) and already contain `.git`.
+- A project must be a direct child of the server root (set in the script, see section 2) and already contain `.git`.
 - Subject names must look like `sub-...` (letters, digits, `+ . _ -`, at most 63 characters after `sub-`).
 - It creates the missing subject folder (`mkdir` without `-p`), runs `git init` and `git annex init`, and sets `receive.denyCurrentBranch=updateInstead` so a push can arrive. The subject uses the same branch as its project.
 - In a group-shared project (see section 4) the new subject is group-shared too, and gets a `push-to-checkout` hook.
@@ -25,7 +25,7 @@ The script only **adds**:
 sudo install -m 0755 -o root -g root server/worldline-ensure-subjects /usr/local/bin/worldline-ensure-subjects
 ```
 
-If the repository folder is not `/datalad/mri/MRI-Lab_Repository`, change the root. sshd does not read login profiles and the app cannot pass a variable, so the simple way is to edit the installed script: in `/usr/local/bin/worldline-ensure-subjects` change the default in the line `root_in=${WORLDLINE_ROOT:-/datalad/mri/MRI-Lab_Repository}` (re-apply after reinstalling). Alternatively set `WORLDLINE_ROOT` per account with `PermitUserEnvironment yes` in `sshd_config` and `~/.ssh/environment`.
+Check the root, the folder that holds your projects. This guide writes it as `/data/lab-repository`; use your own. sshd does not read login profiles and the app cannot pass a variable, so the simple way is to edit the installed script: in `/usr/local/bin/worldline-ensure-subjects` set your folder as the default in the line that starts `root_in=${WORLDLINE_ROOT:-` (re-apply after reinstalling). Alternatively set `WORLDLINE_ROOT` per account with `PermitUserEnvironment yes` in `sshd_config` and `~/.ssh/environment`.
 
 Check it from a computer, the way the app logs in (no terminal, no profile):
 
@@ -40,12 +40,12 @@ This must print `/usr/local/bin/worldline-ensure-subjects`. If it prints nothing
 Today nothing on the server stops a push from deleting a branch or rewriting history, and the repository folder has no sticky bit. Two small changes close this:
 
 ```
-sudo chmod +t /datalad/mri/MRI-Lab_Repository
+sudo chmod +t /data/lab-repository
 sudo git config --system receive.denyDeletes true
 sudo git config --system receive.denyNonFastForwards true
 ```
 
-- **`chmod +t` (sticky bit):** in that folder only the owner of a project folder, the owner of the repository folder itself (today the account `koschutn`) or root can delete or rename a project folder. Verify: `ls -ld /datalad/mri/MRI-Lab_Repository` shows a `t` at the end of the permissions (for example `drwxrwsr-t`). This protects the project folders themselves, NOT their contents: subject folders and files inside a project stay governed by the project folder's own permissions (`rwxrwx---`, group `domain users` today), so group members can still delete files directly on the server.
+- **`chmod +t` (sticky bit):** in that folder only the owner of a project folder, the owner of the repository folder itself or root can delete or rename a project folder. Verify: `ls -ld /data/lab-repository` shows a `t` at the end of the permissions (for example `drwxrwsr-t`). This protects the project folders themselves, NOT their contents: subject folders and files inside a project stay governed by the project folder's own permissions (`rwxrwx---`, group `domain users` today), so group members can still delete files directly on the server.
 - **`receive.denyDeletes`:** a push cannot delete a branch or tag.
 - **`receive.denyNonFastForwards`:** a push cannot overwrite history that is already on the server. It affects every repository on the server, so a colleague's legitimate non-fast-forward push will now be refused.
 

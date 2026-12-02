@@ -163,7 +163,7 @@ try {
   // Setup -> Connection Favorites: two named server addresses (made-up names; nothing is contacted).
   await page.evaluate(() => document.getElementById('open-settings').click())
   await page.waitForFunction(() => !document.getElementById('settings-card').hidden)
-  for (const [name, address] of [['Lab server', 'ssh://lab-server/data/mri/'], ['Datalad server', 'ssh://datalad/datalad/mri/MRI-Lab_Repository/']]) {
+  for (const [name, address] of [['Lab server', 'ssh://lab-server/data/projects/'], ['Archive', 'ssh://archive/data/studies/']]) {
     await page.fill('#favorites-name', name)
     await page.fill('#favorites-address', address)
     await page.click('#favorites-add')

@@ -80,7 +80,8 @@ export async function closedRefusal(runner, commandName, request) {
     }
     const named = [request.relativePath, ...(request.relativePaths ?? []), ...(request.outputs ?? []), ...(request.paths ?? [])]
       .filter((path) => path !== undefined)
-    const placed = place(prefix, named)
+    // A colon: a Windows drive-relative path (C:x), a stream (x:y) or pathspec magic (:(icase)x). Not placed.
+    const placed = named.some((name) => name.includes(':')) ? null : place(prefix, named)
     if (!placed) {
       return CANNOT_TELL
     }
@@ -88,13 +89,14 @@ export async function closedRefusal(runner, commandName, request) {
     // A named folder that holds subjects, or a pattern that can match one: git restore and datalad read patterns.
     for (const path of placed) {
       const above = closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
-      if (above || named.some((name) => name.startsWith(':'))) {
+      if (above) {
         found.add(above ?? path)
       }
     }
-    // Saving named files saves only them: their changes count, not others (reopening saves only project.json).
+    // Saving named files saves only them: their changes count, not others (reopening saves only project.json). Only
+    // when each lies in this repository itself: saving one inside a nested dataset also records its new commits.
     let changed = await changedPaths(runner, levels[0].root)
-    if (commandName === 'save' && placed.length > 0) {
+    if (commandName === 'save' && placed.length > 0 && !(await anyNestedOnTheWay(levels[0].root, placed))) {
       changed = changed.filter((path) => placed.some((top) => fold(path) === fold(top) || fold(path).startsWith(`${fold(top)}/`)))
     }
     // Paths from the top of the command's repository: the folder itself, what it names, what it would save.
@@ -108,6 +110,19 @@ export async function closedRefusal(runner, commandName, request) {
   } catch {
     return CANNOT_TELL
   }
+}
+
+// Does a nested dataset lie on the way to any of these paths (from the top of `root`), or is one of them one?
+async function anyNestedOnTheWay(root, paths) {
+  for (const path of paths) {
+    const names = path.split('/')
+    for (let i = 1; i <= names.length; i++) {
+      if (await hasGit(join(root, ...names.slice(0, i)))) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 // What saving `dir` would change, nested datasets followed into: paths from its top. Throws if that cannot be told.

@@ -275,3 +275,33 @@ test('closedRefusal: saving only named files counts only their changes, so reope
   isClosed(await ask(p.dir, 'save', { paths: ['rawdata/sub-01/a.tsv'] }), 'rawdata/sub-01/a.tsv')
   isClosed(await ask(p.raw, 'save', { paths: ['sub-01\\a.tsv'] }), 'rawdata/sub-01/a.tsv')
 })
+
+// Fix round 2: saving a file inside a nested dataset also records that dataset's new commits.
+test('closedRefusal: saving a named file in rawdata still sees subject commits rawdata has not recorded in the project', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  execFileSync('git', ['-C', p.sub, 'commit', '-qam', 'by hand'], { stdio: 'pipe' })
+  execFileSync('git', ['-C', p.raw, 'add', 'sub-01'], { stdio: 'pipe' })
+  execFileSync('git', ['-C', p.raw, 'commit', '-qm', 'by hand'], { stdio: 'pipe' })
+  await writeFile(join(p.raw, 'participants.tsv'), 'id\nsub-01\n')
+  isClosed(await ask(p.dir))
+  isClosed(await ask(p.dir, 'save', { paths: ['rawdata/participants.tsv'] }), 'rawdata/sub-01')
+  isClosed(await ask(p.dir, 'save', { paths: ['rawdata/dataset_description.json'] }), 'rawdata/sub-01')
+  assert.equal(await ask(p.dir, 'save', { paths: ['project.json'] }), null)
+})
+
+test('closedRefusal: reopening still saves project.json beside an unsaved subject change', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  await writeFile(join(p.dir, 'project.json'), status('open'))
+  assert.equal(await ask(p.dir, 'save', { paths: ['project.json', 'CITATION.cff'] }), null)
+})
+
+test('closedRefusal: a named path with a colon (Windows drive-relative, stream, pathspec magic) is not let through', async () => {
+  const p = await makeProject()
+  for (const commandName of ['save', 'restoreFileFromCommit', 'unlock']) {
+    const refusal = await ask(p.dir, commandName, { commitHash: 'HEAD', paths: ['C:rawdata\\sub-01\\a.tsv'] })
+    assert.equal(refusal?.code, 'RAW_CLOSED_UNKNOWN', `${commandName}: ${JSON.stringify(refusal)}`)
+    assert.equal(await ask(p.dir, commandName, { commitHash: 'HEAD', paths: ['rawdata/participants.tsv'] }), null, commandName)
+  }
+})

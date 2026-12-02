@@ -3,8 +3,10 @@
 // git-annex's own "adjusted/<branch>(unlocked)" branches (Windows) are internal; merging one is never what is meant.
 const ADJUSTED = /^adjusted\/.+\(\w+\)$/
 
+// On an adjusted branch the branch underneath is the same work: merging it in would do nothing.
 export function mergeCandidates(branches, currentBranch) {
-  return branches.filter((branch) => branch !== currentBranch && !ADJUSTED.test(branch))
+  const base = /^adjusted\/(.+)\(\w+\)$/.exec(currentBranch ?? '')?.[1]
+  return branches.filter((branch) => branch !== currentBranch && branch !== base && !ADJUSTED.test(branch))
 }
 
 // A refresh rebuilds the picker; keep what the user chose unless it is gone.

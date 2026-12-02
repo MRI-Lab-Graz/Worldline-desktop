@@ -9,6 +9,10 @@ test('the picker offers every local branch except the current one', () => {
   assert.deepEqual(mergeCandidates([], null), [])
 })
 
+test('on an adjusted branch (Windows), the branch underneath is that same work and is not offered either', () => {
+  assert.deepEqual(mergeCandidates(['adjusted/main(unlocked)', 'feature', 'main'], 'adjusted/main(unlocked)'), ['feature'])
+})
+
 test('git-annex adjusted branches are internal and never offered', () => {
   assert.deepEqual(mergeCandidates(['adjusted/main(unlocked)', 'feature', 'main'], 'main'), ['feature'])
   assert.deepEqual(mergeCandidates(['adjusted/main(unlocked)', 'feature'], 'adjusted/main(unlocked)'), ['feature'])

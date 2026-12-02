@@ -31,8 +31,13 @@ const rows = () => app.page.evaluate(() => [...document.querySelectorAll('#analy
   disabled: li.querySelector('input').disabled,
   action: li.querySelector('button')?.textContent ?? null
 })))
-// git-annex's own branch may or may not be there; it was always listed here.
-const offered = async (id) => (await app.page.evaluate((i) => [...document.getElementById(i).options].map((o) => o.value), id)).filter((name) => name !== 'git-annex')
+// git-annex's own branches may or may not be there (the adjusted one, on Windows, where the raw data sits on it).
+const offered = async (id) => (await app.page.evaluate((i) => [...document.getElementById(i).options].map((o) => o.value), id)).filter((name) => name !== 'git-annex' && !name.startsWith('adjusted/'))
+// What was committed by hand on an adjusted branch (Windows) reaches the branch underneath, the one that is shared, only this way.
+const commit = (cwd, message) => {
+  git(cwd, 'commit', '-qm', message)
+  if (git(cwd, 'branch', '--show-current').startsWith('adjusted/')) git(cwd, 'annex', 'sync', '--no-commit', '--no-pull', '--no-push', '--no-content')
+}
 const listed = (name) => until((n) => [...document.querySelectorAll('#analysis-list .analysis-name')].some((e) => e.textContent === n), name)
 
 test.before(async () => {
@@ -87,7 +92,7 @@ test('starting an analysis creates and opens its own folder, where nothing can b
 test('Get new raw data brings a new raw save into the analysis', async () => {
   await writeFile(join(project, 'more.tsv'), 'new raw\n')
   git(project, 'add', '.')
-  git(project, 'commit', '-qm', 'more raw')
+  commit(project, 'more raw')
   await app.page.evaluate(() => document.getElementById('get-raw-data').click())
   await until(() => /New raw data/.test(document.getElementById('analysis-status').textContent))
   assert.equal(git(folder, 'show', 'HEAD:more.tsv'), 'new raw')
@@ -103,7 +108,7 @@ test('a file in both can only keep the raw data version, with the usual merge ba
   for (const [cwd, content] of [[folder, 'result'], [project, 'raw']]) {
     await writeFile(join(cwd, 'both.tsv'), `${content}\n`)
     git(cwd, 'add', 'both.tsv')
-    git(cwd, 'commit', '-qm', content)
+    commit(cwd, content)
   }
   await app.page.evaluate(() => document.getElementById('get-raw-data').click())
   await until(() => !document.getElementById('merge-banner').hidden)

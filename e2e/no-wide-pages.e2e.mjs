@@ -25,7 +25,8 @@ test.before(async () => {
   git('add', '.')
   git('commit', '-q', '-m', `${'z'.repeat(400)} ${'word '.repeat(100)}`)
   // A marked analysis, so that the two buttons, the banner and the pull-down are there with the long name.
-  const branch = `analysis/${'longbranchname'.repeat(8)}`
+  // Windows stops at 260 characters for the whole path, git's lock file for the branch included.
+  const branch = `analysis/${'longbranchname'.repeat(6)}`
   git('checkout', '-q', '-b', branch)
   await writeFile(join(project, '.worldline-analysis.json'), JSON.stringify({ analysis: branch, rawBranch: 'main' }))
   git('add', '.worldline-analysis.json')

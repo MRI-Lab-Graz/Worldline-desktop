@@ -509,8 +509,3 @@ test('(r7) the cutoff for a confirmed version lies after the LAST non-yanked fil
   const r = pickRelease({ releases: { '1.0.0': [file('2026-10-01T10:00:00Z'), file('2026-10-01T10:05:00Z'), file('2026-10-02T10:00:00Z', true)] } }, { now: NOW, cooldownDays: 3 })
   assert.equal(r.includedBy, '2026-10-01T10:05:01.000Z')
 })
-
-test('(r6) pickRelease reports when the chosen release was uploaded (earliest non-yanked file)', () => {
-  const r = pickRelease({ releases: { '1.0.0': [file('2026-10-02T10:00:00Z'), file('2026-10-01T10:00:00Z'), file('2026-09-01T10:00:00Z', true)] } }, { now: NOW, cooldownDays: 3 })
-  assert.equal(r.uploaded, '2026-10-01T10:00:00.000Z')
-})

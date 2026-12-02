@@ -30,7 +30,6 @@ export function pickRelease(pypiJson, { now, cooldownDays }) {
   if (!releases || typeof releases !== 'object' || Array.isArray(releases)) return null
   const cutoffMs = now.getTime() - cooldownDays * 86400000
   let best = null
-  let bestUploaded = null
   let bestIncludedBy = null
   for (const [version, files] of Object.entries(releases)) {
     if (!/^\d+(\.\d+)*$/.test(version) || !isSafe(version) || !Array.isArray(files)) continue
@@ -47,12 +46,11 @@ export function pickRelease(pypiJson, { now, cooldownDays }) {
     const c = best && compareVersions(version, best)
     if (!best || c > 0 || (c === 0 && version.length > best.length)) {
       best = version
-      bestUploaded = new Date(earliest).toISOString()
       // uv's --exclude-newer is "strictly before": one second past the last file, or the release excludes itself.
       bestIncludedBy = new Date(latest + 1000).toISOString()
     }
   }
-  return best && { version: best, cutoff: new Date(cutoffMs).toISOString(), uploaded: bestUploaded, includedBy: bestIncludedBy }
+  return best && { version: best, cutoff: new Date(cutoffMs).toISOString(), includedBy: bestIncludedBy }
 }
 
 const PYPI_URL = 'https://pypi.org/pypi/prism-validator/json'

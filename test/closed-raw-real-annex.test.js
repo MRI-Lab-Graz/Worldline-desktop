@@ -1,0 +1,69 @@
+// Closed raw data with real DataLad and git-annex, also with every dataset on an adjusted branch (Windows).
+import test from './helpers-annex-part.js'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { closedRefusal } from '../src/datalad/closed-raw.js'
+import { ProcessRunner } from '../src/datalad/process-runner.js'
+import { onlyAdjusted, settle } from './helpers-adjusted.js'
+
+// A CI machine has no git identity, and calls its first branch "master".
+const config = join(mkdtempSync(join(tmpdir(), 'dlad-closed-config-')), 'gitconfig')
+writeFileSync(config, '[user]\n\tname = Ana\n\temail = ana@example.org\n[init]\n\tdefaultBranch = main\n')
+process.env.GIT_CONFIG_GLOBAL = config
+
+const runner = new ProcessRunner()
+const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true } catch { return false } }
+const noDatalad = !(has('datalad', ['--version']) && has('git', ['annex', 'version'])) && 'git-annex and datalad are needed'
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+
+// project / rawdata / sub-é 1, each its own dataset; project.json says closed in the last save.
+async function closedProject(adjusted) {
+  const dir = join(await mkdtemp(join(tmpdir(), 'dlad-closed-annex-')), 'étude one')
+  const datalad = (...args) => execFileSync('datalad', args, { cwd: dir, stdio: 'pipe' })
+  execFileSync('datalad', ['create', '-c', 'text2git', dir], { stdio: 'pipe' })
+  datalad('create', '-c', 'text2git', '-d', '.', 'rawdata')
+  datalad('create', '-d', 'rawdata', join('rawdata', 'sub-é 1'))
+  await writeFile(join(dir, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\n')
+  await writeFile(join(dir, 'rawdata', 'sub-é 1', 'scan.nii'), Buffer.from([0, 9, 8, 7, 0, 6]))
+  await writeFile(join(dir, 'project.json'), JSON.stringify({ RawData: { Status: 'closed' } }))
+  datalad('save', '-d', '.', '-r', '-m', 'closed')
+  const subject = join(dir, 'rawdata', 'sub-é 1')
+  if (adjusted) {
+    for (const repo of [subject, join(dir, 'rawdata'), dir]) {
+      if (!git(repo, 'branch', '--show-current').startsWith('adjusted/')) {
+        git(repo, 'annex', 'adjust', '--unlock')
+      }
+      settle(repo)
+    }
+    assert.ok(git(subject, 'branch', '--show-current').startsWith('adjusted/'))
+  }
+  return { dir, subject }
+}
+
+for (const adjusted of [false, true]) {
+  const name = adjusted ? 'on adjusted branches (Windows)' : 'with real DataLad'
+  const impossible = noDatalad || (!adjusted && onlyAdjusted() && 'git-annex has no plain branches here')
+
+  test(`${name}: closed raw data refuses a changed subject file and saves metadata`, { skip: impossible }, async () => {
+    const { dir, subject } = await closedProject(adjusted)
+    const adapter = new DataLadAdapter({ runner })
+    assert.equal(await closedRefusal(runner, 'save', { projectPath: dir, message: 'x' }), null)
+
+    await writeFile(join(dir, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\nsub-02\n')
+    const saved = await adapter.runCommand('save', { projectPath: dir, message: 'participants' })
+    assert.equal(saved.ok, true, saved.userError?.message ?? saved.stderr)
+
+    git(subject, 'annex', 'unlock', 'scan.nii') // by hand, outside the app
+    await writeFile(join(subject, 'scan.nii'), Buffer.from([1, 2, 3]))
+    const head = git(dir, 'rev-parse', 'HEAD')
+    const result = await adapter.runCommand('save', { projectPath: dir, message: 'x' })
+    assert.equal(result.userError?.code, 'RAW_IS_CLOSED', result.stdout + result.stderr)
+    assert.ok(result.userError.message.includes('rawdata/sub-é 1/scan.nii'), result.userError.message)
+    assert.equal(git(dir, 'rev-parse', 'HEAD'), head)
+  })
+}

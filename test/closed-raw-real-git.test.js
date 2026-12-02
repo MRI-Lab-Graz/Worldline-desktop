@@ -2,10 +2,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isLockedPath, rawDataClosed } from '../src/datalad/closed-raw.js'
+import { closedRefusal, isLockedPath, rawDataClosed } from '../src/datalad/closed-raw.js'
+import { analysisRefusal } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 
 const runner = new ProcessRunner()
@@ -68,4 +69,167 @@ test('isLockedPath', () => {
   for (const p of ['rawdata/participants.tsv', 'rawdata/dataset_description.json', 'sub-01/x', 'derivatives/sub-01/x', 'rawdata', 'sourcedata/readme']) {
     assert.equal(isLockedPath(p), false, p)
   }
+})
+
+// A closed PRISM project: rawdata and every subject in it are nested datasets of their own.
+async function makeProject({ projectJson = status('closed'), rawdata = 'rawdata', subject = 'sub-01' } = {}) {
+  const top = await makeRepo(projectJson)
+  const nest = async (dir, files) => {
+    await mkdir(dir, { recursive: true })
+    const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' }).trim()
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 'ana@example.org')
+    git('config', 'user.name', 'Ana')
+    git('config', 'commit.gpgsign', 'false')
+    for (const [name, text] of Object.entries(files)) {
+      await writeFile(join(dir, name), text)
+    }
+    git('add', '-A')
+    git('commit', '-qm', 'files')
+    return git
+  }
+  const raw = join(top.dir, rawdata)
+  await nest(join(raw, subject), { 'a.tsv': 'a\n' })
+  await nest(raw, { 'participants.tsv': 'id\n' }) // takes the subject in as a nested dataset
+  await mkdir(join(top.dir, 'sourcedata', 'sub-01'), { recursive: true })
+  await writeFile(join(top.dir, 'sourcedata', 'sub-01', 'x'), 'x\n')
+  await writeFile(join(top.dir, 'CITATION.cff'), 'cff\n')
+  top.git('add', '-A')
+  top.git('commit', '-qm', 'project')
+  return { ...top, raw, sub: join(raw, subject) }
+}
+const ask = (dir, commandName = 'save', request = {}) => closedRefusal(runner, commandName, { projectPath: dir, message: 'x', ...request })
+const isClosed = (refusal, name) => {
+  assert.equal(refusal?.code, 'RAW_IS_CLOSED', JSON.stringify(refusal))
+  assert.match(refusal.message, /^The raw data is closed\. Reopen it in PRISM Studio to change subject data\./)
+  if (name) {
+    assert.ok(refusal.message.includes(name), refusal.message)
+  }
+}
+
+test('closedRefusal: a changed subject file deep in nested datasets is refused and named', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  isClosed(await ask(p.dir), 'rawdata/sub-01/a.tsv')
+})
+
+test('closedRefusal: a new subject is refused', async () => {
+  const p = await makeProject()
+  await mkdir(join(p.raw, 'sub-99'))
+  await writeFile(join(p.raw, 'sub-99', 'a.tsv'), 'new\n')
+  isClosed(await ask(p.dir), 'rawdata/sub-99/a.tsv')
+})
+
+test('closedRefusal: a changed sourcedata subject file is refused', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.dir, 'sourcedata', 'sub-01', 'x'), 'changed\n')
+  isClosed(await ask(p.dir), 'sourcedata/sub-01/x')
+})
+
+test('closedRefusal: metadata stays editable', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.raw, 'participants.tsv'), 'id\nsub-01\n')
+  await writeFile(join(p.dir, 'CITATION.cff'), 'changed\n')
+  await writeFile(join(p.dir, 'project.json'), status('open'))
+  assert.equal(await ask(p.dir), null)
+  assert.equal(await ask(p.dir, 'save', { paths: ['project.json', 'rawdata\\participants.tsv'] }), null)
+})
+
+test('closedRefusal: a command run inside a subject folder is refused', async () => {
+  const p = await makeProject()
+  isClosed(await ask(p.sub))
+  isClosed(await ask(join(p.raw), 'addIgnorePatterns', { paths: ['sub-01/.gitignore'] }))
+})
+
+test('closedRefusal: named paths are judged, Windows separators too', async () => {
+  const p = await makeProject()
+  isClosed(await ask(p.dir, 'createSubdataset', { relativePath: 'rawdata\\sub-02' }), 'rawdata/sub-02')
+  isClosed(await ask(p.raw, 'nestSubdatasets', { relativePaths: ['sub-03'] }), 'rawdata/sub-03')
+  isClosed(await ask(p.dir, 'unlock', { paths: ['rawdata/sub-01/a.tsv'] }), 'rawdata/sub-01/a.tsv')
+  isClosed(await ask(p.dir, 'run', { outputs: ['Rawdata/SUB-01./out.tsv'] }))
+  assert.equal(await ask(p.dir, 'createSubdataset', { relativePath: 'derivatives\\fmriprep' }), null)
+})
+
+test('closedRefusal: a named path that cannot be placed is not let through', async () => {
+  const p = await makeProject()
+  assert.notEqual(await ask(p.dir, 'unlock', { paths: ['../elsewhere/x'] }), null)
+  assert.notEqual(await ask(p.dir, 'unlock', { paths: [join(p.sub, 'a.tsv')] }), null)
+})
+
+test('closedRefusal: an open project, or one with no commit, is not judged', async () => {
+  const p = await makeProject({ projectJson: status('open') })
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  assert.equal(await ask(p.dir), null)
+  const empty = await makeRepo()
+  await mkdir(join(empty.dir, 'rawdata', 'sub-01'), { recursive: true })
+  await writeFile(join(empty.dir, 'rawdata', 'sub-01', 'a.tsv'), 'a\n')
+  assert.equal(await ask(empty.dir), null)
+})
+
+test('closedRefusal: only the saved project.json counts', async () => {
+  const open = await makeProject({ projectJson: status('open') })
+  await writeFile(join(open.dir, 'project.json'), status('closed'))
+  await writeFile(join(open.sub, 'a.tsv'), 'changed\n')
+  assert.equal(await ask(open.dir), null)
+  const closed = await makeProject()
+  await writeFile(join(closed.dir, 'project.json'), status('open'))
+  await writeFile(join(closed.sub, 'a.tsv'), 'changed\n')
+  isClosed(await ask(closed.dir), 'rawdata/sub-01/a.tsv')
+})
+
+test('closedRefusal: any case, and non-ASCII names with spaces', async () => {
+  const upper = await makeProject({ rawdata: 'Rawdata', subject: 'SUB-01' })
+  await writeFile(join(upper.sub, 'a.tsv'), 'changed\n')
+  isClosed(await ask(upper.dir), 'Rawdata/SUB-01/a.tsv')
+  const accent = await makeProject({ subject: 'sub-é 1' })
+  await writeFile(join(accent.sub, 'a.tsv'), 'changed\n')
+  isClosed(await ask(accent.dir), 'rawdata/sub-é 1/a.tsv')
+})
+
+test('closedRefusal: a commit made by hand inside a subject is refused', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  execFileSync('git', ['-C', p.sub, 'commit', '-qam', 'by hand'], { stdio: 'pipe' })
+  isClosed(await ask(p.dir), 'rawdata/sub-01/a.tsv')
+})
+
+test('closedRefusal: commands that write nothing are not judged here', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  assert.equal(await ask(p.dir, 'discardChanges', { paths: ['rawdata/sub-01/a.tsv'] }), null)
+  assert.equal(await ask(p.dir, 'status'), null)
+})
+
+test('analysisRefusal asks closedRefusal first', async () => {
+  const p = await makeProject()
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  isClosed(await analysisRefusal(runner, 'save', { projectPath: p.dir, message: 'x' }), 'rawdata/sub-01/a.tsv')
+})
+
+test('closed-raw.js and analysis.js load in either order', () => {
+  for (const [first, second] of [['closed-raw', 'analysis'], ['analysis', 'closed-raw']]) {
+    const url = (name) => new URL(`../src/datalad/${name}.js`, import.meta.url).href
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e',
+      `const a = await import(${JSON.stringify(url(first))}); const b = await import(${JSON.stringify(url(second))});` +
+      'const m = { ...a, ...b }; console.log(typeof m.closedRefusal, typeof m.analysisRefusal)'], { encoding: 'utf8' })
+    assert.equal(out.trim(), 'function function', first)
+  }
+})
+
+test('closedRefusal: subjects on an adjusted branch with nothing new are not changes (Windows)', async () => {
+  const p = await makeProject()
+  for (const dir of [p.sub, p.raw]) {
+    execFileSync('git', ['-C', dir, 'checkout', '-q', '-b', 'adjusted/main(unlocked)'], { stdio: 'pipe' })
+    execFileSync('git', ['-C', dir, 'commit', '-q', '--allow-empty', '-m', 'git-annex adjusted branch'], { stdio: 'pipe' })
+  }
+  await writeFile(join(p.raw, 'participants.tsv'), 'id\nsub-01\n')
+  assert.equal(await ask(p.dir), null)
+  await writeFile(join(p.sub, 'a.tsv'), 'changed\n')
+  isClosed(await ask(p.dir), 'rawdata/sub-01/a.tsv')
+})
+
+test('closedRefusal: a subject folder taken away is refused', async () => {
+  const p = await makeProject()
+  await rm(p.sub, { recursive: true, force: true })
+  isClosed(await ask(p.dir), 'rawdata/sub-01')
 })

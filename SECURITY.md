@@ -127,7 +127,7 @@ Each control below has a test; the file names are where to verify it.
 
 **Closed raw data** (`src/datalad/closed-raw.js`, the gate in `src/datalad/analysis.js`, `run --explicit` in `src/datalad/adapter.js`)
 - A PRISM project whose last saved `project.json` has `RawData.Status` exactly `"closed"` is protected. "Closed" is read only from that file at HEAD, never from the working tree, so an unsaved edit cannot unlock it; any other value, or no such file, means open.
-- Refused: writes into `rawdata/sub-*` and `sourcedata/sub-*`; changes that an Update, Merge or Finish Merge would bring into them; named paths above subjects (such as `rawdata`); wildcards; paths containing `:`; and a `run` with no declared outputs (it is run with `--explicit`).
+- Refused: writes into `rawdata/sub-*` and `sourcedata/sub-*`; changes that an Update, Merge or Finish Merge would bring into them; named paths above subjects (such as `rawdata`); wildcards that could reach subject folders (`derivatives/*.csv` is fine); paths containing `:`; and a `run` with no declared outputs (it is run with `--explicit`).
 - Fails closed: when the app cannot tell whether a command would touch closed subject data, it refuses (`RAW_CLOSED_UNKNOWN`). Reopening stays possible: the change to `project.json` only touches metadata, which stays editable (with `CITATION.cff`, `dataset_description.json`, README, `participants.*`).
 - **Not covered:** see the closed raw data entries under Known limitations.
 

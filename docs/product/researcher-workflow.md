@@ -54,7 +54,7 @@ Keep what was measured apart from what you computed from it. This is optional. B
 
 ### When the raw data is closed (PRISM)
 
-When you close the raw data in PRISM Studio, Worldline protects it: no command changes a file inside a subject folder (`sub-...`) of `rawdata/` or `sourcedata/`. That covers saving, adding a new subject, Update, Merge and Finish Merge when they would bring in changes to subject data. Names above the subjects (for example `rawdata` itself) and patterns such as `*` are refused too, because they could reach subject data.
+When you close the raw data in PRISM Studio, Worldline protects it: no command changes a file inside a subject folder (`sub-...`) of `rawdata/` or `sourcedata/`. That covers saving, adding a new subject, Update, Merge and Finish Merge when they would bring in changes to subject data. Names above the subjects (for example `rawdata` itself) and patterns such as `*` that could reach them are refused too, because they could reach subject data.
 
 - You see: "The raw data is closed. Reopen it in PRISM Studio to change subject data." To change subject data again, reopen the raw data in PRISM Studio and save that change.
 - Still editable: `project.json`, `CITATION.cff`, `dataset_description.json`, the README and `participants.*`.

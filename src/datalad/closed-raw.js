@@ -10,7 +10,7 @@ export async function rawDataClosed(runner, repo) {
   const shown = await runner.run('git', ['-C', repo, 'show', 'HEAD:project.json'], { timeoutMs: 30000, maxOutputBytes: MAX_BYTES })
   if (shown.failed) return false
   try {
-    return JSON.parse(String(shown.stdout).slice(0, MAX_BYTES))?.RawData?.Status === 'closed'
+    return JSON.parse(String(shown.stdout))?.RawData?.Status === 'closed'
   } catch {
     return false
   }

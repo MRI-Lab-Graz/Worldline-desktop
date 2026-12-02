@@ -68,17 +68,6 @@ Raw data and analyses, kept apart.
 
 Known limits: removing an "analysis" mark stays on your computer; a removed subject folder renamed by hand is not recognised; Get new raw data needs git 2.38 or newer.
 
-## Unreleased
-
-Closed raw data (PRISM projects).
-
-- **Closed raw data is protected.** When you close the raw data in PRISM Studio, Worldline no longer changes anything inside a subject folder (`sub-...`) of `rawdata/` or `sourcedata/`. This covers Save, new subject folders, and changes that Update, Merge or Finish Merge would bring in.
-- **Still editable:** `project.json`, `CITATION.cff`, `dataset_description.json`, the README and `participants.*`.
-- **The message you see:** "The raw data is closed. Reopen it in PRISM Studio to change subject data." To get out, reopen the raw data in PRISM Studio and save that change.
-- **A Run in a closed project needs its outputs named**, so Worldline can check that results do not land in subject data.
-- **Update of a closed project also looks at the folders directly inside it.**
-- This is a safety net against accidents, not a lock: other programs are not stopped.
-
 ## 0.6.9
 
 Subject folders: safer nesting. **Update if you use nested subject folders with a lab server:** in earlier versions, opening a project with the Open button could turn already-saved folders into nested datasets, and the next send could then empty them on the server.

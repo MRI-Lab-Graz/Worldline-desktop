@@ -30,24 +30,27 @@ export function pickRelease(pypiJson, { now, cooldownDays }) {
   if (!releases || typeof releases !== 'object' || Array.isArray(releases)) return null
   const cutoffMs = now.getTime() - cooldownDays * 86400000
   let best = null
-  let bestUploaded = null
+  let bestIncludedBy = null
   for (const [version, files] of Object.entries(releases)) {
     if (!/^\d+(\.\d+)*$/.test(version) || !isSafe(version) || !Array.isArray(files)) continue
     let earliest = Infinity
+    let latest = -Infinity
     for (const f of files) {
       if (!f || f.yanked) continue
       const t = Date.parse(f.upload_time_iso_8601)
       earliest = Number.isNaN(t) ? NaN : Math.min(earliest, t)
+      latest = Math.max(latest, t)
       if (Number.isNaN(earliest)) break
     }
     if (!(earliest <= cutoffMs)) continue // also rejects NaN and no non-yanked file
     const c = best && compareVersions(version, best)
     if (!best || c > 0 || (c === 0 && version.length > best.length)) {
       best = version
-      bestUploaded = new Date(earliest).toISOString()
+      // uv's --exclude-newer is "strictly before": one second past the last file, or the release excludes itself.
+      bestIncludedBy = new Date(latest + 1000).toISOString()
     }
   }
-  return best && { version: best, cutoff: new Date(cutoffMs).toISOString(), uploaded: bestUploaded }
+  return best && { version: best, cutoff: new Date(cutoffMs).toISOString(), includedBy: bestIncludedBy }
 }
 
 const PYPI_URL = 'https://pypi.org/pypi/prism-validator/json'
@@ -152,7 +155,7 @@ export async function updateValidator({ runner, uvPath, envDir, userDataDir, fet
     // the one fixed index, no uv.toml or UV_* index variables.
     const compiled = await runner.run(uvPath, ['pip', 'compile', '--no-config', '--python-version', MANAGED_ENV.python,
       '--universal', '--generate-hashes', '--no-header', '--only-binary', ':all:', '--index-url', 'https://pypi.org/simple',
-      '--exclude-newer', confirmedVersion ? pick.uploaded : pick.cutoff, '-o', lockPath, input], { timeoutMs: COMPILE_TIMEOUT_MS, env: UV_ENV })
+      '--exclude-newer', confirmedVersion ? pick.includedBy : pick.cutoff, '-o', lockPath, input], { timeoutMs: COMPILE_TIMEOUT_MS, env: UV_ENV })
     // A dependency still inside the cooldown can fail the resolve now and resolve later: never remember this version as bad.
     if (compiled.failed) return retry(notTheVersionsFault(compiled, uvPath) ?? NOT_PREPARED)
     const built = await ensureEnv({ runner, uvPath, envDir: next, lockPath, platform, source: 'auto-update', timeoutMs: BUILD_TIMEOUT_MS })

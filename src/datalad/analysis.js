@@ -543,7 +543,7 @@ async function mergeChanges(runner, repo, diffs, pathspec) {
 
 // What a merge would add: for an open one the index, which is what gets committed; else what each incoming side
 // changed since it left this branch (this branch's own changes do not count).
-async function mergeDiffs(runner, commandName, request) {
+export async function mergeDiffs(runner, commandName, request) {
   if (commandName === 'finishMerge') {
     return [['--cached', '--end-of-options', 'HEAD']]
   }

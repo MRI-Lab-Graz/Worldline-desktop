@@ -305,3 +305,100 @@ test('closedRefusal: a named path with a colon (Windows drive-relative, stream, 
     assert.equal(await ask(p.dir, commandName, { commitHash: 'HEAD', paths: ['rawdata/participants.tsv'] }), null, commandName)
   }
 })
+
+// Task 3: what Update and Merge bring in. A teammate's commits, as fetched: on branch "theirs"; main stays where it was.
+async function teammate(p, change) {
+  const repos = [p.sub, p.raw, p.dir]
+  const before = repos.map((dir) => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim())
+  await change()
+  for (const dir of repos) {
+    execFileSync('git', ['-C', dir, 'add', '-A'], { stdio: 'pipe' })
+    if (execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' }).trim()) {
+      execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'teammate'], { stdio: 'pipe' })
+    }
+  }
+  const ref = p.git('rev-parse', 'HEAD')
+  p.git('branch', 'theirs')
+  repos.forEach((dir, i) => execFileSync('git', ['-C', dir, 'reset', '-q', '--hard', before[i]], { stdio: 'pipe' }))
+  return ref
+}
+const update = (p, ref) => ask(p.dir, 'update', { incoming: [{ ref, name: 'refs/remotes/origin/main' }] })
+const merge = (p) => ask(p.dir, 'merge', { branchName: 'theirs' })
+
+test('closedRefusal: Update and Merge refuse a teammate\'s change to a subject file', async () => {
+  const p = await makeProject()
+  const ref = await teammate(p, () => writeFile(join(p.sub, 'a.tsv'), 'changed\n'))
+  isClosed(await update(p, ref), 'rawdata/sub-01')
+  isClosed(await merge(p), 'rawdata/sub-01')
+})
+
+test('closedRefusal: Update and Merge refuse a teammate\'s change to sourcedata or a new subject', async () => {
+  const p = await makeProject()
+  const ref = await teammate(p, () => writeFile(join(p.dir, 'sourcedata', 'sub-01', 'x'), 'changed\n'))
+  isClosed(await update(p, ref), 'sourcedata/sub-01/x')
+  isClosed(await merge(p), 'sourcedata/sub-01/x')
+  const q = await makeProject()
+  const added = await teammate(q, async () => {
+    await mkdir(join(q.raw, 'SUB-02'))
+    await writeFile(join(q.raw, 'SUB-02', 'a.tsv'), 'new\n')
+  })
+  isClosed(await update(q, added), 'rawdata/SUB-02/a.tsv')
+})
+
+test('closedRefusal: a teammate\'s participants.tsv, project.json or CITATION.cff comes in', async () => {
+  const p = await makeProject()
+  const ref = await teammate(p, async () => {
+    await writeFile(join(p.raw, 'participants.tsv'), 'id\nsub-01\n')
+    await writeFile(join(p.dir, 'CITATION.cff'), 'changed\n')
+  })
+  assert.equal(await update(p, ref), null)
+  assert.equal(await merge(p), null)
+})
+
+test('closedRefusal: a teammate reopening the raw data comes in (the way out)', async () => {
+  const p = await makeProject()
+  const ref = await teammate(p, () => writeFile(join(p.dir, 'project.json'), status('open')))
+  assert.equal(await update(p, ref), null)
+  assert.equal(await merge(p), null)
+  // Reopening does not carry a subject change in with it: that waits until the raw data here is reopened.
+  const q = await makeProject()
+  const both = await teammate(q, async () => {
+    await writeFile(join(q.dir, 'project.json'), status('open'))
+    await writeFile(join(q.sub, 'a.tsv'), 'changed\n')
+  })
+  isClosed(await update(q, both), 'rawdata/sub-01')
+})
+
+test('closedRefusal: an open project lets a teammate\'s subject change in', async () => {
+  const p = await makeProject({ projectJson: status('open') })
+  const ref = await teammate(p, () => writeFile(join(p.sub, 'a.tsv'), 'changed\n'))
+  assert.equal(await update(p, ref), null)
+})
+
+test('closedRefusal: what would come in that cannot be read is refused', async () => {
+  const p = await makeProject()
+  // rawdata moves to a commit this computer does not have (Update does not fetch nested folders).
+  p.git('update-index', '--cacheinfo', `160000,${'1'.repeat(40)},rawdata`)
+  p.git('commit', '-qm', 'unknown rawdata')
+  const ref = p.git('rev-parse', 'HEAD')
+  p.git('reset', '-q', '--hard', 'HEAD~1')
+  for (const refusal of [await update(p, ref), await ask(p.dir, 'update', {}), await ask(p.dir, 'merge', { branchName: 'FETCH_HEAD' })]) {
+    assert.equal(refusal?.code, 'RAW_CLOSED_UNKNOWN', JSON.stringify(refusal))
+  }
+})
+
+test('closedRefusal: finishing a merge that brings in a subject change is refused', async () => {
+  const p = await makeProject()
+  await teammate(p, () => writeFile(join(p.sub, 'a.tsv'), 'changed\n'))
+  p.git('merge', '-q', '--no-commit', '--no-ff', 'theirs')
+  isClosed(await ask(p.dir, 'finishMerge'), 'rawdata/sub-01')
+})
+
+test('closedRefusal: a teammate taking away the folder that holds the subjects is refused', async () => {
+  const p = await makeProject()
+  p.git('rm', '-q', '--cached', 'rawdata')
+  p.git('commit', '-qm', 'rawdata gone')
+  const ref = p.git('rev-parse', 'HEAD')
+  p.git('reset', '-q', 'HEAD~1')
+  isClosed(await update(p, ref), 'rawdata')
+})

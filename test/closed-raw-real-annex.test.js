@@ -84,3 +84,47 @@ for (const adjusted of [false, true]) {
     assert.equal(git(dir, 'ls-tree', 'HEAD', '--', 'rawdata'), git(dir, 'ls-tree', before.top, '--', 'rawdata'))
   })
 }
+
+// Update brings in a teammate's commits. Update does not fetch nested folders; here they are fetched by hand.
+async function teammateSaves(adjusted, change, { fetchNested = true } = {}) {
+  const project = await closedProject(adjusted)
+  const clone = join(await mkdtemp(join(tmpdir(), 'dlad-closed-clone-')), 'clone é')
+  execFileSync('datalad', ['install', '-r', '-s', project.dir, clone], { stdio: 'pipe' })
+  await change(clone)
+  execFileSync('datalad', ['save', '-d', clone, '-r', '-m', 'teammate'], { stdio: 'pipe' })
+  for (const repo of [join(clone, 'rawdata', 'sub-é 1'), join(clone, 'rawdata'), clone]) {
+    settle(repo)
+  }
+  git(project.dir, 'remote', 'add', 'teammate', clone)
+  if (fetchNested) {
+    for (const inner of [join('rawdata', 'sub-é 1'), 'rawdata']) {
+      git(join(project.dir, inner), 'fetch', '-q', join(clone, inner), '+refs/heads/*:refs/remotes/teammate/*')
+    }
+  }
+  return project
+}
+
+for (const adjusted of [false, true]) {
+  const name = adjusted ? 'on adjusted branches (Windows)' : 'with real DataLad'
+  const impossible = noDatalad || (!adjusted && onlyAdjusted() && 'git-annex has no plain branches here')
+
+  test(`${name}: Update refuses a teammate's subject change and brings in participants.tsv`, { skip: impossible }, async () => {
+    const adapter = new DataLadAdapter({ runner })
+    const subject = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'sub-é 1', 'new.tsv'), 'x\n'))
+    const head = git(subject.dir, 'rev-parse', 'HEAD')
+    const refused = await adapter.runCommand('update', { projectPath: subject.dir })
+    assert.equal(refused.userError?.code, 'RAW_IS_CLOSED', refused.stdout + refused.stderr)
+    assert.ok(refused.userError.message.includes('rawdata/sub-é 1'), refused.userError.message)
+    assert.equal(git(subject.dir, 'rev-parse', 'HEAD'), head)
+
+    const unread = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'participants.tsv'), 'participant_id\n'), { fetchNested: false })
+    const unknown = await adapter.runCommand('update', { projectPath: unread.dir })
+    assert.equal(unknown.userError?.code, 'RAW_CLOSED_UNKNOWN', unknown.stdout + unknown.stderr)
+
+    const meta = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\nsub-02\n'))
+    const before = git(meta.dir, 'rev-parse', 'HEAD')
+    const updated = await adapter.runCommand('update', { projectPath: meta.dir })
+    assert.equal(updated.ok, true, updated.userError?.message ?? updated.stderr)
+    assert.notEqual(git(meta.dir, 'rev-parse', 'HEAD'), before)
+  })
+}

@@ -2,7 +2,7 @@
 import { lstat } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 // A cycle: analysis.js asks closedRefusal first. Nothing of either is used while they load.
-import { WRITES, baseBranch, fold, listed, place, repositoriesAround, statusEntries } from './analysis.js'
+import { WRITES, baseBranch, fold, listed, mergeDiffs, place, repositoriesAround, statusEntries } from './analysis.js'
 
 const MAX_BYTES = 1024 * 1024
 
@@ -59,9 +59,11 @@ function holdsSubjects(path) {
   return ['', '.', 'rawdata', 'sourcedata'].includes(folded)
 }
 
-// The gate's first link: null to go ahead, else {code, message}. Only commands that write are judged here.
+const BRINGS_IN = new Set(['update', 'merge', 'finishMerge'])
+
+// The gate's first link: null to go ahead, else {code, message}. Commands that write or bring in commits are judged.
 export async function closedRefusal(runner, commandName, request) {
-  if (!WRITES.has(commandName)) {
+  if (!WRITES.has(commandName) && !BRINGS_IN.has(commandName)) {
     return null
   }
   try {
@@ -74,6 +76,22 @@ export async function closedRefusal(runner, commandName, request) {
     if (closed.length === 0) {
       return null
     }
+    const found = new Set()
+    // What comes in: what each incoming side changed since it left this branch; for an open merge, the index.
+    if (BRINGS_IN.has(commandName)) {
+      const diffs = await mergeDiffs(runner, commandName, request)
+      if (!diffs) {
+        return CANNOT_TELL
+      }
+      for (const diff of diffs) {
+        for (const path of await incomingLocked(runner, levels[0].root, closed, diff)) {
+          found.add(path)
+        }
+      }
+      if (commandName !== 'finishMerge') {
+        return refusalFor(found)
+      }
+    }
     // The run is saved with --explicit here (adapter): only what it names is saved, so it must name something.
     if (commandName === 'run' && !(request.outputs?.length > 0)) {
       return { code: 'RAW_IS_CLOSED', message: `${CLOSED} Name the files this command makes (outputs): only they are saved.` }
@@ -85,7 +103,6 @@ export async function closedRefusal(runner, commandName, request) {
     if (!placed) {
       return CANNOT_TELL
     }
-    const found = new Set()
     // A named folder that holds subjects, or a pattern that can match one: git restore and datalad read patterns.
     for (const path of placed) {
       const above = closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
@@ -106,10 +123,57 @@ export async function closedRefusal(runner, commandName, request) {
         found.add(locked)
       }
     }
-    return found.size === 0 ? null : { code: 'RAW_IS_CLOSED', message: `${CLOSED} ${listed([...found])}` }
+    return refusalFor(found)
   } catch {
     return CANNOT_TELL
   }
+}
+
+const refusalFor = (found) => found.size === 0 ? null : { code: 'RAW_IS_CLOSED', message: `${CLOSED} ${listed([...found])}` }
+const ZERO = /^0+$/
+
+// The locked paths (from the closed project's top) a diff in `root` brings in. A nested folder that holds subjects
+// (rawdata, sourcedata) counts by what changes inside it, read in its own repository. Throws if that cannot be read.
+async function incomingLocked(runner, root, closed, diff) {
+  const git = (dir, ...args) => runner.run('git', ['-C', dir, ...args], { timeoutMs: TIMEOUT_MS })
+  const shown = await git(root, 'diff', '--raw', '-z', '--no-abbrev', '--no-renames', '--ignore-submodules=none', ...diff, '--')
+  if (shown.failed) {
+    throw new Error('What comes in could not be read.')
+  }
+  const listed = shown.stdout.split('\0')
+  const found = []
+  const add = (path) => {
+    const locked = closed.map((inner) => posix.join(inner, path)).find((inProject) => isLockedPath(fold(inProject)))
+    if (locked) {
+      found.push(locked)
+    }
+  }
+  for (let i = 0; i + 1 < listed.length; i += 2) {
+    const [modeBefore, modeAfter, before, after] = listed[i].slice(1).split(' ')
+    const path = listed[i + 1]
+    const nested = [modeBefore, modeAfter].includes('160000') && closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
+    if (!nested) {
+      add(path)
+      continue
+    }
+    // Taken away, or made a plain folder: the subjects it held go with it.
+    if (modeAfter !== '160000') {
+      found.push(nested)
+      continue
+    }
+    if (!(await hasGit(join(root, path)))) {
+      throw new Error('The nested folder could not be read.')
+    }
+    // ponytail: one level: rawdata and sourcedata hold the subjects themselves, so a moved sub-* is named as a whole.
+    const inside = modeBefore === '160000' && !ZERO.test(before)
+      ? await git(join(root, path), 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', '--end-of-options', before, after, '--')
+      : await git(join(root, path), 'ls-tree', '-r', '--name-only', '-z', '--end-of-options', after)
+    if (inside.failed) {
+      throw new Error('The nested folder could not be read.')
+    }
+    inside.stdout.split('\0').filter(Boolean).forEach((name) => add(posix.join(path, name)))
+  }
+  return found
 }
 
 // Does a nested dataset lie on the way to any of these paths (from the top of `root`), or is one of them one?

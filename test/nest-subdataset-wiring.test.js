@@ -62,7 +62,8 @@ test('"Convert to subdataset" is only offered for a folder with nothing saved in
 
 test('creating or opening a project only ever nests never-saved folders', () => {
   const body = functionBody(app, 'detectAndMaybeNestBids')
-  assert.match(body, /findUnnestedBidsCandidates\(projectPath, \{ onlyNew: true \}\)/)
+  assert.match(body, /findUnnestedBidsCandidates\(projectPath, \{ onlyNew: true, at: 'open' \}\)/)
+  assert.match(app, /findUnnestedBidsCandidates\(projectPath, \{ onlyNew: true, at: 'save' \}\)/)
 })
 
 test('creating a project from a remote dataset never converts what was downloaded', () => {

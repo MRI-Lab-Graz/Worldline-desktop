@@ -22,6 +22,11 @@ test('the log is off by default, read-only and written as text', () => {
   assert.doesNotMatch(app, /commandLogOutput\.innerHTML/)
 })
 
+test('the log sits at the very bottom of the page, under raw data and analyses alike', () => {
+  const html = read('renderer/index.html').replace(/\r\n/g, '\n')
+  assert.match(html, /<pre id="command-log-output"[^>]*><\/pre>\n\s*<\/details>\n\s*<\/div>\n\n\s*<div id="run-overlay"/)
+})
+
 test('actions collect the log and send it to the page', () => {
   const main = read('main.js')
   assert.match(main, /withCommandLog\(/)

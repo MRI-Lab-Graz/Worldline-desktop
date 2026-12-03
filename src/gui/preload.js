@@ -44,7 +44,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
   },
   getGitIdentity: () => ipcRenderer.invoke('identity:get'),
   setGitIdentity: (identity) => ipcRenderer.invoke('identity:set', identity),
-  checkPrism: (projectPath, runId) => ipcRenderer.invoke('prism:check', projectPath, runId),
+  checkPrism: (projectPath, runId, fresh) => ipcRenderer.invoke('prism:check', projectPath, runId, fresh),
   inspectPrism: (projectPath) => ipcRenderer.invoke('prism:inspect', projectPath),
   getAppVersion: () => ipcRenderer.invoke('app:version'),
   listSshFolders: (address) => ipcRenderer.invoke('ssh:listFolders', address),

@@ -82,6 +82,7 @@ test('Accessibility · the name-and-email dialog keeps keyboard focus inside and
     const page = app.page
     // The driver leaves Setup open at launch; make sure the Set… button is reachable.
     if (await page.isHidden('#identity-open')) await page.click('#open-settings')
+    await page.evaluate(() => { document.getElementById('setup-you').open = true })
     await page.focus('#identity-open')
     await page.keyboard.press('Enter')
     await page.waitForSelector('#identity-overlay', { state: 'visible' })

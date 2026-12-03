@@ -254,7 +254,17 @@ body {
 
 .project-strip-now {
   border-top: 1px solid var(--line);
-  padding-top: 12px;
+  padding-top: 10px;
+}
+
+.strip-facts,
+.strip-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 4px;
+  min-width: 0;
 }
 
 .badge-button {
@@ -359,6 +369,7 @@ body {
 
 .strip-path {
   margin: 4px 0 0 0;
+  min-width: 0;
   font-size: 0.96rem;
   font-weight: 600;
   color: var(--ink);
@@ -375,10 +386,11 @@ body {
 
 .work-bar {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  column-gap: 14px;
+  row-gap: 2px;
   width: 100%;
   min-height: 3.25rem;
   font-size: 1.15rem;
@@ -411,12 +423,6 @@ body {
   justify-content: flex-end;
 }
 
-.strip-state-column {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
 .card {
   position: relative;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), oklch(from rgba(255, 252, 248, 0.95) l var(--view-c, c) var(--view-h, h)));
@@ -430,6 +436,10 @@ body {
   border: 1px solid oklch(from rgba(168, 110, 11, 0.32) l var(--view-c, c) var(--view-h, h));
   box-shadow: 0 14px 34px oklch(from rgba(168, 110, 11, 0.16) l var(--view-c, c) var(--view-h, h));
   background: linear-gradient(180deg, oklch(from rgba(250, 240, 224, 0.75) l var(--view-c, c) var(--view-h, h)), oklch(from rgba(255, 252, 248, 0.97) l var(--view-c, c) var(--view-h, h)));
+}
+
+.save-hero #save-step-message {
+  margin-bottom: 8px; /* the button belongs to the message */
 }
 
 .save-hero .section-head h2 {
@@ -609,8 +619,30 @@ h2 {
 }
 
 .setup-section-title {
-  margin: 0 0 0.3rem 0;
+  display: inline;
+  margin: 0 0.6rem 0 0;
   font-size: 0.95rem;
+}
+
+.setup-section > summary,
+.setup-help > summary,
+.danger-zone > summary {
+  cursor: pointer;
+}
+
+.setup-section[open] > summary {
+  margin-bottom: 0.6rem;
+}
+
+.setup-state {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.setup-help {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.78rem;
 }
 
 .setup-subtitle {
@@ -913,6 +945,11 @@ h2 {
   margin: 4px 0 10px;
   font-weight: 600;
   font-size: 0.98rem;
+}
+
+.strip-saved .status-line,
+.strip-saved .hero-meta {
+  margin: 0;
 }
 
 .status-line-neutral {
@@ -1269,8 +1306,8 @@ h2 {
   letter-spacing: 0.01em;
   cursor: pointer;
   width: 100%;
-  padding: 1.05rem 1.4rem;
-  margin: 4px 0 14px 0;
+  padding: 0.65rem 1.4rem;
+  margin: 0 0 6px 0;
   color: oklch(from #fffbf4 l var(--view-c, c) var(--view-h, h));
   background: linear-gradient(180deg, oklch(from #c07e0d l var(--view-c, c) var(--view-h, h)), var(--teal));
   box-shadow: 0 10px 26px oklch(from rgba(168, 110, 11, 0.34) l var(--view-c, c) var(--view-h, h));
@@ -2572,54 +2609,44 @@ select:disabled {
   color: var(--muted, inherit);
 }
 
-/* Raw data or analysis: the whole window takes a colour, and says it in words (describeView in analysis-view.js).
-   Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
+/* Raw data or analysis: the line at the top, the switch, "Work on this project", the tool navigation and a warning
+   in the Save area take a colour, and the top line says it in words (describeView in analysis-view.js). The rest of the page keeps
+   its colours. Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
    oklch(from <brown> l var(--view-c, c) var(--view-h, h)): unset, they stay as written. Same lightness, so text
    stays as readable. */
 body[data-view='raw'] {
   --view-accent: #9f680a;
+}
+
+body[data-view='raw'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
   --teal: var(--view-accent);
   --teal-soft: #f7ecd9;
-  --bg-warm: #fbf3e3;
-  --bg-accent: #f2e4c4;
 }
 
 body[data-view='analysis'] {
   --view-accent: #2f6f8f;
+}
+
+body[data-view='analysis'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
   --view-h: 232;
   --teal: var(--view-accent);
   --teal-soft: #dcecf5;
-  --bg-warm: #e8f3f9;
-  --bg-accent: #cfe4f0;
-  --line: #bcd3df;
-  --shadow: 0 10px 32px rgba(9, 40, 61, 0.14);
 }
 
 /* Cannot tell: grey, so that it looks like neither. */
 body[data-view='unknown'] {
   --view-accent: #55524e;
+}
+
+body[data-view='unknown'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
   --view-c: 0;
   --teal: var(--view-accent);
   --teal-soft: #e6e6e6;
-  --bg-warm: #eeeeee;
-  --bg-accent: #dcdcdc;
-  --line: #cccccc;
-  --shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
 }
 
 /* Another folder is being opened: nothing can be saved or sent until it is there. */
 body[data-opening] {
   cursor: progress;
-}
-
-/* A frame around the whole window, over everything, clicks pass through. */
-body[data-view]::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  border: 5px solid var(--view-accent);
-  pointer-events: none;
-  z-index: 1000;
 }
 
 /* Room for the line at the top when something is scrolled into view. */

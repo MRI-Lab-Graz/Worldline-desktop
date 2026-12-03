@@ -49,14 +49,14 @@ export function describeView(info, { dataset = false } = {}) {
   }
   if (info.inAnalysisFolder) {
     return info.kind === 'analysis'
-      ? view('analysis', `You are working on analysis: ${current}`, `This save goes into the analysis: ${current}`, back, info.current)
+      ? view('analysis', `You are working on analysis: ${current}`, '', back, info.current)
       : unsure(`This folder was made for an analysis, but Worldline cannot tell it is on one now${current && ` (it is on ${current})`}. Choose Raw data to leave it.`)
   }
   if (info.kind === 'analysis') {
     return unsure(`This is the raw data folder, but it is on an analysis: ${current}. Worldline cannot tell what is in it. Choose Raw data to switch back.`)
   }
   const banner = info.kind === 'other' ? `You are working on raw data (branch: ${current})` : 'You are working on raw data'
-  return view('raw', banner, 'This save goes into the raw data.', back)
+  return view('raw', banner, '', back)
 }
 
 // The name offered for a new analysis. BIDS and PRISM call that folder derivatives; one with that name only once.

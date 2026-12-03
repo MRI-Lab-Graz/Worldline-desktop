@@ -56,6 +56,7 @@ test('Tutorial 00 · step 1: Setup → Check Environment', () =>
     await app.page.click('#close-settings') // the driver opened Setup already; close it, then open it like a student
     assert.ok(!(await app.page.isVisible('#check-env')), 'Setup is closed before the click')
     await app.page.click('#open-settings')
+    if (!(await app.page.isVisible('#check-env'))) await app.page.click('#setup-tools > summary')
     assert.ok(await app.page.isVisible('#check-env'), 'Setup shows Check Environment')
     await app.page.click('#check-env')
     await app.page.waitForFunction(() => !document.getElementById('environment-output').hidden && /OK|MISSING/.test(document.getElementById('environment-output').textContent), null, { timeout: SLOW })

@@ -179,12 +179,13 @@ test('both validator call sites are wrapped by the busy counter', () => {
   assert.match(handler('prism:check'), /validatorUse\.track\(\(\) =>\s*checkProject\(/)
 })
 
-test('prism:check checks the authorized root first, cancels with the run id, and the page can only name a folder and a run id', () => {
+test('prism:check checks the authorized root first, cancels with the run id, and the page can only name a folder, a run id and "check again"', () => {
   const h = handler('prism:check')
   assert.ok(h.indexOf('requireAuthorizedRoot(') >= 0 && h.indexOf('requireAuthorizedRoot(') < h.indexOf('checkProject('))
   assert.match(h, /runWithHandle\(event, runId,/)
-  assert.match(h, /handle\('prism:check', \(event, projectPath, runId\)|handle\('prism:check', async \(event, projectPath, runId\)/)
-  assert.match(preload, /checkPrism:\s*\(projectPath, runId\)\s*=>\s*ipcRenderer\.invoke\('prism:check', projectPath, runId\)/)
+  assert.match(h, /handle\('prism:check', async \(event, projectPath, runId, fresh\)/)
+  assert.match(h, /fresh: fresh === true/)
+  assert.match(preload, /checkPrism:\s*\(projectPath, runId, fresh\)\s*=>\s*ipcRenderer\.invoke\('prism:check', projectPath, runId, fresh\)/)
 })
 
 test('the run starts after the window loaded, delayed, and the env is repaired before the window exists', () => {

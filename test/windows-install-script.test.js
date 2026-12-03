@@ -452,3 +452,9 @@ test('an installed git-annex older than the pin is replaced by the pinned one; e
   assert.match(fn, /-not \$installed/, 'a version that cannot be read is left alone')
   assert.ok(fn.indexOf('-ge [version]$GitAnnexVersion') < fn.indexOf('Get-VerifiedFile'), 'the comparison comes before any download')
 })
+
+test('Windows and macOS install the same DataLad version', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const pin = async (file) => (await readFile(new URL(`../build/${file}`, import.meta.url), 'utf8')).match(/^datalad==([\d.]+)/m)?.[1]
+  assert.equal(await pin('datalad-requirements.txt'), await pin('datalad-requirements-macos.txt'))
+})

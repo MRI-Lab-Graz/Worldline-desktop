@@ -12,9 +12,24 @@ export function joinProjectPath(location, name) {
   return { path: parent.endsWith(sep) ? parent + leaf : parent + sep + leaf }
 }
 
-// candidate is inspectBidsCandidate's answer for the target path. DataLad refuses a non-empty folder; a new project may
-// still adopt one that looks like BIDS in place, a clone may not.
-export function existingFolderProblem(candidate, { remote }) {
-  if (!candidate?.exists || candidate.isEmpty || (candidate.bidsLikely && !remote)) return ''
-  return 'A folder with this name already exists in the location and is not empty. Choose a different name.'
+// candidate is inspectBidsCandidate's answer for the folder. mode: 'new', 'existing' (use a study folder as it is) or
+// 'remote'. Only 'existing' ever takes over a folder with files in it.
+export function existingFolderProblem(candidate, { mode }) {
+  if (mode === 'existing') {
+    if (!candidate) return 'Could not look into this folder. Try again.'
+    if (!candidate.exists) return 'There is no folder at this place.'
+    if (!candidate.isDirectory) return 'This is not a folder that can be read.'
+    if (candidate.isEmpty) return 'This folder is empty. Choose “Start a new, empty project” instead.'
+    if (candidate.isRepository) return 'This folder already uses Git or DataLad. Open it under Open Project instead.'
+    return ''
+  }
+  if (!candidate?.exists || candidate.isEmpty) return ''
+  const next = mode === 'new' ? 'To use that folder, choose “Use a study folder I already have”.' : 'Choose a different name.'
+  return `A folder with this name already exists in the location and is not empty. ${next}`
+}
+
+export function describeFoundStudy({ study, subjects }) {
+  if (study === 'prism') return 'Found: a PRISM study.'
+  if (study === 'bids') return `Found: a BIDS study${subjects ? `, ${subjects} subject folder${subjects === 1 ? '' : 's'}` : ''}.`
+  return 'Found: an ordinary folder. It becomes a project as it is.'
 }

@@ -38,13 +38,13 @@ checks it against a checksum written into the script itself, and sets everything
 the PRISM validator (which includes the BIDS check) reports the whole project valid; the save that adds
 `project.json` is the exception. **BIDS projects** (a `dataset_description.json` and no `project.json`) are checked
 the same way before every save, with the BIDS validator. Both come with the one validator install, so there is no extra install. Files that are annexed but not downloaded do not count as errors. The
-validator installs privately from **Setup → PRISM Validator** (needs internet once). To remove it on macOS/Linux, delete `~/Library/Application Support/Worldline Desktop/env` (macOS) or `~/.config/Worldline Desktop/env` (Linux); Windows uninstall removes it automatically. Once installed, the validator updates itself in the background a few seconds after the app starts (only to releases at least 3 days old, and only if the new one passes a self-check; otherwise the old one stays). The app also shows a notice when DataLad or git-annex have a newer version, with a **Skip this version** button; it never installs those. Administrators can turn all update checks off (`WORLDLINE_DESKTOP_DISABLE_UPDATE_CHECK=1`, see SECURITY.md).
+validator installs privately from **Setup → Tools on this computer → PRISM Validator** (needs internet once). To remove it on macOS/Linux, delete `~/Library/Application Support/Worldline Desktop/env` (macOS) or `~/.config/Worldline Desktop/env` (Linux); Windows uninstall removes it automatically. Once installed, the validator updates itself in the background a few seconds after the app starts (only to releases at least 3 days old, and only if the new one passes a self-check; otherwise the old one stays). The app also shows a notice when DataLad or git-annex have a newer version, with a **Skip this version** button; it never installs those. Administrators can turn all update checks off (`WORLDLINE_DESKTOP_DISABLE_UPDATE_CHECK=1`, see SECURITY.md).
 
 ## First launch: your name and email
 
 The first time you start the app it asks for your **name and email**. They are
 stored with every save, so teammates can see who made which change.
-You enter them once; you can change them any time under **Setup → Your Name and Email**.
+You enter them once; you can change them any time under **Setup → You**.
 Until they are set, Save is blocked (choose **Later** to look around first).
 
 **Setup** also has a switch, **Show tips in the Save area** (on by default). It shows the step numbers, short explanations and a nudge when a save message is too vague. Turn it off once you know the routine: the validity check and the message box stay.
@@ -169,20 +169,27 @@ npm run package:win     # Windows
 ## Working with a network share
 
 Department network shares can be used like any other folder: choose
-**Create Project → Based on a remote dataset → Network Folder** and enter a
+**Create Project → Copy a project from a server or website → Network Folder** and enter a
 UNC path (`\\server\share\dataset`), an `smb://` URL, or a mounted share.
 No SSH or server setup is involved.
+
+## A study folder you already have
+
+**Create Project → Use a study folder I already have**, pick the folder, and press **Set Up This Folder**. The app
+says what it found (a BIDS study, a PRISM study or an ordinary folder) and asks whether you trust the folder. Your
+files stay where they are, and nothing of yours is saved until you press **Save**. A folder that already uses Git or
+DataLad is not converted: open it under **Open Project**. Keep a backup of a study that exists only once.
 
 ## Working with a server over SSH
 
 If your lab keeps its projects on a server you log in to with SSH, type the address in
-**Create Project → Based on a remote dataset → Network Folder**, for example
+**Create Project → Copy a project from a server or website → Network Folder**, for example
 `ssh://lab-server/data/projects/`, and press **Browse** to click through the
 folders on the server. The app uses your own SSH login; it never asks for a password, so key login
 must already work (try `ssh your-server` in a terminal first). On Windows, if your key has a
 passphrase, the "OpenSSH Authentication Agent" service must be running.
 
-To avoid typing the address every time, name it once in **Setup → Connection Favorites**. In
+To avoid typing the address every time, name it once in **Setup → You → Connection favorites**. In
 Create Project you then pick it from the **Favorite** list.
 
 ![Setup, Connection Favorites: a named server address](_static/screenshots/14-connection-favorites.png)

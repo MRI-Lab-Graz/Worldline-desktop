@@ -29,18 +29,17 @@ test('the last-action message has a heading right before the pill', () => {
   const html = read('index.html')
   assert.match(
     html,
-    /<div class="strip-state-group strip-state-column">\s*<p class="strip-label">Last action<\/p>\s*<span id="last-action-state"/
+    /<div class="strip-state-group">\s*<p class="strip-label">Last action<\/p>\s*<span id="last-action-state"/
   )
 })
 
-test('only the last-action group stacks; the project badges group stays a row', () => {
+test('the last-action heading and pill sit side by side, like the project badges', () => {
   const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '')
   const html = read('index.html')
   assert.doesNotMatch(ruleBody(css, '.strip-state-group'), /flex-direction:\s*column/)
-  assert.match(ruleBody(css, '.strip-state-column') || '', /flex-direction:\s*column/)
+  assert.doesNotMatch(css, /\.strip-state-column\s*\{[^}]*flex-direction:\s*column/)
   const groups = [...html.matchAll(/<div class="(strip-state-group[^"]*)">([\s\S]*?)<\/div>/g)]
   const last = groups.find((g) => g[2].includes('id="last-action-state"'))
   assert.ok(last)
   assert.ok(!groups.some((g) => g[2].includes('id="open-tools"')), 'the Tools bar is its own row, not a badge')
-  assert.match(last[1], /strip-state-column/)
 })

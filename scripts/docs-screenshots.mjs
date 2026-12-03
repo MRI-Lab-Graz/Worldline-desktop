@@ -153,6 +153,7 @@ try {
   await page.evaluate(() => document.getElementById('open-settings').click())
   await page.waitForFunction(() => !document.getElementById('settings-card').hidden)
   await page.evaluate(() => {
+    document.getElementById('setup-project').open = true
     document.getElementById('add-remote').open = true
     document.getElementById('setup-remote-heading').scrollIntoView()
     window.scrollBy(0, -16) // keep the Remote heading fully in view
@@ -163,6 +164,7 @@ try {
   // Setup -> Connection Favorites: two named server addresses (made-up names; nothing is contacted).
   await page.evaluate(() => document.getElementById('open-settings').click())
   await page.waitForFunction(() => !document.getElementById('settings-card').hidden)
+  await page.evaluate(() => { document.getElementById('setup-you').open = true })
   for (const [name, address] of [['Lab server', 'ssh://lab-server/data/projects/'], ['Archive', 'ssh://archive/data/studies/']]) {
     await page.fill('#favorites-name', name)
     await page.fill('#favorites-address', address)
@@ -174,7 +176,7 @@ try {
     document.getElementById('favorites-list').scrollIntoView({ block: 'center' })
   })
   await settle()
-  await page.locator('.setup-section:has(#favorites-list)').screenshot({ path: out + '14-connection-favorites.png' }) // just this section
+  await page.locator('#setup-you').screenshot({ path: out + '14-connection-favorites.png' }) // just this section
   await page.evaluate(() => document.getElementById('close-settings').click())
 
   // Answer the "can you send changes back?" question so the next picture is only about the merge.

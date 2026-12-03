@@ -110,13 +110,31 @@ test('the BIDS and PRISM badges are buttons; their problem list and Check again 
   assert.doesNotMatch(html, /id="validity-details"/)
 })
 
+test('"Work on this project" comes first, directly under the header, above the project facts', () => {
+  const strip = /<section id="project-strip"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? ''
+  assert.match(strip, /^\s*<button id="open-tools"/)
+})
+
+test('the project block is compact: facts share lines, no "Right now" heading, "Current project" only read aloud', () => {
+  assert.match(html, /<p id="current-project-title" class="sr-only">Current Project<\/p>/)
+  assert.doesNotMatch(html, />Right now</i)
+  assert.match(html, /<div class="strip-facts">\s*<p id="current-project-path"[^>]*>[^<]*<\/p>\s*<p id="current-project-nested-info"[^>]*><\/p>\s*<\/div>/)
+  assert.match(html, /<div class="strip-saved">\s*<p id="project-status-line"[^>]*>[^<]*<\/p>\s*<p id="last-commit-meta"[^>]*>[^<]*<\/p>\s*<\/div>/)
+  const css = readFileSync(new URL('../src/gui/renderer/styles.css', import.meta.url), 'utf8')
+  for (const selector of ['.strip-facts', '.strip-saved', '.work-bar']) {
+    const rule = new RegExp(`\\n\\${selector}(?: |,[^{]*)\\{([^}]*)\\}`).exec(css.replace(/\r\n/g, '\n'))?.[1] ?? ''
+    assert.match(rule, /flex-wrap:\s*wrap/, `${selector} puts things side by side and wraps`)
+    assert.doesNotMatch(rule, /flex-direction:\s*column/, selector)
+  }
+})
+
 // --- wiring ---
 
 test('the check runs when a project is opened and after a Save, cancels the one before, and shows text with textContent only', () => {
   assert.match(app, /async function refreshValidity\(/)
   const body = app.slice(app.indexOf('async function refreshValidity('), app.indexOf('async function refreshValidity(') + 2500)
   assert.match(body, /api\.cancelCommand\(/)
-  assert.match(body, /api\.checkPrism\(projectPath, runId\)/)
+  assert.match(body, /api\.checkPrism\(projectPath, runId, fresh\)/)
   assert.match(body, /projectPath !== state\.rootProjectPath/)
   assert.doesNotMatch(body, /innerHTML/)
   assert.match(app, /void refreshValidity\(projectPath\)/) // on open

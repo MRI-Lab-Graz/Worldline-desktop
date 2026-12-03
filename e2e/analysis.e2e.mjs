@@ -194,12 +194,13 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   await shows('analysis')
   assert.deepEqual(await view(), {
     view: 'analysis', banner: 'You are working on analysis: analysis/first',
-    save: 'This save goes into the analysis: analysis/first', buttons: ['false', 'true']
+    save: null, buttons: ['false', 'true']
   })
   assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [47, 111, 143])
   assert.deepEqual(await pixel('#view-banner', 'color'), [255, 255, 255])
+  assert.deepEqual(await pixel('#open-tools', 'backgroundColor'), [47, 111, 143], '"Work on this project" is blue')
   const [r, , b] = await pixel('.project-strip-icon', 'borderTopColor')
-  assert.ok(b > r, `a brown stayed in the analysis view: ${r} ${b}`)
+  assert.ok(r > b, `the rest of the page changed colour: ${r} ${b}`)
   // The banner stays while Tools is open.
   await click('#open-tools')
   assert.equal(await app.page.isVisible('#view-banner'), true)
@@ -219,7 +220,7 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   await at(project)
   await shows('raw')
   assert.deepEqual(await view(), {
-    view: 'raw', banner: 'You are working on raw data', save: 'This save goes into the raw data.', buttons: ['true', 'false']
+    view: 'raw', banner: 'You are working on raw data', save: null, buttons: ['true', 'false']
   })
   assert.equal(await exists(join(project, 'result.tsv')), false)
   assert.doesNotMatch(git(project, 'log', 'main', '--name-only', '--format='), /result\.tsv/)

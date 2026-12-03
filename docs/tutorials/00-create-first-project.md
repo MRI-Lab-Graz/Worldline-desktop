@@ -26,7 +26,7 @@ foundation before any data cleaning or analysis.
 
 3. On first launch the app asks for your **name and email**. Enter them once; they
    label every save, and you can change them later under
-   **Setup → Your Name and Email**. Save stays blocked until they are set.
+   **Setup → You**. Save stays blocked until they are set.
 
 ## Why the empty-folder rule matters
 
@@ -38,7 +38,7 @@ keeps the first save scientifically auditable.
 
 ## Walkthrough tasks
 
-1. In the app header, click **Setup**, then **Check Environment**.
+1. In the app header, click **Setup**, open **Tools on this computer**, then click **Check Environment**.
 2. Confirm Python 3, DataLad, and git-annex report `OK`.
 3. Click the **Create Project** tile. Enter the parent folder in **Location**
    and `pilot-study-001` in **Project name**. The line below the fields shows

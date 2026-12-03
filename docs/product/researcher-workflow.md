@@ -68,7 +68,7 @@ This is also the step that follows "Add PRISM data to a downloaded BIDS project"
 
 You have the imaging data on a server and your survey or physio data (PRISM) on your own computer. To bring them together in one project:
 
-1. **Download the project.** Use **Create project → Based on a remote dataset**. This also sets up the subject folders that are their own sub-datasets (several at a time, with a progress count such as "Nesting folders… (3 of 16)").
+1. **Download the project.** Use **Create project → Copy a project from a server or website**. This also sets up the subject folders that are their own sub-datasets (several at a time, with a progress count such as "Nesting folders… (3 of 16)").
 2. **Use the same subject IDs.** The PRISM folders must carry the same subject IDs as the imaging folders (for example `sub-001` becomes `sub-134001`). Otherwise they are treated as different people. The app cannot guess the match, so rename the folders yourself and keep a note of which ID became which.
 3. **Copy all the PRISM data into the project folder.** Files go into the matching subject folders on their own. When your computer asks about `dataset_description.json`, `participants.tsv` or `participants.json`, choose **keep both** or **skip**, so the project's own files are not replaced. Add the PRISM rows and fields to them by hand afterwards, and copy `project.json` in.
 4. **Save.** One Save records the new files inside each subject folder and in the project; nothing is left over.
@@ -106,7 +106,7 @@ To keep daily scientific version control smooth without adding advanced Git comp
 
 ## Delete a project you no longer need
 
-**Setup → This project → Danger zone → Delete this project…** removes the project's folder from this
+**Setup → This project → Delete this project…** removes the project's folder from this
 computer. The dialog first shows how big it is and what would be lost (unsaved changes, saves not sent,
 data that exists only here); you must type the project's name to confirm. Copies on a remote are never touched.
 For safety, delete is only offered for folders on this computer's own disk, not for a network share or a

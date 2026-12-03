@@ -22,11 +22,11 @@ import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
-import { setupBadge } from './setup-badge.js'
+import { setupBadge, setupGroups } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
-import { joinProjectPath, existingFolderProblem } from './project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy } from './project-path.js'
 import { summarizeFsck } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
@@ -151,6 +151,11 @@ const elements = {
   clearRecentProjectsButton: document.getElementById('clear-recent-projects'),
   createSourceNewRadio: document.getElementById('create-source-new'),
   createSourceRemoteRadio: document.getElementById('create-source-remote'),
+  createSourceExistingRadio: document.getElementById('create-source-existing'),
+  createProjectNameRow: document.getElementById('create-project-name-row'),
+  createProjectPathLabel: document.getElementById('create-project-path-label'),
+  createProjectBids: document.getElementById('create-project-bids'),
+  createProjectBidsRow: document.getElementById('create-project-bids-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
   createProjectPathHint: document.getElementById('create-project-path-hint'),
   getRemoteModeUrlRadio: document.getElementById('get-remote-mode-url'),
@@ -167,6 +172,12 @@ const elements = {
   setupBadge: document.getElementById('setup-badge'),
   closeSettingsButton: document.getElementById('close-settings'),
   settingsCard: document.getElementById('settings-card'),
+  setupYou: document.getElementById('setup-you'),
+  setupYouState: document.getElementById('setup-you-state'),
+  setupProject: document.getElementById('setup-project'),
+  setupProjectState: document.getElementById('setup-project-state'),
+  setupTools: document.getElementById('setup-tools'),
+  setupToolsState: document.getElementById('setup-tools-state'),
   projectPath: document.getElementById('project-path'),
   pickProjectPathButton: document.getElementById('pick-project-path'),
   commandProjectPath: document.getElementById('command-project-path'),
@@ -429,21 +440,33 @@ wireFolderPicker(elements.pickGetRemoteNetworkPathButton, elements.getRemoteSour
   beforePick: (input) => (/^\s*ssh:\/\//i.test(input.value) ? sshBrowse(input) : false) // a server address is browsed over ssh, not in the system dialog
 })
 
-// The project lives at location/name: show where, and look for an existing BIDS dataset at that path.
+const createMode = () =>
+  elements.createSourceRemoteRadio.checked ? 'remote' : elements.createSourceExistingRadio.checked ? 'existing' : 'new'
+
+// The folder the click is about: location/name, or the study folder itself.
+function createTargetPath() {
+  if (createMode() !== 'existing') return joinProjectPath(elements.createProjectPath.value, elements.createProjectName.value)
+  const path = elements.createProjectPath.value.trim()
+  return path ? { path } : { error: 'Choose your study folder first.' }
+}
+
 function updateCreateProjectTarget() {
-  const { path } = joinProjectPath(elements.createProjectPath.value, elements.createProjectName.value)
+  const { path } = createTargetPath()
   state.createProjectBidsCandidate = null
-  elements.createProjectTarget.textContent = path ? `Will be created at: ${path}` : ''
+  elements.createProjectTarget.textContent = path && createMode() !== 'existing' ? `Will be created at: ${path}` : ''
   return path
 }
 
 async function onCreateProjectTargetChanged() {
   const path = updateCreateProjectTarget()
   if (!path) return
+  const mode = createMode()
   await checkCreateProjectBidsCandidate(path)
-  const problem = existingFolderProblem(state.createProjectBidsCandidate, { remote: elements.createSourceRemoteRadio.checked })
-  // a later keystroke may have moved on while the folder was being inspected
-  if (problem && elements.createProjectTarget.textContent.endsWith(path)) elements.createProjectTarget.textContent += ` — ${problem}`
+  // a later keystroke or choice may have moved on while the folder was being inspected
+  if (createTargetPath().path !== path || createMode() !== mode) return
+  const problem = existingFolderProblem(state.createProjectBidsCandidate, { mode })
+  if (mode === 'existing') elements.createProjectTarget.textContent = problem || describeFoundStudy(state.createProjectBidsCandidate)
+  else if (problem) elements.createProjectTarget.textContent = `Will be created at: ${path} — ${problem}`
 }
 
 wireFolderPicker(elements.pickCreateProjectPathButton, elements.createProjectPath, {
@@ -623,8 +646,19 @@ elements.commandOutput.addEventListener('click', (event) => {
 })
 
 // Red number on Setup when a basic tool is missing. Best-effort: a failed check shows nothing.
+// The titles of the folded Setup groups say how things stand.
+const setupFacts = {}
+function renderSetupGroups() {
+  const groups = setupGroups(setupFacts)
+  elements.setupYouState.textContent = groups.you.state
+  elements.setupToolsState.textContent = groups.tools.state
+  return groups
+}
+
 function showSetupBadge(report) {
   const { count, label } = setupBadge(report)
+  setupFacts.toolsMissing = count
+  renderSetupGroups()
   elements.setupBadge.hidden = count === 0
   elements.setupBadge.textContent = String(count)
   elements.openSettingsButton.setAttribute('aria-label', label)
@@ -632,6 +666,8 @@ function showSetupBadge(report) {
 
 async function refreshPrismEnvStatus() {
   const status = await api.getManagedEnvStatus()
+  setupFacts.validatorReady = Boolean(status.ready)
+  renderSetupGroups()
   elements.prismEnvStatus.textContent = status.ready ? `Ready (${status.validatorVersion})` : 'Not installed.'
   elements.prismEnvInstall.hidden = status.ready
 }
@@ -659,10 +695,6 @@ elements.prismEnvInstall.addEventListener('click', async () => {
     elements.prismEnvCancel.hidden = true
     elements.prismEnvInstall.hidden = installed
   }
-})
-
-elements.openSettingsButton.addEventListener('click', () => {
-  refreshPrismEnvStatus().catch(() => {})
 })
 
 elements.environmentOutput.addEventListener('click', (event) => {
@@ -797,29 +829,45 @@ elements.getRemoteModeUrlRadio.addEventListener('change', updateGetRemoteMode)
 elements.getRemoteModeNetworkRadio.addEventListener('change', updateGetRemoteMode)
 
 function updateCreateProjectSourceMode() {
-  const isRemote = elements.createSourceRemoteRadio.checked
-  elements.createRemoteSourcePanel.hidden = !isRemote
-  elements.createProjectPathHint.textContent = isRemote
-    ? 'The dataset is copied into a new folder with this name inside the location.'
-    : 'The project is created as a new folder with this name inside the location. If it looks like a BIDS ' +
-      'dataset, subject, rawdata and sourcedata folders are automatically nested into subdatasets.'
+  const mode = createMode()
+  elements.createRemoteSourcePanel.hidden = mode !== 'remote'
+  elements.createProjectNameRow.hidden = mode === 'existing'
+  elements.createProjectBidsRow.hidden = mode !== 'new'
+  elements.createProjectPathLabel.textContent = mode === 'existing' ? 'Study folder' : 'Location'
+  elements.createProjectButton.textContent = mode === 'existing' ? 'Set Up This Folder' : 'Create Project'
+  elements.createProjectPathHint.textContent = {
+    new: 'A new, empty folder with this name is made inside the location.',
+    existing: 'The folder is set up where it is. Your files are not moved, and nothing of yours is saved until you press Save.',
+    remote: 'The dataset is copied into a new folder with this name inside the location.'
+  }[mode]
+  void onCreateProjectTargetChanged()
 }
 
 elements.createSourceNewRadio.addEventListener('change', updateCreateProjectSourceMode)
+elements.createSourceExistingRadio.addEventListener('change', updateCreateProjectSourceMode)
 elements.createSourceRemoteRadio.addEventListener('change', updateCreateProjectSourceMode)
 
 elements.openSettingsButton.addEventListener('click', () => {
   elements.settingsCard.hidden = false
   renderSourceAcceptsSetting()
   renderRemoteSettings()
-  void refreshGitIdentity()
+  const project = state.rootProjectPath
+  elements.setupProjectState.textContent = project ? project.split(/[\\/]/).filter(Boolean).pop() : 'No project open'
+  // Groups stay as the person left them; one that needs something opens by itself.
+  void Promise.allSettled([refreshGitIdentity(), refreshPrismEnvStatus()]).then(() => {
+    const groups = renderSetupGroups()
+    if (groups.you.needs) elements.setupYou.open = true
+    if (groups.tools.needs) elements.setupTools.open = true
+  })
 })
 
 async function refreshGitIdentity() {
   state.gitIdentity = await api.getGitIdentity()
   const { available, name, email, complete } = state.gitIdentity
+  setupFacts.identity = available ? state.gitIdentity : undefined
+  renderSetupGroups()
   elements.identitySummary.textContent = !available
-    ? 'Git was not found - see Check Environment below.'
+    ? 'Git was not found - see Tools on this computer below.'
     : complete
       ? `${name} <${email}>`
       : 'Not set - Save is blocked until you set it.'
@@ -1014,7 +1062,7 @@ elements.closeSettingsButton.addEventListener('click', () => {
 })
 
 elements.createProjectButton.addEventListener('click', async () => {
-  const { path: targetPath, error } = joinProjectPath(elements.createProjectPath.value, elements.createProjectName.value)
+  const { path: targetPath, error } = createTargetPath()
 
   if (error) {
     elements.createProjectOutput.hidden = false
@@ -1024,7 +1072,7 @@ elements.createProjectButton.addEventListener('click', async () => {
   }
 
   await checkCreateProjectBidsCandidate(targetPath)
-  const problem = existingFolderProblem(state.createProjectBidsCandidate, { remote: elements.createSourceRemoteRadio.checked })
+  const problem = existingFolderProblem(state.createProjectBidsCandidate, { mode: createMode() })
   if (problem) {
     elements.createProjectOutput.hidden = false
     elements.createProjectOutput.textContent = problem
@@ -1032,52 +1080,50 @@ elements.createProjectButton.addEventListener('click', async () => {
     return
   }
 
-  if (elements.createSourceRemoteRadio.checked) {
+  if (createMode() === 'remote') {
     await runCreateFromRemote(targetPath)
+  } else if (createMode() === 'existing') {
+    await runUseExistingFolder(targetPath)
   } else {
     await runCreateNewProject(targetPath)
   }
 })
 
-// Plain new-project path, unchanged apart from the silent (no UI) BIDS
-// adopt-detection from inspectBidsCandidate deciding `force`, and calling
-// the shared detectAndMaybeNestBids afterward instead of a bespoke loop.
-async function runCreateNewProject(targetPath) {
-  const candidate = state.createProjectBidsCandidate
-  const isAdopting = Boolean(candidate?.bidsLikely)
-
-  // Skips its own background refresh — detectAndMaybeNestBids's first call is
-  // always detectProjectType, an awaited refresh that fully supersedes it and
-  // would otherwise race the nest loop's own sequential git operations.
-  const createResult = await runWorkflowCommand(
-    'createProject',
-    isAdopting ? { targetPath, procedure: BIDS_PROCEDURE, force: true } : { targetPath },
-    elements.createProjectButton,
-    undefined,
-    { skipBackgroundRefresh: true }
-  )
-  if (createResult) {
+async function runCreateCommand(request) {
+  // Skips its own background refresh: opening the project right after is a fuller, awaited one.
+  const result = await runWorkflowCommand('createProject', request, elements.createProjectButton, undefined, { skipBackgroundRefresh: true })
+  if (result) {
     elements.createProjectOutput.hidden = false
-    elements.createProjectOutput.innerHTML = renderCommandResult(createResult)
+    elements.createProjectOutput.innerHTML = renderCommandResult(result)
   }
-  if (!createResult?.ok) {
-    return
-  }
+  return Boolean(result?.ok)
+}
 
-  if (isAdopting) {
-    // Idempotent — only writes the marker if adopted content didn't already
-    // bring one in. Without this, a freshly-scaffolded (non-adopted) BIDS
-    // project would have no dataset_description.json at all, so detectProject
-    // could never recognize it as BIDS afterward.
-    await api.ensureBidsMarker(targetPath).catch(() => {})
-  }
-
+async function openCreated(targetPath) {
   elements.projectPath.value = targetPath
-  const nestResult = await detectAndMaybeNestBids(targetPath, elements.createProjectButton)
-  if (nestResult) {
-    elements.createProjectOutput.innerHTML += renderBidsNestSummary(nestResult)
-  }
+  await detectProjectType(targetPath)
   noteNotOpened(targetPath)
+}
+
+async function runCreateNewProject(targetPath) {
+  const bids = elements.createProjectBids.checked
+  if (!(await runCreateCommand(bids ? { targetPath, procedure: BIDS_PROCEDURE } : { targetPath }))) return
+  // Without the marker nothing could recognise the empty project as BIDS afterwards.
+  if (bids) await api.ensureBidsMarker(targetPath).catch(() => {})
+  await openCreated(targetPath)
+}
+
+// The study folder the person already has becomes a project where it is. Nothing of theirs is saved: they press Save.
+async function runUseExistingFolder(targetPath) {
+  const study = state.createProjectBidsCandidate?.study
+  if (!(await runCreateCommand({ targetPath, procedure: BIDS_PROCEDURE, force: true }))) return
+  // Never overwrites a marker; a study recognised by its subject folders gets one. Ordinary and PRISM folders do not.
+  if (study === 'bids') await api.ensureBidsMarker(targetPath).catch(() => {})
+  await openCreated(targetPath)
+  if (state.rootProjectPath === targetPath) {
+    elements.createProjectOutput.insertAdjacentText('beforeend', ' This folder is now a project. Nothing of yours is saved yet: look over the list of changes, then press Save.')
+    setLastActionState('Project set up. Press Save when you are ready.', 'success')
+  }
 }
 
 // Made but not opened (not trusted, say): the project open before stays, so say where the new one is.
@@ -1161,7 +1207,7 @@ async function detectAndMaybeNestBids(projectPath, button) {
     return null
   }
 
-  const candidates = await api.findUnnestedBidsCandidates(projectPath, { onlyNew: true }).catch(() => [])
+  const candidates = await api.findUnnestedBidsCandidates(projectPath, { onlyNew: true, at: 'open' }).catch(() => [])
   if (candidates.length === 0) {
     return null
   }
@@ -1325,10 +1371,9 @@ elements.saveProjectButton.addEventListener('click', async () => {
 
     // A subject folder that appeared since the last save is nested first, or it would stay an ordinary folder for good.
     if (state.rootProjectIsBids && isBidsAutoNestEnabled()) {
-      const found = await api.findUnnestedBidsCandidates(projectPath, { onlyNew: true })
-      const subjects = found.filter((name) => name.startsWith('sub-')) // only subjects get a folder on the server
+      const subjects = await api.findUnnestedBidsCandidates(projectPath, { onlyNew: true, at: 'save' })
       if (subjects.length > 0) {
-        const label = `Setting up ${subjects.length} new subject folder${subjects.length === 1 ? '' : 's'}…`
+        const label = `Setting up ${subjects.length} new folder${subjects.length === 1 ? '' : 's'}…`
         const nested = await runWorkflowCommand(
           'nestSubdatasets',
           { projectPath, relativePaths: subjects, procedure: BIDS_PROCEDURE },
@@ -1735,7 +1780,8 @@ function drawView() {
     delete document.body.dataset.view
     elements.viewAnalysis.open = false
   }
-  elements.viewBanner.hidden = elements.viewSwitch.hidden = elements.saveView.hidden = !view.show
+  elements.viewBanner.hidden = elements.viewSwitch.hidden = !view.show
+  elements.saveView.hidden = !view.show || !view.saveLabel // only a warning: the line at the top names the side
   elements.viewOffer.hidden = !view.offer
   elements.viewBanner.textContent = view.banner
   elements.saveView.textContent = view.saveLabel
@@ -1769,7 +1815,7 @@ function setSwitching(switching) {
 // Colour and words change with the click, before the other folder is there. Nothing is saved or sent meanwhile.
 async function showingOpening(mode, what, chosen, task) {
   const before = state.pendingView
-  state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: 'Wait until the folder is open.', rawGoes: null }
+  state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: '', rawGoes: null }
   drawView()
   updateSaveButtonState()
   try {
@@ -4851,7 +4897,7 @@ async function refreshPrismInspect(projectPath) {
 // The "valid / not valid" badges. Display only: Save runs its own check. Runs on open and after each Save; a newer
 // run cancels the one before, and an answer for another project (or an older run) is dropped.
 let validityRunId = null
-async function refreshValidity(projectPath) {
+async function refreshValidity(projectPath, { fresh = false } = {}) {
   if (!projectPath || projectPath !== state.rootProjectPath) return
   if (validityRunId) api.cancelCommand(validityRunId).catch(() => {})
   const runId = `prism-check-${Date.now()}`
@@ -4860,7 +4906,7 @@ async function refreshValidity(projectPath) {
   renderValidity()
   let check
   try {
-    check = await api.checkPrism(projectPath, runId)
+    check = await api.checkPrism(projectPath, runId, fresh)
   } catch {
     check = { verdict: 'unchecked', reason: 'failed' }
   }
@@ -4935,7 +4981,7 @@ for (const badge of [elements.currentProjectBidsBadge, elements.currentProjectPr
     elements.saveValidityRecheck.focus()
   })
 }
-elements.saveValidityRecheck.addEventListener('click', () => void refreshValidity(state.rootProjectPath))
+elements.saveValidityRecheck.addEventListener('click', () => void refreshValidity(state.rootProjectPath, { fresh: true }))
 
 function applyDatasetGatedButtons(classification) {
   state.currentProjectClassification = classification
@@ -5157,6 +5203,7 @@ function renderRemoteSettings() {
 // Opens Setup exactly like its own button does, then moves to the Remote part.
 function openRemoteSettings({ openForm = false } = {}) {
   elements.openSettingsButton.click()
+  elements.setupProject.open = true
   elements.setupRemoteHeading.scrollIntoView({ block: 'start' })
   if (openForm) {
     elements.addRemote.open = true

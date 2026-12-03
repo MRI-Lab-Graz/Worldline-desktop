@@ -67,6 +67,10 @@ export function createTrustGate({ store, scan, ask, authorize }) {
       store.trust(path, { scope: answer, vectors })
       return done()
     },
+    // Is it still trusted? For work the app starts by itself: nobody is asked and nothing is opened.
+    async holds(path, kind = 'folder') {
+      return store.covers(path) || Boolean(store.decide(path, await scan(path, kind)).trusted)
+    },
     createdByApp(path) {
       store.trust(path, { scope: 'folder', vectors: [] })
       authorize(path)

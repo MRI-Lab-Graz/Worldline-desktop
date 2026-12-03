@@ -2507,6 +2507,38 @@ select:disabled {
   margin: 0;
 }
 
+.sync-state-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Colour is never the only sign: the text starts with a tick, "Waiting" or "Could not". */
+.sync-state-row .sync-state {
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.sync-state-good {
+  background: #e3f3e6;
+  color: #1f6b34;
+}
+
+.sync-state-waiting {
+  background: #fdf0d2;
+  color: #6b4a05;
+}
+
+.sync-state-unknown,
+.sync-state-busy {
+  background: #eeeeee;
+  color: #3d3a36;
+}
+
 /* Side by side; one under the other when the window is narrow. */
 .sync-row {
   display: grid;

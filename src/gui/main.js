@@ -327,7 +327,40 @@ const COMMANDS_CREATING_A_NEW_PROJECT = new Set(['cloneInstall', 'createProject'
 // Everything that writes to a remote: a local-path remote runs its own hooks, so trust is re-checked first.
 const PUSHES = new Set(['push', 'pushTags'])
 
+// The one check of the server that is running; Get updates and Send stop it, so that two fetches never meet.
+let serverCheck = null
+async function stopServerCheck() {
+  const running = serverCheck
+  running?.controller.abort()
+  await running?.done
+}
+
+// Asking a server runs the folder's own settings. A check the app starts by itself only goes ahead while the folder is
+// still trusted as it is; Check now (ask) may show the trust question.
+async function mayContact(projectPath, ask, event) {
+  if (ask === true) {
+    await trustGate().require(projectPath, { event })
+    return true
+  }
+  return trustGate().holds(projectPath)
+}
+
+handle('adapter:checkRemote', async (event, projectPath, ask) => {
+  requireAuthorizedRoot(projectPath)
+  await stopServerCheck()
+  const controller = new AbortController()
+  const work = (async () => {
+    if (!(await mayContact(projectPath, ask, event))) {
+      return { ok: false, reason: 'This folder’s settings changed since you trusted it. Press Check now to look at them.' }
+    }
+    return adapter.checkRemote(projectPath, { signal: controller.signal })
+  })()
+  serverCheck = { controller, done: work.catch(() => {}) }
+  return work
+})
+
 handle('adapter:runCommand', async (event, payload) => {
+  if (PUSHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
   const target = payload.request?.targetPath
   let createdEmpty = false
   let recheckTrust = async () => {}

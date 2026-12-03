@@ -162,6 +162,10 @@ export const SAFE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 function isSafeName(name) {
   return SAFE_NAME_PATTERN.test(name) && !name.includes('..') && !name.endsWith('.lock') && !name.endsWith('.')
 }
+// A check of the server runs by itself: it must never wait for someone to type, nor long.
+const CHECK_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never' }
+const CHECK_TIMEOUT_MS = 20_000
+
 function assertSafeRemoteName(name) {
   if (!isSafeName(name)) {
     throw new Error(`Invalid remote name: ${name}. Use letters, digits, dot, dash or underscore.`)
@@ -1997,6 +2001,45 @@ export class DataLadAdapter {
       stat: statLines.join('\n'),
       changedFiles
     }
+  }
+
+  /** The server branch this folder follows: { remote, branch, url }, or null. On an adjusted branch: the one underneath. */
+  async upstreamOf(projectPath) {
+    const read = async (...args) => {
+      const result = await this.runner.run('git', ['-C', projectPath, ...args])
+      return result.failed ? '' : (result.stdout ?? '').trim()
+    }
+    const current = await read('branch', '--show-current')
+    const local = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
+    if (!local) return null
+    const remote = await read('config', '--get', `branch.${local}.remote`)
+    const merge = await read('config', '--get', `branch.${local}.merge`)
+    const branch = /^refs\/heads\/([^:*^\s]+)$/.exec(merge)?.[1]
+    if (!branch || !remote || remote === '.' || remote.startsWith('-')) return null
+    const url = await read('remote', 'get-url', remote)
+    return url ? { remote, branch, url } : null
+  }
+
+  // Asks the server what is new on the followed branch, and nothing else: only the remote-tracking branch moves. No
+  // file, local branch or tag changes, nothing is merged, nobody is asked for a password, and the folder's hooks stay
+  // off. The raw error is never returned: it can hold credentials.
+  async checkRemote(projectPath, { signal } = {}) {
+    const upstream = await this.upstreamOf(projectPath)
+    if (!upstream) return { ok: false, reason: 'No server is connected.' }
+    const { remote, branch } = upstream
+    const settings = ['core.hooksPath=/dev/null', 'protocol.ext.allow=never', 'gc.auto=0', 'maintenance.auto=false', 'core.askPass=', 'credential.interactive=false']
+    const result = await this.runner.run('git', [
+      '-C', projectPath, ...settings.flatMap((setting) => ['-c', setting]),
+      'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`
+    ], { signal, timeoutMs: CHECK_TIMEOUT_MS, env: CHECK_ENV })
+    if (!result.failed) return { ok: true }
+    const said = result.stderr ?? ''
+    if (result.cancelled) return { ok: false, reason: 'The check was stopped.' }
+    if (/timed out after \d+ms/.test(said)) return { ok: false, reason: 'The server did not answer in time.' }
+    if (/permission denied|authentication failed|could not read (username|password)|terminal prompts disabled/i.test(said)) {
+      return { ok: false, reason: 'The server asked for a password, and a check never asks for one.' }
+    }
+    return { ok: false, reason: 'The server could not be reached.' }
   }
 
   async getProjectHealth(projectPath) {

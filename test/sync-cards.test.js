@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { describeSync, remoteSettingsState, noteIfCurrent } from '../src/gui/renderer/sync-cards.js'
+import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from '../src/gui/renderer/sync-cards.js'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const snap = (extra = {}) => ({ hasUpstream: true, upstream: 'backup/main', ahead: 0, behind: 0, remoteUrl: '/Volumes/USB/study', sourceAccepts: null, ...extra })
@@ -10,49 +10,20 @@ test('no remote: nothing to describe', () => {
   for (const health of [null, undefined, { hasUpstream: false }]) {
     const view = describeSync(health)
     assert.equal(view.remoteLine, '')
-    assert.equal(view.statusLine, '')
     assert.equal(view.update.countText, '')
     assert.equal(view.publish.countText, '')
   }
 })
 
-test('in sync', () => {
+test('counts for the two buttons, with singular and plural', () => {
   const view = describeSync(snap())
-  assert.equal(view.statusLine, 'Everything is in sync.')
   assert.equal(view.update.label, 'Get updates')
   assert.equal(view.update.countText, 'none waiting')
   assert.equal(view.publish.label, 'Send my saves')
   assert.equal(view.publish.countText, 'nothing to send')
-})
-
-test('ahead only, with singular and plural', () => {
-  assert.equal(describeSync(snap({ ahead: 3 })).statusLine, '3 saves of yours are not there yet · nothing new from others')
-  assert.equal(describeSync(snap({ ahead: 1 })).statusLine, '1 save of yours is not there yet · nothing new from others')
-  assert.equal(describeSync(snap({ ahead: 3 })).publish.countText, '3 waiting')
-  assert.equal(describeSync(snap({ ahead: 3 })).update.countText, 'none waiting')
-})
-
-test('behind only, with singular and plural', () => {
-  assert.equal(describeSync(snap({ behind: 2 })).statusLine, 'All your saves are there · 2 new saves from others are waiting')
-  assert.equal(describeSync(snap({ behind: 1 })).statusLine, 'All your saves are there · 1 new save from others is waiting')
-  assert.equal(describeSync(snap({ behind: 2 })).update.countText, '2 waiting')
-  assert.equal(describeSync(snap({ behind: 2 })).publish.countText, 'nothing to send')
-})
-
-test('both ahead and behind', () => {
-  assert.equal(describeSync(snap({ ahead: 2, behind: 1 })).statusLine, '2 saves of yours are not there yet · 1 new save from others is waiting')
-})
-
-test('unknown counts say "not checked yet", never "none waiting"', () => {
-  const view = describeSync(snap({ ahead: null, behind: null }))
-  assert.equal(view.statusLine, 'Not checked yet.')
-  assert.equal(view.update.countText, 'not checked yet')
-  assert.equal(view.publish.countText, 'not checked yet')
-  const half = describeSync(snap({ ahead: 2, behind: null }))
-  assert.equal(half.update.countText, 'not checked yet')
-  assert.equal(half.publish.countText, '2 waiting')
-  assert.match(half.statusLine, /2 saves of yours are not there yet · .*not checked yet/)
-  assert.equal(describeSync(snap({ ahead: undefined, behind: undefined })).update.countText, 'not checked yet')
+  assert.equal(describeSync(snap({ ahead: 3, behind: 1 })).publish.countText, '3 waiting')
+  assert.equal(describeSync(snap({ ahead: null, behind: null })).update.countText, 'not checked yet')
+  assert.equal('statusLine' in view, false) // what is said about the server comes from describeCheck only
 })
 
 test('help text explains each card and keeps the old names once', () => {
@@ -124,11 +95,11 @@ test('wiring: renderSyncCards is called only from applyRemoteGatedButtons', () =
 
 test('wiring: app.js renders the cards from describeSync with textContent only', () => {
   const app = read('../src/gui/renderer/app.js')
-  assert.match(app, /import \{ describeSync, remoteSettingsState, noteIfCurrent \} from '\.\/sync-cards\.js'/)
+  assert.match(app, /import \{ describeSync, describeCheck, remoteSettingsState, noteIfCurrent \} from '\.\/sync-cards\.js'/)
   const body = app.slice(app.indexOf('function renderSyncCards'), app.indexOf('function setStatusLine'))
   assert.match(body, /describeSync\(/)
   assert.doesNotMatch(body, /innerHTML|insertAdjacentHTML/)
-  for (const id of ['syncRemoteLine', 'syncStatusLine', 'syncUpdateHelp', 'syncUpdateCount', 'syncPublishHelp', 'syncPublishCount']) {
+  for (const id of ['syncRemoteLine', 'syncUpdateHelp', 'syncUpdateCount', 'syncPublishHelp', 'syncPublishCount']) {
     assert.match(body, new RegExp(`elements\\.${id}\\.textContent`))
   }
 })
@@ -273,4 +244,54 @@ test('the explanation is a tooltip, and is shown when the place does not accept 
   // A reason why a button is off still comes first.
   assert.match(body, /updateProjectButton\.title = gating\.update\.title \|\| /)
   assert.match(body, /publishProjectButton\.title = gating\.publish\.title \|\| /)
+})
+
+const at = () => '14:05'
+const check = (extra = {}) => ({ running: false, ok: true, reason: '', at: 1, lastOkAt: 1, ...extra })
+const said = (health, c, unsaved = 0) => describeCheck({ health, check: c, unsaved, time: at })
+
+test('green only after a successful check with nothing waiting, unsent or unsaved', () => {
+  assert.deepEqual(said(snap(), check()), { tone: 'good', text: '✓ Everything is synced. Checked at 14:05.', trusted: true })
+})
+
+test('what is waiting is listed in amber, unsaved changes included', () => {
+  const view = said(snap({ ahead: 2, behind: 1 }), check(), 3)
+  assert.equal(view.tone, 'waiting')
+  assert.equal(view.text, 'Waiting: 2 saves of yours are not there yet · 1 new save from others · 3 changes not saved yet. Checked at 14:05.')
+  assert.equal(said(snap({ ahead: 1 }), check()).text, 'Waiting: 1 save of yours is not there yet. Checked at 14:05.')
+  assert.equal(said(snap(), check(), 1).text, 'Waiting: 1 change not saved yet. Checked at 14:05.')
+})
+
+test('without a successful check it is never green and never trusts "nothing new"', () => {
+  const none = said(snap(), null)
+  assert.deepEqual([none.tone, none.text, none.trusted], ['unknown', 'Not checked with the server yet.', false])
+  const failed = said(snap({ ahead: 1 }), check({ ok: false, reason: 'The server could not be reached.', lastOkAt: 1 }))
+  assert.equal(failed.tone, 'unknown')
+  assert.equal(failed.text, 'Could not check the server: The server could not be reached. Last successful check: 14:05. 1 save of yours is not there yet.')
+  assert.equal(said(snap(), check({ ok: false, reason: 'x.', lastOkAt: null })).text, 'Could not check the server: x.')
+  assert.equal(said(snap(), check({ running: true })).tone, 'busy')
+  for (const [health, unsaved] of [[snap({ behind: null }), 0], [snap(), null]]) {
+    assert.equal(said(health, check(), unsaved).tone, 'unknown')
+  }
+})
+
+test('wiring: opening Sync and Check now ask the server; only Check now may show the trust question', () => {
+  const app = read('../src/gui/renderer/app.js')
+  const html = read('../src/gui/renderer/index.html')
+  const main = read('../src/gui/main.js')
+  assert.match(html, /<p id="sync-status-line" class="sync-state[^"]*" role="status">/)
+  assert.match(html, /<button id="sync-check-now"[^>]*>Check now<\/button>/)
+  assert.match(app, /syncCheckNow\.addEventListener\('click', \(\) => void checkServer\(\{ ask: true \}\)\)/)
+  assert.match(app, /target === 'sync-data-section'[\s\S]{0,80}checkServer\(\)/)
+  assert.match(app, /state\.pendingCommands\.delete\(commandName\)[\s\S]{0,900}\['update', 'push'\]\.includes\(commandName\) && syncShown\(\)/)
+  assert.match(read('../src/gui/preload.js'), /checkRemote: \(projectPath, ask\) => ipcRenderer\.invoke\('adapter:checkRemote', projectPath, ask\)/)
+  const handler = main.slice(main.indexOf("handle('adapter:checkRemote'"), main.indexOf("handle('adapter:checkRemote'") + 900)
+  assert.match(handler, /requireAuthorizedRoot\(projectPath\)/)
+  assert.ok(handler.indexOf('mayContact(') < handler.indexOf('.checkRemote('), 'trust is looked at before the server is')
+  const may = main.slice(main.indexOf('async function mayContact'), main.indexOf('async function mayContact') + 900)
+  assert.match(may, /ask === true/)
+  assert.match(may, /\.holds\(/)
+  // Get updates and Send stop a running check before they start.
+  const run = main.slice(main.indexOf("handle('adapter:runCommand'"), main.indexOf("handle('adapter:runCommand'") + 600)
+  assert.match(run, /await stopServerCheck\(\)/)
 })

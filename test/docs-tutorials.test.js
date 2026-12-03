@@ -62,7 +62,7 @@ test('the workflow doc explains adding PRISM data to a downloaded BIDS project',
   const md = await read(new URL('docs/product/researcher-workflow.md', root))
   assert.match(md, /## Add PRISM data to a downloaded BIDS project/)
   const section = md.split('## Add PRISM data to a downloaded BIDS project')[1].split('\n## ')[0]
-  assert.match(section, /Based on a remote dataset/)
+  assert.match(section, /Copy a project from a server or website/)
   assert.match(section, /dataset_description\.json/)
   assert.match(section, /participants\.tsv/)
   assert.match(section, /same subject IDs/i)

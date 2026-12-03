@@ -10,6 +10,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
+import { PRISM_MARKER } from './prism-gate.js'
 import { foldersToSend } from './send-plan.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
@@ -345,7 +346,7 @@ export class DataLadAdapter {
     } catch (error) {
       // ENOENT: nothing there yet. Anything else (a file, no permission): something is there, so not free to create into.
       const missing = error.code === 'ENOENT'
-      return { folderPath, exists: !missing, isEmpty: missing, bidsLikely: false, confidence: 'none', signals: [], candidateSubpaths: [] }
+      return { folderPath, exists: !missing, isDirectory: false, isEmpty: missing, bidsLikely: false, confidence: 'none', signals: [], candidateSubpaths: [] }
     }
 
     const names = new Set(entries.map((entry) => entry.name))
@@ -364,7 +365,11 @@ export class DataLadAdapter {
     const confidence = names.has(BIDS_MARKER_FILE) ? 'high' : signals.length > 0 ? 'medium' : 'none'
     const candidateSubpaths = [...subjectDirs, ...presentTopLevelDirs.filter((name) => !isDerivatives(name))]
 
-    return { folderPath, exists: true, isEmpty: entries.length === 0, bidsLikely: confidence !== 'none', confidence, signals, candidateSubpaths }
+    // What the page says it found. BIDS only with its marker file or subject folders: a "derivatives" folder alone is not.
+    const study = names.has(PRISM_MARKER) ? 'prism' : names.has(BIDS_MARKER_FILE) || subjectDirs.length > 0 ? 'bids' : 'plain'
+    const isRepository = names.has('.git') || names.has('.datalad')
+
+    return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length, bidsLikely: confidence !== 'none', confidence, signals, candidateSubpaths }
   }
 
   // Writes the BIDS root marker file if one isn't already present — needed
@@ -394,7 +399,15 @@ export class DataLadAdapter {
   // calling it on every project open/detect is naturally a no-op.
   // `onlyNew`: only folders the project has never saved (and that hold files and are no repository yet). Converting a
   // saved folder takes its files out of the project, so that never happens on its own after the first setup.
-  async findUnnestedBidsCandidates(projectPath, { onlyNew = false } = {}) {
+  // Nesting saves. So while nothing of the person's is saved yet (a study folder just turned into a project), opening
+  // (`at: 'open'`) nests nothing and the first Save (`at: 'save'`) sets up every folder; later Saves only subjects.
+  async findUnnestedBidsCandidates(projectPath, { onlyNew = false, at } = {}) {
+    if (at) {
+      const untouched = await this.#nothingOfTheirsSaved(projectPath)
+      if (at === 'open' && untouched) return []
+      const found = await this.findUnnestedBidsCandidates(projectPath, { onlyNew })
+      return at === 'save' && !untouched ? found.filter((name) => name.startsWith('sub-')) : found
+    }
     const registered = new Set(await this.#readSubdatasetPathsFromGitModules(projectPath))
 
     let entries
@@ -426,6 +439,12 @@ export class DataLadAdapter {
       if (!unsaved.failed && unsaved.stdout.trim()) fresh.push(name)
     }
     return fresh
+  }
+
+  // true: the last save holds only what creating the project wrote. A git error: false.
+  async #nothingOfTheirsSaved(projectPath) {
+    const saved = await this.runner.run('git', ['-C', projectPath, 'ls-tree', '--name-only', '-z', 'HEAD'])
+    return !saved.failed && saved.stdout.split('\0').every((name) => ['', '.datalad', '.gitattributes'].includes(name))
   }
 
   // A merge records the other branch's subdataset commits but leaves each checkout where it was; a later Save would

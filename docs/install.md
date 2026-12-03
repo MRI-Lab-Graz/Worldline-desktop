@@ -169,14 +169,21 @@ npm run package:win     # Windows
 ## Working with a network share
 
 Department network shares can be used like any other folder: choose
-**Create Project → Based on a remote dataset → Network Folder** and enter a
+**Create Project → Copy a project from a server or website → Network Folder** and enter a
 UNC path (`\\server\share\dataset`), an `smb://` URL, or a mounted share.
 No SSH or server setup is involved.
+
+## A study folder you already have
+
+**Create Project → Use a study folder I already have**, pick the folder, and press **Set Up This Folder**. The app
+says what it found (a BIDS study, a PRISM study or an ordinary folder) and asks whether you trust the folder. Your
+files stay where they are, and nothing of yours is saved until you press **Save**. A folder that already uses Git or
+DataLad is not converted: open it under **Open Project**. Keep a backup of a study that exists only once.
 
 ## Working with a server over SSH
 
 If your lab keeps its projects on a server you log in to with SSH, type the address in
-**Create Project → Based on a remote dataset → Network Folder**, for example
+**Create Project → Copy a project from a server or website → Network Folder**, for example
 `ssh://lab-server/data/projects/`, and press **Browse** to click through the
 folders on the server. The app uses your own SSH login; it never asks for a password, so key login
 must already work (try `ssh your-server` in a terminal first). On Windows, if your key has a

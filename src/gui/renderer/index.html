@@ -85,12 +85,11 @@
           </label>
           <div id="bids-auto-nest-help" class="lede-small">
             <p>
-              <strong>On (recommended for BIDS):</strong> when you open or create a project that follows BIDS, the app
-              gives each <em>sub-…</em> folder, and the <em>rawdata</em> and <em>sourcedata</em>
+              <strong>On (recommended for BIDS):</strong> in a project that follows BIDS, the app gives each <em>sub-…</em> folder, and the <em>rawdata</em> and <em>sourcedata</em>
               folders, its own nested dataset with its own history. Large data sets then stay fast, and one person's data
-              can be shared or downloaded without the rest. The app saves the files already in those folders for you, so
-              this adds saves to your project history. When you press Save, a new <em>sub-…</em> folder is set up this way
-              first. A folder that is already saved is never changed, and a project whose subject folders are already saved
+              can be shared or downloaded without the rest. The app saves the files in those folders for you, so
+              this adds saves to your project history. A study you just set up is left alone until your first Save; later,
+              a new <em>sub-…</em> folder is set up this way when you press Save (or open the project). A folder that is already saved is never changed, and a project whose subject folders are already saved
               as ordinary folders stays that way. <em>derivatives</em> is never made into a nested dataset.
             </p>
             <p>
@@ -98,7 +97,7 @@
               dataset with <em>Convert to subdataset</em> in Files, as long as nothing in it is saved yet.
             </p>
             <p>
-              This runs when a project is opened or created and when you save, and it never undoes nesting that already
+              This runs when a project is opened and when you save, and it never undoes nesting that already
               exists. The choice is remembered on this computer only.
             </p>
           </div>
@@ -290,16 +289,20 @@
             <h2 id="create-project-title">Create Project</h2>
           </div>
 
-          <p class="lede-small">Start a brand-new project, or bring one in from a remote URL or network folder.</p>
+          <p class="lede-small">Start from nothing, from a study folder on this computer, or from a copy.</p>
 
           <div class="get-remote-mode-row" role="group" aria-label="Project source">
             <label class="get-remote-mode-option">
               <input type="radio" name="create-project-source" id="create-source-new" value="new" checked />
-              New empty project
+              Start a new, empty project
+            </label>
+            <label class="get-remote-mode-option">
+              <input type="radio" name="create-project-source" id="create-source-existing" value="existing" />
+              Use a study folder I already have
             </label>
             <label class="get-remote-mode-option">
               <input type="radio" name="create-project-source" id="create-source-remote" value="remote" />
-              Based on a remote dataset
+              Copy a project from a server or website
             </label>
           </div>
 
@@ -354,16 +357,20 @@
               </div>
             </label>
 
-            <label class="field">
+            <label class="field" id="create-project-name-row">
               <span>Project name</span>
               <input id="create-project-name" type="text" placeholder="my-study" />
             </label>
 
             <p class="hint-inline" id="create-project-target" aria-live="polite"></p>
 
+            <label class="power-toggle-wrap" id="create-project-bids-row" for="create-project-bids">
+              <input type="checkbox" id="create-project-bids" />
+              This will be a BIDS study
+            </label>
+
             <p class="hint-inline" id="create-project-path-hint">
-              The project is created as a new folder with this name inside the location. If it looks like a BIDS
-              dataset, subject, rawdata and sourcedata folders are automatically nested into subdatasets.
+              A new, empty folder with this name is made inside the location.
             </p>
 
             <div class="row-actions">

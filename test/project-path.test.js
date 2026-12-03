@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { joinProjectPath, existingFolderProblem } from '../src/gui/renderer/project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy } from '../src/gui/renderer/project-path.js'
 
 const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8')
 
@@ -29,22 +29,55 @@ test('Create Project has Location and Project name fields, and the click handler
   assert.match(html, /id="create-project-target"/)
   const app = read('app.js')
   const handler = app.slice(app.indexOf("elements.createProjectButton.addEventListener('click'"))
-  assert.match(handler.slice(0, 600), /joinProjectPath\(/)
+  assert.match(handler.slice(0, 600), /createTargetPath\(\)/)
+  const target = app.slice(app.indexOf('function createTargetPath'))
+  assert.match(target.slice(0, 300), /joinProjectPath\(/)
 })
 
-test('an existing non-empty folder blocks creation, unless a new project may adopt it as BIDS', () => {
-  const missing = { exists: false, isEmpty: true, bidsLikely: false }
-  const empty = { exists: true, isEmpty: true, bidsLikely: false }
-  const full = { exists: true, isEmpty: false, bidsLikely: false }
-  const bids = { exists: true, isEmpty: false, bidsLikely: true }
-  for (const remote of [false, true]) {
-    assert.equal(existingFolderProblem(missing, { remote }), '', 'missing is fine')
-    assert.equal(existingFolderProblem(empty, { remote }), '', 'empty is fine')
-    assert.match(existingFolderProblem(full, { remote }), /already exists/i)
+const missing = { exists: false, isEmpty: true }
+const empty = { exists: true, isDirectory: true, isEmpty: true, isRepository: false }
+const study = { exists: true, isDirectory: true, isEmpty: false, isRepository: false, study: 'plain', subjects: 0 }
+
+test('a new project or a copy needs a free place; a folder in the way is never taken over', () => {
+  for (const mode of ['new', 'remote']) {
+    assert.equal(existingFolderProblem(missing, { mode }), '', 'missing is fine')
+    assert.equal(existingFolderProblem(empty, { mode }), '', 'empty is fine')
+    assert.match(existingFolderProblem({ ...study, study: 'bids' }, { mode }), /already exists/i)
+    assert.equal(existingFolderProblem(null, { mode }), '', 'no information yet: let DataLad decide')
   }
-  assert.equal(existingFolderProblem(bids, { remote: false }), '', 'BIDS folder is adopted in place')
-  assert.match(existingFolderProblem(bids, { remote: true }), /already exists/i)
-  assert.equal(existingFolderProblem(null, { remote: false }), '', 'no information yet: let DataLad decide')
+  assert.match(existingFolderProblem(study, { mode: 'new' }), /Use a study folder I already have/)
+})
+
+test('using a study folder needs a real, filled folder that is not yet under Git or DataLad', () => {
+  const problem = (candidate) => existingFolderProblem(candidate, { mode: 'existing' })
+  assert.equal(problem(study), '')
+  assert.match(problem(null), /could not look/i)
+  assert.match(problem(missing), /no folder/i)
+  assert.match(problem({ exists: true, isEmpty: false }), /not a folder/i)
+  assert.match(problem(empty), /empty/i)
+  assert.match(problem({ ...study, isRepository: true }), /Open Project/)
+})
+
+test('what was found in the folder is said before anything happens', () => {
+  assert.match(describeFoundStudy({ ...study, study: 'bids', subjects: 24 }), /BIDS study, 24 subject folders/)
+  assert.match(describeFoundStudy({ ...study, study: 'bids', subjects: 1 }), /1 subject folder\./)
+  assert.match(describeFoundStudy({ ...study, study: 'prism', subjects: 0 }), /PRISM study/)
+  assert.match(describeFoundStudy(study), /ordinary folder/)
+})
+
+test('Create Project offers three plain choices and no longer talks about looking like BIDS', () => {
+  const html = read('index.html')
+  for (const text of ['Start a new, empty project', 'Use a study folder I already have', 'Copy a project from a server or website', 'This will be a BIDS study']) assert.ok(html.includes(text), text)
+  assert.doesNotMatch(html + read('app.js'), /If it looks like a BIDS/)
+})
+
+test('using a study folder saves nothing of it, and only a real BIDS study gets the BIDS marker', () => {
+  const app = read('app.js')
+  const start = app.indexOf('async function runUseExistingFolder')
+  const body = app.slice(start, app.indexOf('\n}\n', start))
+  assert.match(body, /force: true/)
+  assert.match(body, /study === 'bids'[\s\S]{0,80}ensureBidsMarker/)
+  assert.doesNotMatch(body, /'save'|nestSubdatasets|nestBidsCandidates/)
 })
 
 test('Create Project refuses an existing non-empty folder before running DataLad, and warns while typing', () => {

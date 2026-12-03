@@ -302,7 +302,8 @@ handle('adapter:ensureBidsMarker', async (_event, payload = {}) => {
 
 handle('adapter:findUnnestedBidsCandidates', async (_event, projectPath, options) => {
   requireAuthorizedRoot(projectPath)
-  return adapter.findUnnestedBidsCandidates(projectPath, { onlyNew: options?.onlyNew === true })
+  const at = ['open', 'save'].includes(options?.at) ? options.at : undefined
+  return adapter.findUnnestedBidsCandidates(projectPath, { onlyNew: options?.onlyNew === true, at })
 })
 
 handle('adapter:listDataFiles', async (_event, projectPath) => {

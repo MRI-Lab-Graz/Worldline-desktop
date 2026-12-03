@@ -392,13 +392,20 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
+        <button id="open-tools" class="button button-primary work-bar" type="button" aria-controls="project-tools" aria-expanded="false">
+          <span class="work-bar-main">
+            <span class="work-bar-open">Work on this project <span aria-hidden="true">▸</span></span>
+            <span class="work-bar-close">Hide tools <span aria-hidden="true">▾</span></span>
+          </span>
+          <span class="work-bar-hint">Files, Sync, History, Health, Branches &amp; Ignore</span>
+        </button>
         <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
           <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">
           <div class="project-strip-identity">
             <span id="current-project-icon" class="project-strip-icon" aria-hidden="true">📁</span>
             <div class="project-strip-identity-text">
-              <p id="current-project-title" class="strip-label">Current Project</p>
+              <p id="current-project-title" class="sr-only">Current Project</p>
               <input
               id="current-project-title-input"
               aria-labelledby="current-project-title"
@@ -408,8 +415,10 @@
               placeholder="Add a project title"
               maxlength="80"
             />
-              <p id="current-project-path" class="strip-path">No project selected</p>
-              <p id="current-project-nested-info" class="strip-nested-info" hidden></p>
+              <div class="strip-facts">
+                <p id="current-project-path" class="strip-path">No project selected</p>
+                <p id="current-project-nested-info" class="strip-nested-info" hidden></p>
+              </div>
             </div>
           </div>
           <div class="strip-state-group">
@@ -418,16 +427,8 @@
             <button id="current-project-prism-badge" class="badge badge-bids badge-button" type="button" hidden>PRISM</button>
           </div>
         </div>
-        <button id="open-tools" class="button button-primary work-bar" type="button" aria-controls="project-tools" aria-expanded="false">
-          <span class="work-bar-main">
-            <span class="work-bar-open">Work on this project <span aria-hidden="true">▸</span></span>
-            <span class="work-bar-close">Hide tools <span aria-hidden="true">▾</span></span>
-          </span>
-          <span class="work-bar-hint">Files, Sync, History, Health, Branches &amp; Ignore</span>
-        </button>
         <div id="project-strip-now" class="project-strip-part project-strip-now">
-          <div>
-            <p class="strip-label">Right now</p>
+          <div class="strip-saved">
             <p id="project-status-line" class="status-line status-line-neutral">
               Select a project to see its save, sync, and data status.
             </p>
@@ -435,7 +436,7 @@
               Last save status appears here after selecting a project.
             </p>
           </div>
-          <div class="strip-state-group strip-state-column">
+          <div class="strip-state-group">
             <p class="strip-label">Last action</p>
             <span id="last-action-state" class="state-pill state-idle">No actions yet</span>
           </div>

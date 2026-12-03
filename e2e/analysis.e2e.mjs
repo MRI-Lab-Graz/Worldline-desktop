@@ -198,8 +198,9 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   })
   assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [47, 111, 143])
   assert.deepEqual(await pixel('#view-banner', 'color'), [255, 255, 255])
+  assert.deepEqual(await pixel('#open-tools', 'backgroundColor'), [47, 111, 143], '"Work on this project" is blue')
   const [r, , b] = await pixel('.project-strip-icon', 'borderTopColor')
-  assert.ok(b > r, `a brown stayed in the analysis view: ${r} ${b}`)
+  assert.ok(r > b, `the rest of the page changed colour: ${r} ${b}`)
   // The banner stays while Tools is open.
   await click('#open-tools')
   assert.equal(await app.page.isVisible('#view-banner'), true)

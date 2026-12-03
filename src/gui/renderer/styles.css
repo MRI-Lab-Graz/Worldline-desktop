@@ -2594,54 +2594,44 @@ select:disabled {
   color: var(--muted, inherit);
 }
 
-/* Raw data or analysis: the whole window takes a colour, and says it in words (describeView in analysis-view.js).
-   Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
+/* Raw data or analysis: the line at the top, the switch, "Work on this project", the tool navigation and the Save
+   line take a colour, and the top line says it in words (describeView in analysis-view.js). The rest of the page keeps
+   its colours. Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
    oklch(from <brown> l var(--view-c, c) var(--view-h, h)): unset, they stay as written. Same lightness, so text
    stays as readable. */
 body[data-view='raw'] {
   --view-accent: #9f680a;
+}
+
+body[data-view='raw'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
   --teal: var(--view-accent);
   --teal-soft: #f7ecd9;
-  --bg-warm: #fbf3e3;
-  --bg-accent: #f2e4c4;
 }
 
 body[data-view='analysis'] {
   --view-accent: #2f6f8f;
+}
+
+body[data-view='analysis'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
   --view-h: 232;
   --teal: var(--view-accent);
   --teal-soft: #dcecf5;
-  --bg-warm: #e8f3f9;
-  --bg-accent: #cfe4f0;
-  --line: #bcd3df;
-  --shadow: 0 10px 32px rgba(9, 40, 61, 0.14);
 }
 
 /* Cannot tell: grey, so that it looks like neither. */
 body[data-view='unknown'] {
   --view-accent: #55524e;
+}
+
+body[data-view='unknown'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
   --view-c: 0;
   --teal: var(--view-accent);
   --teal-soft: #e6e6e6;
-  --bg-warm: #eeeeee;
-  --bg-accent: #dcdcdc;
-  --line: #cccccc;
-  --shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
 }
 
 /* Another folder is being opened: nothing can be saved or sent until it is there. */
 body[data-opening] {
   cursor: progress;
-}
-
-/* A frame around the whole window, over everything, clicks pass through. */
-body[data-view]::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  border: 5px solid var(--view-accent);
-  pointer-events: none;
-  z-index: 1000;
 }
 
 /* Room for the line at the top when something is scrolled into view. */

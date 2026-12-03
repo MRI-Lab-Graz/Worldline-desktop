@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy } from '../src/gui/renderer/project-path.js'
 
-const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8')
+// Windows checkouts have CRLF line endings.
+const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('joins location and name with the separator the location uses', () => {
   assert.deepEqual(joinProjectPath('/Users/karl/work', 'my-study'), { path: '/Users/karl/work/my-study' })

@@ -7,7 +7,7 @@ const html = read('../src/gui/renderer/index.html')
 const app = read('../src/gui/renderer/app.js')
 
 test('Setup has the Connection Favorites section and Create project has the Favorite chooser', () => {
-  assert.match(html, /Connection Favorites/)
+  assert.match(html, />Connection favorites<\/h4>/)
   for (const id of ['favorites-list', 'favorites-name', 'favorites-address', 'favorites-add', 'favorites-note', 'create-favorite']) {
     assert.match(html, new RegExp(`id="${id}"`), id)
   }

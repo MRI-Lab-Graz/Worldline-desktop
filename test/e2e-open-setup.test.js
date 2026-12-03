@@ -9,10 +9,10 @@ function fakePage({ ignoreFirstClicks }) {
   return {
     get clicks() { return clicks },
     waitForSelector: async (selector) => {
-      assert.equal(selector, '#check-env')
+      assert.ok(['#setup-tools', '#check-env'].includes(selector), selector)
       if (clicks <= ignoreFirstClicks) throw new Error('Timeout: hidden')
     },
-    evaluate: async () => { clicks += 1 },
+    evaluate: async (fn) => { if (String(fn).includes('open-settings')) clicks += 1 },
   }
 }
 

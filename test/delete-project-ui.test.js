@@ -7,10 +7,10 @@ const html = read('../src/gui/renderer/index.html')
 const app = read('../src/gui/renderer/app.js')
 const css = read('../src/gui/renderer/styles.css')
 
-const thisProject = html.slice(html.indexOf('>This project<'), html.indexOf('>Your Name and Email<'))
+const thisProject = html.slice(html.indexOf('id="setup-project"'), html.indexOf('id="setup-prefs"'))
 
-test('Setup > This project ends with a Danger zone that says what is and is not deleted', () => {
-  assert.match(thisProject, /Danger zone/)
+test('Setup > This project ends with a folded danger zone that says what is and is not deleted', () => {
+  assert.match(thisProject, /<details class="danger-zone">\s*<summary class="danger-zone-title">Delete this project…<\/summary>/)
   assert.match(thisProject, /id="delete-project-open"/)
   assert.match(thisProject, /Copies on a remote are not touched/)
 })

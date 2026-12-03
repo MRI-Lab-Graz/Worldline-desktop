@@ -204,7 +204,7 @@ try {
   await tab('files-panel')
   await page.waitForFunction(() => !document.getElementById('data-panel-section').hidden, null, { timeout: 30000 })
   await page.evaluate(() => { document.getElementById('data-panel-section').open = true })
-  await page.waitForSelector('input[data-group="sub"]')
+  await page.waitForSelector('input[data-group="sub"]', { state: 'attached' }) // the subject list starts folded
   const tick = async (group, value) => {
     await page.evaluate(([g, v]) => document.querySelector(`input[data-group="${g}"][data-value="${v}"]`).click(), [group, value])
     await settle()

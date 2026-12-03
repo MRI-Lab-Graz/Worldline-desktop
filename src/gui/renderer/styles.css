@@ -2453,17 +2453,25 @@ select:disabled {
   padding: 0;
 }
 
-.data-panel fieldset.data-kinds {
+.data-panel .data-group {
+  margin: 8px 0;
+}
+
+.data-panel .data-group > fieldset {
+  margin: 6px 0 0;
+}
+
+.data-panel .data-count {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.data-panel .data-kinds {
   margin-left: 1.25rem;
   padding-left: 10px;
   border-left: 3px solid var(--line, #d0d7de);
-}
-
-.data-panel legend {
-  float: left;
-  margin-right: 10px;
-  padding: 0;
-  font-weight: 600;
 }
 
 .data-panel fieldset button {

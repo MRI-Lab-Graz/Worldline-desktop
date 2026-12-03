@@ -2646,6 +2646,7 @@ function renderDataPanelNow() {
   elements.dataPanelBody.innerHTML = renderDataPanel({
     groups: buildFilterGroups(files, selection),
     selection,
+    open: state.dataPanel.open,
     summary: summarize(getFiles.map((p) => byPath.get(p))),
     fileCount: files.length,
     fitCount: getFiles.length + dropFiles.length
@@ -2710,6 +2711,16 @@ function setAllInGroup(group, all) {
   state.dataPanel.selection = setGroup(state.dataPanel.selection, group, values, all)
   renderDataPanelNow()
 }
+
+// Which lists are open is kept for the redraw after every tick. toggle does not bubble, so listen on the way down.
+elements.dataPanelBody.addEventListener(
+  'toggle',
+  (event) => {
+    const key = event.target.getAttribute?.('data-fold')
+    if (key != null) state.dataPanel.open = { ...state.dataPanel.open, [key]: event.target.open }
+  },
+  true
+)
 
 elements.dataPanelBody.addEventListener('change', (event) => {
   const box = event.target.closest('input[data-group]')

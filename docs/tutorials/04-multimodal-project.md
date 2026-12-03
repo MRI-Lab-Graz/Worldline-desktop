@@ -54,7 +54,7 @@ and then integrated for a unified analysis save.
    ![Sync: Get updates and Send my saves, with where your saves are shared above](../_static/screenshots/11-sync.png)
 
 8. Download only what you need. Imaging projects can hold large files. If this is a BIDS project, open **Work on this project → Files** and expand **Choose data**. Files that are not yet on this computer show as "Not downloaded".
-   - Tick the subjects you need, then a modality, for example **anat**. A list **In anat** opens with everything in it ticked; untick what you do not need. The line under the lists says how many files and how much space your choice takes, for example "6 files, about 12.3 KB".
+   - Open **Subjects** and tick the ones you need, then tick a modality, for example **anat**. A list **In anat** opens with everything in it ticked; untick what you do not need. The line under the lists says how many files and how much space your choice takes, for example "6 files, about 12.3 KB".
    - Matching small files come along: the .json next to an image, and participants.tsv and dataset_description.json. That is why the count is higher than the number of images.
    - Click **Download selected**. **Free up space** removes your local copy of the chosen files again; it only does so when another copy is confirmed.
    - Nothing ticked means nothing is downloaded. If a download fails, a short note under the buttons says why in plain words (for example that you do not have access).

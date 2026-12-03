@@ -48,7 +48,7 @@ test('unknown-size-only summary does not claim 0 B; empty hint has no parenthese
   assert.match(render({ summary: { count: 2, bytes: 0, unknownSize: 2 } }), />2 files, size unknown</)
   assert.doesNotMatch(render({ summary: { count: 2, bytes: 0, unknownSize: 2 } }), /about/)
   const g = [{ key: 'x', title: 'Things', hint: '', values: ['a', 'b'] }]
-  assert.match(render({ groups: g }), /<legend>Things<\/legend>/)
+  assert.match(render({ groups: g }), /<summary id="data-fold-x">Things <span/)
   assert.equal(formatBytes(2.5e12), '2.5 TB')
 })
 
@@ -122,7 +122,7 @@ test('the list inside a modality is ticked unless something was unticked, and sh
   const html = renderDataPanel({ groups: g, selection: { modality: new Set(['func']), 'without:func': new Set(['x<']) }, summary: some })
   assert.match(html, /data-value="task-rs_bold" checked> rs · bold</)
   assert.match(html, /data-value="x&lt;"> &lt;i&gt;x</)
-  assert.match(html, /<fieldset class="data-kinds"><legend>In func<\/legend>/)
+  assert.match(html, /<details class="data-group data-kinds" data-fold="without:func" open><summary id="data-fold-without:func">In func /)
   assert.match(renderDataPanel({ groups: g, selection: {}, summary: some }), /data-value="x&lt;" checked/)
 })
 
@@ -134,5 +134,38 @@ test('when everything chosen is already here, the panel says so', () => {
 
 test('the list inside a modality is set apart from the other lists', () => {
   const css = readFileSync(new URL('../src/gui/renderer/styles.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(css, /\.data-panel fieldset\.data-kinds \{[^}]*margin-left[^}]*border-left/)
+  assert.match(css, /\.data-panel \.data-kinds \{[^}]*margin-left[^}]*border-left/)
+})
+
+const two = [
+  { key: 'sub', title: 'Subjects', hint: 'sub-', values: ['sub-01', 'sub-02'] },
+  { key: 'modality', title: 'Modalities', hint: '', values: ['anat'] }
+]
+const fold = (html, key) => new RegExp(`<details class="data-group[^"]*" data-fold="${key}"( open)?><summary[^>]*>(.*?)</summary>`).exec(html)
+
+test('every list folds; Subjects starts folded, the others open', () => {
+  const html = renderDataPanel({ groups: two, selection: {}, summary: some })
+  assert.equal(fold(html, 'sub')[1], undefined)
+  assert.equal(fold(html, 'modality')[1], ' open')
+})
+
+test('what was opened or folded stays so when the panel is drawn again', () => {
+  const html = renderDataPanel({ groups: two, selection: {}, summary: some, open: { sub: true, modality: false } })
+  assert.equal(fold(html, 'sub')[1], ' open')
+  assert.equal(fold(html, 'modality')[1], undefined)
+})
+
+test('a folded list still says how much of it is ticked', () => {
+  const html = renderDataPanel({ groups: two, selection: { sub: new Set(['sub-02']) }, summary: some })
+  assert.match(fold(html, 'sub')[2], /1 of 2 ticked/)
+  assert.match(fold(html, 'modality')[2], /none ticked/)
+  const kinds = [{ key: 'without:func', title: 'In func', hint: '', exclude: true, values: ['a', 'b', 'c'] }]
+  const inFunc = renderDataPanel({ groups: kinds, selection: { 'without:func': new Set(['b']) }, summary: some })
+  assert.match(fold(inFunc, 'without:func')[2], /2 of 3 ticked/)
+})
+
+test('the page remembers folding through the redraw that follows every tick', () => {
+  const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(app, /open: state\.dataPanel\.open/)
+  assert.match(app, /dataPanelBody\.addEventListener\(\s*'toggle',[\s\S]{0,300}data-fold[\s\S]{0,200}true\s*\)/) // toggle does not bubble
 })

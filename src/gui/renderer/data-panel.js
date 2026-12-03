@@ -21,20 +21,27 @@ function summaryText({ count, bytes, unknownSize }, allHere) {
   return unknownSize > 0 ? `${text}, size unknown for ${unknownSize} ${unknownSize === 1 ? 'file' : 'files'}` : text
 }
 
-function renderGroup(group, selected) {
+// Every list folds. The subject list is long, so it starts folded; its heading still says what is ticked.
+function renderGroup(group, selected, opened) {
   const key = esc(group.key)
+  // exclude: a list inside a modality, ticked unless the box was unticked.
+  const isTicked = (value) => (group.exclude ? !selected?.has(value) : Boolean(selected?.has(value)))
+  const count = group.values.filter(isTicked).length
   const boxes = group.values
     .map((value, i) => {
       const id = `data-${key}-${i}`
-      // exclude: a list inside a modality, ticked unless the box was unticked.
-      const checked = group.exclude ? !selected?.has(value) : selected?.has(value)
+      const checked = isTicked(value)
       return `<label for="${id}"><input type="checkbox" id="${id}" data-group="${key}" data-value="${esc(value)}"${checked ? ' checked' : ''}> ${esc(group.labels?.[i] ?? value)}</label>`
     })
     .join('')
+  const open = opened ?? group.key !== 'sub'
   return (
-    `<fieldset${group.exclude ? ' class="data-kinds"' : ''}><legend>${esc(group.title)}${group.hint ? ` (${esc(group.hint)})` : ''}</legend>` +
+    `<details class="data-group${group.exclude ? ' data-kinds' : ''}" data-fold="${key}"${open ? ' open' : ''}>` +
+    `<summary id="data-fold-${key}">${esc(group.title)}${group.hint ? ` (${esc(group.hint)})` : ''} ` +
+    `<span class="data-count">${count ? `${count} of ${group.values.length} ticked` : 'none ticked'}</span></summary>` +
+    `<fieldset><legend class="sr-only">${esc(group.title)}</legend>` +
     `<button type="button" data-group-all="${key}">All</button> <button type="button" data-group-none="${key}">None</button>` +
-    `<div>${boxes}</div></fieldset>`
+    `<div>${boxes}</div></fieldset></details>`
   )
 }
 
@@ -42,14 +49,16 @@ const EMPTY = 'No downloadable files were found. If this project was copied with
 
 // fileCount: how many files were listed at all (0 = explain the empty panel; undefined = unknown, say nothing).
 // fitCount: how many files fit the ticks, downloaded or not (0 with a tick = say so; undefined = unknown, say nothing).
-export function renderDataPanel({ groups, selection, summary, fileCount, fitCount }) {
+// open: which lists the user opened or folded, by group key.
+export function renderDataPanel({ groups, selection, summary, fileCount, fitCount, open = {} }) {
+  const own = (obj, key) => (Object.hasOwn(obj, key) ? obj[key] : undefined)
   const anyTick = Object.values(selection).some((set) => set?.size > 0)
   const noFit = fileCount !== 0 && anyTick && fitCount === 0 && summary.count === 0
   const off = summary.count === 0 ? ' disabled' : ''
   return (
     (fileCount === 0
       ? `<p role="status">${esc(EMPTY)}</p>`
-      : groups.filter((g) => g.values.length).map((g) => renderGroup(g, Object.hasOwn(selection, g.key) ? selection[g.key] : undefined)).join('')) +
+      : groups.filter((g) => g.values.length).map((g) => renderGroup(g, own(selection, g.key), own(open, g.key))).join('')) +
     (noFit ? '<p role="status">No file fits these choices. Untick something to see more.</p>' : '') +
     `<p id="data-panel-summary" aria-live="polite">${esc(summaryText(summary, anyTick && fitCount > 0))}</p>` +
     `<button type="button" id="data-panel-download"${off} title="Copy the chosen files onto this computer so you can open them">Download selected</button> ` +

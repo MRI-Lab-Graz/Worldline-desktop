@@ -143,10 +143,12 @@ const two = [
 ]
 const fold = (html, key) => new RegExp(`<details class="data-group[^"]*" data-fold="${key}"( open)?><summary[^>]*>(.*?)</summary>`).exec(html)
 
-test('every list folds; Subjects starts folded, the others open', () => {
+test('every list folds and starts folded; the list a ticked modality opens is shown', () => {
   const html = renderDataPanel({ groups: two, selection: {}, summary: some })
   assert.equal(fold(html, 'sub')[1], undefined)
-  assert.equal(fold(html, 'modality')[1], ' open')
+  assert.equal(fold(html, 'modality')[1], undefined)
+  const kinds = [{ key: 'without:func', title: 'In func', hint: '', exclude: true, values: ['a'] }]
+  assert.equal(fold(renderDataPanel({ groups: kinds, selection: {}, summary: some }), 'without:func')[1], ' open')
 })
 
 test('what was opened or folded stays so when the panel is drawn again', () => {

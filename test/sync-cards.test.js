@@ -93,7 +93,7 @@ test('a place that does not accept changes: calm wording, button not disabled by
   assert.doesNotMatch(describeSync(snap({ sourceAccepts: 'yes' })).publish.help, /does not accept/)
 })
 
-test('markup: the Sync section has three blocks and keeps the button ids', () => {
+test('markup: the Sync section names its three parts and keeps the button ids', () => {
   const html = read('../src/gui/renderer/index.html')
   const section = html.slice(html.indexOf('id="sync-data-section"'), html.indexOf('id="files-panel"'))
   assert.match(section, /<h3[^>]*>Where your saves are shared<\/h3>/)
@@ -112,7 +112,7 @@ test('wiring: a failing card render cannot skip the button gating', () => {
   const app = read('../src/gui/renderer/app.js')
   const body = app.slice(app.indexOf('function applyRemoteGatedButtons'), app.indexOf('function setStatusLine'))
   assert.ok(body.indexOf('computeRemoteGating(') < body.indexOf('renderSyncCards('))
-  assert.match(body, /try \{\s*renderSyncCards/)
+  assert.match(body, /try \{\s*const view = renderSyncCards/)
 })
 
 test('wiring: renderSyncCards is called only from applyRemoteGatedButtons', () => {
@@ -249,4 +249,28 @@ test('markup and words: plainer Disconnect text and an accessible fieldset', () 
   assert.doesNotMatch(app, /sibling config|Disconnect from Source/)
   assert.doesNotMatch(readFileSync(new URL('../docs/product/researcher-workflow.md', import.meta.url), 'utf8'), /Disconnect from Source/)
   assert.match(app, /Could not disconnect\. See 'Details of last action' on the Home view\./)
+})
+
+test('markup: Get updates and Send my saves share one row, and their explanations are read to the buttons', () => {
+  const html = read('../src/gui/renderer/index.html')
+  const section = html.slice(html.indexOf('id="sync-data-section"'), html.indexOf('id="files-panel"'))
+  const row = section.slice(section.indexOf('class="sync-row"'), section.indexOf('id="sync-update-help"'))
+  for (const id of ['update-project', 'publish-project', 'sync-update-count', 'sync-publish-count']) assert.match(row, new RegExp(`id="${id}"`), id)
+  assert.match(section, /<button id="update-project"[^>]*aria-describedby="sync-update-help"/)
+  assert.match(section, /<button id="publish-project"[^>]*aria-describedby="sync-publish-help"/)
+  assert.match(section, /<p id="sync-update-help" class="sr-only">/)
+  assert.match(section, /<p id="sync-publish-help" class="sr-only">/)
+  const css = read('../src/gui/renderer/styles.css').replace(/\r\n/g, '\n')
+  assert.match(css, /\n\.sync-row \{[^}]*grid-template-columns:\s*repeat\(auto-fit/) // side by side, stacked when narrow
+})
+
+test('the explanation is a tooltip, and is shown when the place does not accept changes', () => {
+  assert.equal(describeSync(snap({ sourceAccepts: 'no' })).publish.warn, true)
+  assert.equal(describeSync(snap({ sourceAccepts: 'yes' })).publish.warn, false)
+  const app = read('../src/gui/renderer/app.js').replace(/\r\n/g, '\n')
+  const body = app.slice(app.indexOf('function renderSyncCards'), app.indexOf('function setStatusLine'))
+  assert.match(body, /syncPublishHelp\.classList\.toggle\('sr-only', !view\.publish\.warn\)/)
+  // A reason why a button is off still comes first.
+  assert.match(body, /updateProjectButton\.title = gating\.update\.title \|\| /)
+  assert.match(body, /publishProjectButton\.title = gating\.publish\.title \|\| /)
 })

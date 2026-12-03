@@ -21,7 +21,7 @@ function summaryText({ count, bytes, unknownSize }, allHere) {
   return unknownSize > 0 ? `${text}, size unknown for ${unknownSize} ${unknownSize === 1 ? 'file' : 'files'}` : text
 }
 
-// Every list folds. The subject list is long, so it starts folded; its heading still says what is ticked.
+// Every list folds and starts folded; its heading says what is ticked. The list a ticked modality opens is shown.
 function renderGroup(group, selected, opened) {
   const key = esc(group.key)
   // exclude: a list inside a modality, ticked unless the box was unticked.
@@ -34,7 +34,7 @@ function renderGroup(group, selected, opened) {
       return `<label for="${id}"><input type="checkbox" id="${id}" data-group="${key}" data-value="${esc(value)}"${checked ? ' checked' : ''}> ${esc(group.labels?.[i] ?? value)}</label>`
     })
     .join('')
-  const open = opened ?? group.key !== 'sub'
+  const open = opened ?? Boolean(group.exclude)
   return (
     `<details class="data-group${group.exclude ? ' data-kinds' : ''}" data-fold="${key}"${open ? ' open' : ''}>` +
     `<summary id="data-fold-${key}">${esc(group.title)}${group.hint ? ` (${esc(group.hint)})` : ''} ` +

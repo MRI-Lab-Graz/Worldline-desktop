@@ -2497,15 +2497,33 @@ select:disabled {
 }
 
 /* Sync tab: stacked blocks. #remote-info stays in the page for its id but the remote line above says the same. */
-.sync-cards {
-  flex-direction: column;
-  align-items: stretch;
+.sync-compact {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sync-compact p {
+  margin: 0;
+}
+
+/* Side by side; one under the other when the window is narrow. */
+.sync-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 10px;
 }
 
-.sync-heading {
-  margin: 0;
-  font-size: 1rem;
+.sync-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sync-card .button {
+  flex: 1 1 auto;
 }
 
 .sync-remote-line {

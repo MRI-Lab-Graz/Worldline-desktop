@@ -5129,6 +5129,8 @@ function renderSyncCards(health) {
   elements.syncUpdateCount.textContent = view.update.countText
   elements.syncPublishHelp.textContent = view.publish.help
   elements.syncPublishCount.textContent = view.publish.countText
+  elements.syncPublishHelp.classList.toggle('sr-only', !view.publish.warn)
+  return view
 }
 
 // Disconnect needs a remote and must not run next to another command.
@@ -5152,7 +5154,9 @@ function applyRemoteGatedButtons(health) {
 
   // Wording only: it must never be able to skip the gating above.
   try {
-    renderSyncCards(withSessionAnswer(health, state.sourceNotSure))
+    const view = renderSyncCards(withSessionAnswer(health, state.sourceNotSure))
+    elements.updateProjectButton.title = gating.update.title || view.update.help
+    elements.publishProjectButton.title = gating.publish.title || view.publish.help
   } catch {
     // keep the old text
   }

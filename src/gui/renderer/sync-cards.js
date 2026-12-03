@@ -47,7 +47,7 @@ function count(n, none) {
  */
 export function describeSync(health) {
   const update = { label: 'Get updates', help: '', countText: '' }
-  const publish = { label: 'Send my saves', help: '', countText: '' }
+  const publish = { label: 'Send my saves', help: '', countText: '', warn: false }
   if (!health?.hasUpstream) return { remoteLine: '', statusLine: '', update, publish }
 
   const name = health.upstream?.split('/')[0] || 'the remote'
@@ -66,6 +66,7 @@ export function describeSync(health) {
     health.sourceAccepts === 'no'
       ? `${name} does not accept changes from you, so sending will most likely be turned down. Your saves stay safe on this computer; add your own remote below to share them. You can still try. (called Publish)`
       : `Copy the saves you made here to ${name}, so others can get them. (called Publish)`
+  publish.warn = health.sourceAccepts === 'no' // then the explanation is shown, not only a tooltip
   publish.countText = count(ahead, 'nothing to send')
   return { remoteLine, statusLine, update, publish }
 }

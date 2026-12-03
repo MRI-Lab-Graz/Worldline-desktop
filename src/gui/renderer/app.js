@@ -22,7 +22,7 @@ import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
-import { setupBadge } from './setup-badge.js'
+import { setupBadge, setupGroups } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
@@ -172,6 +172,12 @@ const elements = {
   setupBadge: document.getElementById('setup-badge'),
   closeSettingsButton: document.getElementById('close-settings'),
   settingsCard: document.getElementById('settings-card'),
+  setupYou: document.getElementById('setup-you'),
+  setupYouState: document.getElementById('setup-you-state'),
+  setupProject: document.getElementById('setup-project'),
+  setupProjectState: document.getElementById('setup-project-state'),
+  setupTools: document.getElementById('setup-tools'),
+  setupToolsState: document.getElementById('setup-tools-state'),
   projectPath: document.getElementById('project-path'),
   pickProjectPathButton: document.getElementById('pick-project-path'),
   commandProjectPath: document.getElementById('command-project-path'),
@@ -640,8 +646,19 @@ elements.commandOutput.addEventListener('click', (event) => {
 })
 
 // Red number on Setup when a basic tool is missing. Best-effort: a failed check shows nothing.
+// The titles of the folded Setup groups say how things stand.
+const setupFacts = {}
+function renderSetupGroups() {
+  const groups = setupGroups(setupFacts)
+  elements.setupYouState.textContent = groups.you.state
+  elements.setupToolsState.textContent = groups.tools.state
+  return groups
+}
+
 function showSetupBadge(report) {
   const { count, label } = setupBadge(report)
+  setupFacts.toolsMissing = count
+  renderSetupGroups()
   elements.setupBadge.hidden = count === 0
   elements.setupBadge.textContent = String(count)
   elements.openSettingsButton.setAttribute('aria-label', label)
@@ -649,6 +666,8 @@ function showSetupBadge(report) {
 
 async function refreshPrismEnvStatus() {
   const status = await api.getManagedEnvStatus()
+  setupFacts.validatorReady = Boolean(status.ready)
+  renderSetupGroups()
   elements.prismEnvStatus.textContent = status.ready ? `Ready (${status.validatorVersion})` : 'Not installed.'
   elements.prismEnvInstall.hidden = status.ready
 }
@@ -676,10 +695,6 @@ elements.prismEnvInstall.addEventListener('click', async () => {
     elements.prismEnvCancel.hidden = true
     elements.prismEnvInstall.hidden = installed
   }
-})
-
-elements.openSettingsButton.addEventListener('click', () => {
-  refreshPrismEnvStatus().catch(() => {})
 })
 
 elements.environmentOutput.addEventListener('click', (event) => {
@@ -836,14 +851,23 @@ elements.openSettingsButton.addEventListener('click', () => {
   elements.settingsCard.hidden = false
   renderSourceAcceptsSetting()
   renderRemoteSettings()
-  void refreshGitIdentity()
+  const project = state.rootProjectPath
+  elements.setupProjectState.textContent = project ? project.split(/[\\/]/).filter(Boolean).pop() : 'No project open'
+  // Groups stay as the person left them; one that needs something opens by itself.
+  void Promise.allSettled([refreshGitIdentity(), refreshPrismEnvStatus()]).then(() => {
+    const groups = renderSetupGroups()
+    if (groups.you.needs) elements.setupYou.open = true
+    if (groups.tools.needs) elements.setupTools.open = true
+  })
 })
 
 async function refreshGitIdentity() {
   state.gitIdentity = await api.getGitIdentity()
   const { available, name, email, complete } = state.gitIdentity
+  setupFacts.identity = available ? state.gitIdentity : undefined
+  renderSetupGroups()
   elements.identitySummary.textContent = !available
-    ? 'Git was not found - see Check Environment below.'
+    ? 'Git was not found - see Tools on this computer below.'
     : complete
       ? `${name} <${email}>`
       : 'Not set - Save is blocked until you set it.'
@@ -5178,6 +5202,7 @@ function renderRemoteSettings() {
 // Opens Setup exactly like its own button does, then moves to the Remote part.
 function openRemoteSettings({ openForm = false } = {}) {
   elements.openSettingsButton.click()
+  elements.setupProject.open = true
   elements.setupRemoteHeading.scrollIntoView({ block: 'start' })
   if (openForm) {
     elements.addRemote.open = true

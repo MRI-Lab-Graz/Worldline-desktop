@@ -106,7 +106,7 @@ To keep daily scientific version control smooth without adding advanced Git comp
 
 ## Delete a project you no longer need
 
-**Setup → This project → Danger zone → Delete this project…** removes the project's folder from this
+**Setup → This project → Delete this project…** removes the project's folder from this
 computer. The dialog first shows how big it is and what would be lost (unsaved changes, saves not sent,
 data that exists only here); you must type the project's name to confirm. Copies on a remote are never touched.
 For safety, delete is only offered for folders on this computer's own disk, not for a network share or a

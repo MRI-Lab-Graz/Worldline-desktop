@@ -43,7 +43,7 @@ Please send, through [GitHub Issues](https://github.com/MRI-Lab-Graz/Worldline-d
 
 - a screenshot,
 - the exact text of the message you saw,
-- the output of **Setup, Check Environment**,
+- the output of **Setup, Tools on this computer, Check Environment**,
 - your system (Windows 10/11, macOS version, Linux distribution) and the app version (shown in the header and in Setup).
 
 ## Uninstall

@@ -609,8 +609,30 @@ h2 {
 }
 
 .setup-section-title {
-  margin: 0 0 0.3rem 0;
+  display: inline;
+  margin: 0 0.6rem 0 0;
   font-size: 0.95rem;
+}
+
+.setup-section > summary,
+.setup-help > summary,
+.danger-zone > summary {
+  cursor: pointer;
+}
+
+.setup-section[open] > summary {
+  margin-bottom: 0.6rem;
+}
+
+.setup-state {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.setup-help {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.78rem;
 }
 
 .setup-subtitle {

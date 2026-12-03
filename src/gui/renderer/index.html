@@ -77,50 +77,27 @@
           <button id="close-settings" class="button button-ghost button-inline" type="button">Close</button>
         </div>
 
-        <div class="setup-section">
-          <h3 class="setup-section-title">Preferences</h3>
-          <label class="power-toggle-wrap" for="bids-auto-nest-toggle">
-            <input type="checkbox" id="bids-auto-nest-toggle" role="switch" aria-describedby="bids-auto-nest-help" checked />
-            Auto-nest BIDS datasets
-          </label>
-          <div id="bids-auto-nest-help" class="lede-small">
-            <p>
-              <strong>On (recommended for BIDS):</strong> in a project that follows BIDS, the app gives each <em>sub-…</em> folder, and the <em>rawdata</em> and <em>sourcedata</em>
-              folders, its own nested dataset with its own history. Large data sets then stay fast, and one person's data
-              can be shared or downloaded without the rest. The app saves the files in those folders for you, so
-              this adds saves to your project history. A study you just set up is left alone until your first Save; later,
-              a new <em>sub-…</em> folder is set up this way when you press Save (or open the project). A folder that is already saved is never changed, and a project whose subject folders are already saved
-              as ordinary folders stays that way. <em>derivatives</em> is never made into a nested dataset.
-            </p>
-            <p>
-              <strong>Off:</strong> your folders stay as they are. You can still turn a single new folder into a nested
-              dataset with <em>Convert to subdataset</em> in Files, as long as nothing in it is saved yet.
-            </p>
-            <p>
-              This runs when a project is opened and when you save, and it never undoes nesting that already
-              exists. The choice is remembered on this computer only.
-            </p>
+        <details class="setup-section" id="setup-you">
+          <summary><h3 class="setup-section-title">You</h3> <span class="setup-state" id="setup-you-state"></span></summary>
+          <h4 class="setup-subtitle">Your name and email</h4>
+          <p class="lede-small">Saves are labelled with who made them.</p>
+          <p id="identity-summary" class="lede-small"></p>
+          <div class="row-actions">
+            <button id="identity-open" class="button button-ghost button-inline" type="button">Set…</button>
           </div>
-          <label class="power-toggle-wrap" for="save-tips-toggle">
-            <input type="checkbox" id="save-tips-toggle" role="switch" aria-describedby="save-tips-help" checked />
-            Show tips in the Save area
-          </label>
-          <p id="save-tips-help" class="lede-small">
-            Short hints that explain the steps and suggest better save messages. Turn them off once you know the routine;
-            the validity check and the message box stay.
-          </p>
-          <label class="power-toggle-wrap" for="command-log-toggle">
-            <input type="checkbox" id="command-log-toggle" role="switch" aria-describedby="command-log-help" />
-            Show command log (for advanced users)
-          </label>
-          <p id="command-log-help" class="lede-small">
-            A read-only list of the programs each action runs, their output and how long they took. Nothing can be typed
-            there, and nothing is saved to disk.
-          </p>
-        </div>
+          <h4 class="setup-subtitle">Connection favorites</h4>
+          <p class="lede-small">Give a place you use often a short name, such as your lab server or OpenNeuro. You then pick it by name when you create a project. This only remembers the address on this computer; set up the server connection (ssh) beforehand.</p>
+          <ul id="favorites-list" class="favorites-list"></ul>
+          <div class="field-row favorites-form">
+            <input id="favorites-name" type="text" maxlength="40" placeholder="Name, e.g. Lab server" aria-label="Favorite name" autocomplete="off" />
+            <input id="favorites-address" type="text" maxlength="500" placeholder="Address, e.g. ssh://lab-server/data/projects/" aria-label="Favorite address" autocomplete="off" spellcheck="false" />
+            <button id="favorites-add" class="button button-ghost button-inline" type="button">Add</button>
+          </div>
+          <p id="favorites-note" class="lede-small" role="status"></p>
+        </details>
 
-        <div class="setup-section">
-          <h3 class="setup-section-title">This project</h3>
+        <details class="setup-section" id="setup-project">
+          <summary><h3 class="setup-section-title">This project</h3> <span class="setup-state" id="setup-project-state"></span></summary>
           <p id="source-accepts-project" class="lede-small"></p>
           <label for="source-accepts-select">Does the place this project came from accept your changes?</label>
           <select id="source-accepts-select" aria-describedby="source-accepts-help">
@@ -128,8 +105,11 @@
             <option value="yes">Yes, I can send my saves there</option>
             <option value="no">No, it is read-only for me</option>
           </select>
-          <div id="source-accepts-help" class="lede-small">
-            <p id="source-accepts-reason"></p>
+          <p id="source-accepts-reason" class="lede-small"></p>
+          <details class="setup-help">
+            <summary>What is this?</summary>
+            <div id="source-accepts-help" class="lede-small">
+            
             <p>
               <strong>Yes:</strong> the Send my saves button works as usual. <strong>No:</strong> the app stops suggesting
               Send my saves and offers Add a Remote instead. <strong>Ask me:</strong> the question appears in the Home view when
@@ -140,6 +120,7 @@
               choice is kept in this project's own settings.
             </p>
           </div>
+          </details>
 
           <h4 id="setup-remote-heading" class="setup-subtitle" tabindex="-1">Remote</h4>
           <p class="lede-small">A remote is the other place your saves are shared with, such as a USB drive, a network share or an online repository.</p>
@@ -175,46 +156,74 @@
           <button id="disconnect-remote" class="button button-ghost" type="button" hidden>Disconnect from this remote</button>
           <p id="setup-remote-note" class="lede-small" role="status" aria-live="polite"></p>
 
-          <div class="danger-zone">
-            <h4 class="danger-zone-title">Danger zone</h4>
+          <details class="danger-zone">
+            <summary class="danger-zone-title">Delete this project…</summary>
             <p class="lede-small">Delete this project from this computer, with all its files. Copies on a remote are not touched.</p>
             <button id="delete-project-open" class="button button-danger" type="button">Delete this project…</button>
             <p id="delete-project-note" class="lede-small" role="status" aria-live="polite"></p>
-          </div>
-        </div>
+          </details>
+        </details>
 
-        <div class="setup-section">
-          <h3 class="setup-section-title">Your Name and Email</h3>
-          <p class="lede-small">Saves are labelled with who made them.</p>
-          <p id="identity-summary" class="lede-small"></p>
-          <div class="row-actions">
-            <button id="identity-open" class="button button-ghost button-inline" type="button">Set…</button>
+        <details class="setup-section" id="setup-prefs">
+          <summary><h3 class="setup-section-title">Preferences</h3></summary>
+          <label class="power-toggle-wrap" for="bids-auto-nest-toggle">
+            <input type="checkbox" id="bids-auto-nest-toggle" role="switch" aria-describedby="bids-auto-nest-help" checked />
+            Auto-nest BIDS datasets
+          </label>
+          <details class="setup-help">
+            <summary>What is this?</summary>
+            <div id="bids-auto-nest-help" class="lede-small">
+            <p>
+              <strong>On (recommended for BIDS):</strong> in a project that follows BIDS, the app gives each <em>sub-…</em> folder, and the <em>rawdata</em> and <em>sourcedata</em>
+              folders, its own nested dataset with its own history. Large data sets then stay fast, and one person's data
+              can be shared or downloaded without the rest. The app saves the files in those folders for you, so
+              this adds saves to your project history. A study you just set up is left alone until your first Save; later,
+              a new <em>sub-…</em> folder is set up this way when you press Save (or open the project). A folder that is already saved is never changed, and a project whose subject folders are already saved
+              as ordinary folders stays that way. <em>derivatives</em> is never made into a nested dataset.
+            </p>
+            <p>
+              <strong>Off:</strong> your folders stay as they are. You can still turn a single new folder into a nested
+              dataset with <em>Convert to subdataset</em> in Files, as long as nothing in it is saved yet.
+            </p>
+            <p>
+              This runs when a project is opened and when you save, and it never undoes nesting that already
+              exists. The choice is remembered on this computer only.
+            </p>
           </div>
-        </div>
+          </details>
+          <label class="power-toggle-wrap" for="save-tips-toggle">
+            <input type="checkbox" id="save-tips-toggle" role="switch" aria-describedby="save-tips-help" checked />
+            Show tips in the Save area
+          </label>
+          <details class="setup-help">
+            <summary>What is this?</summary>
+            <p id="save-tips-help" class="lede-small">
+            Short hints that explain the steps and suggest better save messages. Turn them off once you know the routine;
+            the validity check and the message box stay.
+          </p>
+          </details>
+          <label class="power-toggle-wrap" for="command-log-toggle">
+            <input type="checkbox" id="command-log-toggle" role="switch" aria-describedby="command-log-help" />
+            Show command log (for advanced users)
+          </label>
+          <details class="setup-help">
+            <summary>What is this?</summary>
+            <p id="command-log-help" class="lede-small">
+            A read-only list of the programs each action runs, their output and how long they took. Nothing can be typed
+            there, and nothing is saved to disk.
+          </p>
+          </details>
+        </details>
 
-        <div class="setup-section">
-          <h3 class="setup-section-title">Connection Favorites</h3>
-          <p class="lede-small">Give a place you use often a short name, such as your lab server or OpenNeuro. You then pick it by name when you create a project. This only remembers the address on this computer; set up the server connection (ssh) beforehand.</p>
-          <ul id="favorites-list" class="favorites-list"></ul>
-          <div class="field-row favorites-form">
-            <input id="favorites-name" type="text" maxlength="40" placeholder="Name, e.g. Lab server" aria-label="Favorite name" autocomplete="off" />
-            <input id="favorites-address" type="text" maxlength="500" placeholder="Address, e.g. ssh://lab-server/data/projects/" aria-label="Favorite address" autocomplete="off" spellcheck="false" />
-            <button id="favorites-add" class="button button-ghost button-inline" type="button">Add</button>
-          </div>
-          <p id="favorites-note" class="lede-small" role="status"></p>
-        </div>
-
-        <div class="setup-section">
-          <h3 class="setup-section-title">Local Environment</h3>
+        <details class="setup-section" id="setup-tools">
+          <summary><h3 class="setup-section-title">Tools on this computer</h3> <span class="setup-state" id="setup-tools-state"></span></summary>
+          <h4 class="setup-subtitle">Local environment</h4>
           <p class="lede-small">Check whether Python 3, DataLad, and git-annex are installed and working on this computer.</p>
           <div class="row-actions">
             <button id="check-env" class="button button-ghost button-inline" type="button">Check Environment</button>
           </div>
           <div id="environment-output" class="panel panel-muted panel-compact" hidden></div>
-        </div>
-
-        <div class="setup-section">
-          <h3 class="setup-section-title">PRISM Validator</h3>
+          <h4 class="setup-subtitle">PRISM Validator</h4>
           <p class="lede-small">Checks that your data follows the PRISM and BIDS structure. Installed privately for this app.</p>
           <p id="prism-env-status" class="lede-small"></p>
           <p id="prism-update-status" class="lede-small" hidden></p>
@@ -228,7 +237,7 @@
             <summary>Technical details</summary>
             <pre id="prism-env-technical-text" class="panel panel-code"></pre>
           </details>
-        </div>
+        </details>
 
       </section>
 

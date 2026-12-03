@@ -159,7 +159,7 @@ test('remoteSettingsState: a remote is described like the Sync tab and can be di
 
 test('markup: the Remote subsection in Setup holds the moved controls in order; the Sync tab only links to it', () => {
   const html = read('../src/gui/renderer/index.html')
-  const setup = html.slice(html.indexOf('id="settings-card"'), html.indexOf('<h3 class="setup-section-title">Your Name and Email'))
+  const setup = html.slice(html.indexOf('id="settings-card"'), html.indexOf('id="setup-prefs"'))
   assert.match(setup, /<h4[^>]*id="setup-remote-heading"[^>]*tabindex="-1"[^>]*>Remote<\/h4>/)
   assert.match(setup, /id="setup-remote-line"/)
   assert.match(setup, /<p id="setup-remote-note"[^>]*role="status"[^>]*aria-live="polite"/)

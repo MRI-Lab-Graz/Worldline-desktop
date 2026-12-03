@@ -5,6 +5,8 @@ export async function openSetupPanel(page, { attempts = 5, timeout = 3_000 } = {
   for (let i = 0; i < attempts; i += 1) {
     await page.evaluate(() => document.getElementById('open-settings').click())
     try {
+      await page.waitForSelector('#setup-tools', { timeout })
+      await page.evaluate(() => { document.getElementById('setup-tools').open = true }) // its buttons are folded away
       await page.waitForSelector('#check-env', { timeout })
       return
     } catch (error) {

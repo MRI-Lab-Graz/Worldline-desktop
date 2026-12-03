@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildFilterGroups, selectFiles, withCompanions, summarize, batchPaths, toggleValue } from '../src/gui/renderer/data-selection.js'
+import { buildFilterGroups, selectFiles, withCompanions, summarize, batchPaths, toggleValue, setGroup } from '../src/gui/renderer/data-selection.js'
 
 const f = (path, present = false) => ({ path, present, bytes: 10 })
 const files = [
@@ -18,26 +18,6 @@ const files = [
   f('sub-02/ses-1/func/sub-02_ses-1_task-nback_acq-hi_bold.json')
 ]
 const keys = (g) => g.map((x) => x.key)
-
-test('groups: one-value entities are hidden', () => {
-  assert.ok(!keys(buildFilterGroups(files)).includes('ses'))
-})
-
-test('groups: order is sub, ses, modality, task, acq, run, suffix, ext', () => {
-  const withSes = [...files, f('sub-02/ses-2/anat/sub-02_ses-2_T1w.nii.gz')]
-  assert.deepEqual(keys(buildFilterGroups(withSes)), ['sub', 'ses', 'modality', 'task', 'run', 'suffix', 'ext'])
-  const g = buildFilterGroups([...withSes, f('sub-01/ses-1/func/sub-01_ses-1_task-rest_acq-lo_bold.json'), f('sub-01/ses-1/func/sub-01_ses-1_task-rest_acq-hi_bold.json')])
-  assert.deepEqual(keys(g).slice(3, 6), ['task', 'acq', 'run'])
-})
-
-test('groups: values sorted naturally, titles and hints set', () => {
-  const run = buildFilterGroups(files).find((g) => g.key === 'run')
-  assert.deepEqual(run.values, ['1', '2', '10'])
-  assert.equal(run.title, 'Run')
-  const task = buildFilterGroups(files).find((g) => g.key === 'task')
-  assert.equal(task.title, 'Task')
-  assert.equal(task.hint, 'task-')
-})
 
 test('nothing ticked selects nothing', () => {
   assert.deepEqual(selectFiles(files, {}, 'get'), [])
@@ -65,49 +45,6 @@ test('get skips files already present; drop skips files not present', () => {
 test('values inside a group are OR', () => {
   const r = selectFiles(files, { sub: new Set(['01', '02']), modality: new Set(['anat']) }, 'get')
   assert.equal(r.length, 2)
-})
-
-test('50000 files build groups in under 1000 ms', () => {
-  const many = Array.from({ length: 50000 }, (_, i) => f(`sub-${i % 500}/ses-${i % 3}/func/sub-${i % 500}_ses-${i % 3}_task-t${i % 5}_run-${i % 7}_bold.nii.gz`))
-  const t = performance.now()
-  buildFilterGroups(many)
-  assert.ok(performance.now() - t < 1000)
-})
-
-test('groups: all twelve PRISM entities come in the exact required order', () => {
-  const ents = ['sub', 'ses', 'task', 'acq', 'run', 'rec', 'dir', 'echo', 'ce', 'part', 'space', 'desc']
-  const mk = (v) => {
-    const name = ents.map((e) => `${e}-${v}`).join('_') + '_bold.nii.gz'
-    return f(`sub-${v}/ses-${v}/func/${name}`)
-  }
-  const extra = (v) => f(`sub-${v}/ses-${v}/func/sub-${v}_zeta-${v}_alpha-${v}_bold.nii.gz`)
-  const g = buildFilterGroups([mk('a'), mk('b'), extra('a'), extra('b'), f('sub-a/ses-a/anat/sub-a_ses-a_T1w.json')])
-  assert.deepEqual(keys(g), ['sub', 'ses', 'modality', ...ents.slice(2), 'alpha', 'zeta', 'suffix', 'ext'])
-  const title = (k) => g.find((x) => x.key === k)
-  assert.equal(title('rec').title, 'Reconstruction')
-  assert.equal(title('dir').title, 'Direction')
-  assert.equal(title('echo').title, 'Echo')
-  assert.equal(title('ce').title, 'Contrast agent')
-  assert.equal(title('part').title, 'Part')
-  assert.equal(title('space').title, 'Space')
-  assert.equal(title('desc').title, 'Description')
-  assert.equal(title('rec').hint, 'rec-')
-  assert.equal(title('zeta').title, 'zeta')
-})
-
-test('prototype-named entity keys do not crash grouping or selection', () => {
-  const fs = [
-    f('sub-01/func/sub-01_constructor-a_toString-x_bold.nii'),
-    f('sub-02/func/sub-02_constructor-b_toString-y_bold.nii'),
-    f('sub-02/func/sub-02_bold.nii')
-  ]
-  const g = buildFilterGroups(fs)
-  assert.deepEqual(g.find((x) => x.key === 'constructor').values, ['a', 'b'])
-  assert.equal(g.find((x) => x.key === 'toString').title, 'toString')
-  const r = selectFiles(fs, { constructor: new Set(['a']) }, 'get')
-  assert.deepEqual(r.map((x) => x.path), [fs[0].path])
-  assert.deepEqual(selectFiles(fs, { valueOf: new Set(['a']) }, 'get'), [])
-  assert.deepEqual(selectFiles(fs, { toString: new Set(['x']) }, 'get').length, 1)
 })
 
 test('non-ASCII names group and select', () => {
@@ -238,75 +175,111 @@ test('toggleValue adds and removes a tick without touching other groups, and sur
   }
 })
 
-// Faceted narrowing: a value is offered only if some file fits the ticks in all OTHER groups.
-const narrowFiles = [
-  f('sub-01/anat/sub-01_T1w.nii.gz'),
-  f('sub-01/anat/sub-01_T2w.nii.gz'),
-  f('sub-01/func/sub-01_task-rest_run-1_bold.nii.gz'),
-  f('sub-01/func/sub-01_task-nback_run-2_bold.nii.gz'),
-  f('sub-02/anat/sub-02_T1w.nii.gz'),
-  f('sub-02/func/sub-02_task-rest_run-1_bold.nii.gz'),
-  f('sub-02/fmap/sub-02_dir-AP_epi.nii.gz')
-]
-const vals = (groups, key) => groups.find((g) => g.key === key)?.values
+
+
+// Choose data: subjects, sessions and modalities; a ticked modality opens the list of what it holds.
+const group = (groups, key) => groups.find((g) => g.key === key)
 const tick = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, new Set(v)]))
+const study = [
+  f('sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_T1w.nii.gz'),
+  f('sub-01/ses-1/func/sub-01_ses-1_task-rs_bold.nii.gz'),
+  f('sub-01/ses-1/func/sub-01_ses-1_task-rs_sbref.nii.gz'),
+  f('sub-01/ses-1/physio/sub-01_ses-1_recording-ecg_physio.edf', true),
+  f('sub-01/ses-3/func/sub-01_ses-3_task-rs_physio.tsv.gz'),
+  f('sub-02/ses-1/fmap/sub-02_ses-1_acq-cmrr_dir-PA_epi.nii.gz'),
+  f('sub-02/ses-2/physio/sub-02_ses-2_recording-ecg_physio.edf'),
+  f('sub-02/ses-1/func/sub-02_ses-1_task-nback_run-1_bold.nii.gz'),
+  f('sub-02/ses-1/func/sub-02_ses-1_task-nback_run-2_bold.nii.gz'),
+  f('sub-02/ses-1/func/sub-02_ses-1_task-nback_run-10_bold.nii.gz')
+]
+const selected = (selection, files = study) => selectFiles(files, selection, 'get').map((x) => x.path.split('/').at(-1))
 
-test('buildFilterGroups: no selection or empty ticks equals the old output', () => {
-  const old = buildFilterGroups(narrowFiles)
-  assert.deepEqual(buildFilterGroups(narrowFiles, {}), old)
-  assert.deepEqual(buildFilterGroups(narrowFiles, { modality: new Set() }), old)
+test('only subjects, sessions, modalities and run are offered until a modality is ticked', () => {
+  const g = buildFilterGroups(study)
+  assert.deepEqual(keys(g), ['sub', 'ses', 'modality', 'run'])
+  assert.deepEqual(group(g, 'modality').values, ['anat', 'fmap', 'func'])
+  assert.deepEqual(group(g, 'run').values, ['1', '2', '10'])
 })
 
-test('buildFilterGroups: ticking anat removes func-only tasks and runs', () => {
-  const g = buildFilterGroups(narrowFiles, tick({ modality: ['anat'] }))
-  assert.equal(vals(g, 'task'), undefined)
-  assert.equal(vals(g, 'run'), undefined)
-  assert.equal(vals(g, 'dir'), undefined)
-  assert.deepEqual(vals(g, 'suffix'), ['T1w', 'T2w'])
-  assert.deepEqual(vals(g, 'modality'), ['anat', 'fmap', 'func']) // ticks in a group do not narrow that group
+test('a physio folder is listed under func, with every session that has physio', () => {
+  const g = buildFilterGroups(study, tick({ modality: ['func'] }))
+  const kinds = group(g, 'without:func')
+  assert.equal(kinds.title, 'In func')
+  assert.equal(kinds.exclude, true)
+  assert.deepEqual(kinds.labels, ['ecg · physio (physio folder)', 'nback · bold', 'rs · bold', 'rs · physio', 'rs · sbref'])
+  assert.deepEqual(group(g, 'ses').values, ['1', '2', '3'])
+  assert.deepEqual(keys(g), ['sub', 'ses', 'modality', 'without:func', 'run'])
 })
 
-test('buildFilterGroups: a subject never offers types it lacks', () => {
-  const g = buildFilterGroups(narrowFiles, tick({ sub: ['02'] }))
-  assert.ok(!vals(g, 'suffix').includes('T2w'))
-  assert.deepEqual(vals(g, 'suffix'), ['bold', 'epi', 'T1w'])
+test('without any func data, physio stays a modality of its own', () => {
+  const only = [f('sub-01/physio/sub-01_task-rest_physio.tsv.gz'), f('sub-01/survey/sub-01_task-ads_survey.tsv')]
+  assert.deepEqual(group(buildFilterGroups(only), 'modality').values, ['physio', 'survey'])
 })
 
-test('buildFilterGroups: a ticked value stays visible when it matches nothing, and its group is never hidden', () => {
-  const g = buildFilterGroups(narrowFiles, tick({ sub: ['02'], suffix: ['T2w'] }))
-  assert.ok(vals(g, 'suffix').includes('T2w'))
-  assert.deepEqual(vals(g, 'sub'), ['01', '02']) // sub is offered by files that fit suffix T2w only: sub-01, plus the tick
-  const only = buildFilterGroups(narrowFiles, tick({ task: ['rest'], run: ['9'] }))
-  assert.deepEqual(vals(only, 'run'), ['1', '9'])
-})
-
-test('buildFilterGroups: a group left with one value is hidden unless ticked', () => {
-  const g = buildFilterGroups(narrowFiles, tick({ suffix: ['bold'] }))
-  assert.equal(vals(g, 'modality'), undefined) // only func fits
-  assert.deepEqual(vals(g, 'task'), ['nback', 'rest'])
-  const t = buildFilterGroups(narrowFiles, tick({ suffix: ['bold'], modality: ['func'] }))
-  assert.deepEqual(vals(t, 'modality'), ['func'])
-})
-
-test('buildFilterGroups: narrowing handles prototype-named keys', () => {
-  const fs = [
-    f('sub-01/func/sub-01_constructor-a_toString-x_bold.nii'),
-    f('sub-02/func/sub-02_constructor-b_toString-y_bold.nii'),
-    f('sub-03/anat/sub-03_T1w.nii')
+test('PRISM modalities open the same kind of list', () => {
+  const prism = [
+    f('sub-01/survey/sub-01_task-ads_survey.tsv'), f('sub-01/survey/sub-01_task-maia_survey.tsv'),
+    f('sub-01/biometrics/sub-01_task-hgs_biometrics.tsv')
   ]
-  const g = buildFilterGroups(fs, { constructor: new Set(['a']) })
-  assert.deepEqual(vals(g, 'constructor'), ['a', 'b'])
-  assert.equal(vals(g, 'toString'), undefined) // only x fits constructor-a: one value, hidden
-  const t = buildFilterGroups(fs, { toString: new Set(['x']) })
-  assert.deepEqual(vals(t, 'toString'), ['x', 'y'])
-  assert.equal(vals(t, 'sub'), undefined)
+  const g = buildFilterGroups(prism, tick({ modality: ['survey', 'biometrics'] }))
+  assert.deepEqual(group(g, 'without:survey').labels, ['ads · survey', 'maia · survey'])
+  assert.deepEqual(group(g, 'without:biometrics').labels, ['hgs · biometrics'])
+  assert.deepEqual(keys(g), ['modality', 'without:biometrics', 'without:survey'])
 })
 
-test('50000 files with ticked groups still build groups in under 1000 ms', () => {
+test('a ticked modality takes everything in it; unticking a kind leaves just that out', () => {
+  let sel = toggleValue({}, 'modality', 'func', true)
+  assert.equal(selected(sel).length, 7) // 6 missing in func, plus the missing ECG file from the physio folder
+  const ecg = group(buildFilterGroups(study, sel), 'without:func').values[0]
+  sel = toggleValue(sel, 'without:func', ecg, false)
+  assert.ok(!selected(sel).includes('sub-02_ses-2_recording-ecg_physio.edf'))
+  assert.equal(selected(sel).length, 6)
+  assert.equal(selected(toggleValue(sel, 'without:func', ecg, true)).length, 7)
+})
+
+test('None leaves the whole list out, All brings it back, and unticking the modality forgets the unticked kinds', () => {
+  const on = tick({ modality: ['func'] })
+  const values = group(buildFilterGroups(study, on), 'without:func').values
+  const none = setGroup(on, 'without:func', values, false)
+  assert.deepEqual(selected(none), [])
+  assert.equal(group(buildFilterGroups(study, none), 'without:func').values.length, values.length) // still there to tick
+  assert.equal(selected(setGroup(none, 'without:func', values, true)).length, 7)
+  const again = toggleValue(toggleValue(none, 'modality', 'func', false), 'modality', 'func', true)
+  assert.equal(selected(again).length, 7)
+  assert.equal(selected(setGroup(setGroup(none, 'modality', ['func'], false), 'modality', ['func'], true)).length, 7)
+  assert.deepEqual([...setGroup({}, 'sub', ['01', '02'], true).sub], ['01', '02'])
+})
+
+test('Run narrows only files that have a run', () => {
+  const both = selected(tick({ modality: ['func', 'anat'], run: ['2'] }))
+  assert.ok(both.includes('sub-02_ses-1_task-nback_run-2_bold.nii.gz'))
+  assert.ok(!both.includes('sub-02_ses-1_task-nback_run-1_bold.nii.gz'))
+  assert.ok(both.includes('sub-01_ses-1_acq-mprage_T1w.nii.gz'), 'no run, so Run leaves it in')
+  assert.deepEqual(selected(tick({ run: ['2'] })), ['sub-02_ses-1_task-nback_run-2_bold.nii.gz'], 'Run alone takes only that run')
+})
+
+test('each list offers only what fits the other ticks, and a ticked value stays visible', () => {
+  const g = buildFilterGroups(study, tick({ sub: ['01'], modality: ['func'] }))
+  assert.equal(group(g, 'run'), undefined)
+  assert.deepEqual(group(g, 'without:func').labels, ['ecg · physio (physio folder)', 'rs · bold', 'rs · physio', 'rs · sbref'])
+  assert.deepEqual(group(g, 'sub').values, ['01', '02'])
+  const t = buildFilterGroups(study, tick({ sub: ['01'], run: ['9'] }))
+  assert.deepEqual(group(t, 'run').values, ['9'])
+})
+
+test('prototype-named modalities and name parts, and non-ASCII names, work', () => {
+  const odd = [f('sub-ä01/constructor/sub-ä01_toString-ö_bold.nii'), f('sub-ö02/__proto__/sub-ö02_bold.nii')]
+  const sel = toggleValue({}, 'modality', 'constructor', true)
+  assert.deepEqual(group(buildFilterGroups(odd, sel), 'without:constructor').labels, ['ö · bold'])
+  assert.equal(selectFiles(odd, sel, 'get').length, 1)
+  assert.equal(selectFiles(odd, toggleValue({}, 'modality', '__proto__', true), 'get').length, 1)
+  assert.deepEqual(selectFiles(odd, { valueOf: new Set(['a']) }, 'get'), [])
+})
+
+test('50000 files build the lists, with ticks, in under 1000 ms', () => {
   const many = Array.from({ length: 50000 }, (_, i) => f(`sub-${i % 500}/ses-${i % 3}/func/sub-${i % 500}_ses-${i % 3}_task-t${i % 5}_run-${i % 7}_bold.nii.gz`))
-  const sel = tick({ sub: ['1', '2', '3'], ses: ['1'], task: ['t1'], suffix: ['bold'], ext: ['nii.gz'] })
   const t0 = performance.now()
-  const g = buildFilterGroups(many, sel)
+  const g = buildFilterGroups(many, tick({ sub: ['1', '2'], ses: ['1'], modality: ['func'], run: ['1'] }))
   assert.ok(performance.now() - t0 < 1000)
   assert.ok(g.length > 0)
 })

@@ -2453,6 +2453,12 @@ select:disabled {
   padding: 0;
 }
 
+.data-panel fieldset.data-kinds {
+  margin-left: 1.25rem;
+  padding-left: 10px;
+  border-left: 3px solid var(--line, #d0d7de);
+}
+
 .data-panel legend {
   float: left;
   margin-right: 10px;

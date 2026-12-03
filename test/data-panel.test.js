@@ -116,3 +116,23 @@ test('renderDataPanel says so when the ticks fit no file, and only then', () => 
   assert.doesNotMatch(render({ selection: none, summary: empty }), /No file fits/)
   assert.doesNotMatch(render({ selection: none, summary: empty, fitCount: 0, fileCount: 0 }), /No file fits/)
 })
+
+test('the list inside a modality is ticked unless something was unticked, and shows readable names', () => {
+  const g = [{ key: 'without:func', title: 'In func', hint: '', exclude: true, values: ['task-rs_bold', 'x<'], labels: ['rs · bold', '<i>x'] }]
+  const html = renderDataPanel({ groups: g, selection: { modality: new Set(['func']), 'without:func': new Set(['x<']) }, summary: some })
+  assert.match(html, /data-value="task-rs_bold" checked> rs · bold</)
+  assert.match(html, /data-value="x&lt;"> &lt;i&gt;x</)
+  assert.match(html, /<fieldset class="data-kinds"><legend>In func<\/legend>/)
+  assert.match(renderDataPanel({ groups: g, selection: {}, summary: some }), /data-value="x&lt;" checked/)
+})
+
+test('when everything chosen is already here, the panel says so', () => {
+  const html = render({ selection: { sub: new Set(['sub-01']) }, summary: none, fileCount: 3, fitCount: 2 })
+  assert.match(html, /Everything you chose is already on this computer\./)
+  assert.doesNotMatch(html, /Nothing chosen yet/)
+})
+
+test('the list inside a modality is set apart from the other lists', () => {
+  const css = readFileSync(new URL('../src/gui/renderer/styles.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(css, /\.data-panel fieldset\.data-kinds \{[^}]*margin-left[^}]*border-left/)
+})

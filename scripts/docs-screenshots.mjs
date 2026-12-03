@@ -67,6 +67,8 @@ try {
   const { page } = app
   const settle = () => page.waitForTimeout(900) // reveal animations
   const shot = async (name, fullPage = true) => {
+    // From the top: after a scroll, the sticky top line would be drawn across the middle of a full-page picture.
+    await page.evaluate(() => window.scrollTo(0, 0))
     await settle()
     await page.screenshot({ path: out + name + '.png', fullPage })
   }
@@ -209,8 +211,7 @@ try {
   }
   await tick('sub', '01')
   await tick('sub', '02')
-  await tick('suffix', 'T1w')
-  await page.evaluate(() => document.getElementById('data-panel-section').scrollIntoView())
+  await tick('modality', 'anat') // opens the list "In anat", all ticked
   await shot('13-choose-data')
 
   // Delete dialog: only ever opened and cancelled. The name is never typed, so nothing can be deleted.

@@ -11,7 +11,7 @@ import {
   computeDataPanelGating
 } from './button-gating.js'
 import { formatBytes, renderDataPanel } from './data-panel.js'
-import { buildFilterGroups, summarize, toggleValue } from './data-selection.js'
+import { buildFilterGroups, setGroup, summarize, toggleValue } from './data-selection.js'
 import {
   describeActionNote, describeGetAll, canRunReckless, describeRecklessDialog, isDeleteWord, needsRecklessOffer, panelMatchesProject, planGetAll, planPaths,
   runSelectedBatches, runStillCurrent, startSequence
@@ -2703,8 +2703,11 @@ elements.dataPanelSection.addEventListener('toggle', () => {
   if (elements.dataPanelSection.open) void loadDataPanel()
 })
 
-function setGroup(group, values) {
-  state.dataPanel.selection = { ...state.dataPanel.selection, [group]: new Set(values) }
+function setAllInGroup(group, all) {
+  const values = [...elements.dataPanelBody.querySelectorAll('input[data-group]')]
+    .filter((box) => box.getAttribute('data-group') === group)
+    .map((box) => box.getAttribute('data-value'))
+  state.dataPanel.selection = setGroup(state.dataPanel.selection, group, values, all)
   renderDataPanelNow()
 }
 
@@ -2722,12 +2725,9 @@ elements.dataPanelBody.addEventListener('click', (event) => {
   const all = button.getAttribute('data-group-all')
   const none = button.getAttribute('data-group-none')
   if (all != null) {
-    const values = [...elements.dataPanelBody.querySelectorAll('input[data-group]')]
-      .filter((box) => box.getAttribute('data-group') === all)
-      .map((box) => box.getAttribute('data-value'))
-    setGroup(all, values)
+    setAllInGroup(all, true)
   } else if (none != null) {
-    setGroup(none, [])
+    setAllInGroup(none, false)
   } else if (button.id === 'data-panel-download') {
     void runDataPanelAction('get', button)
   } else if (button.id === 'data-panel-free') {

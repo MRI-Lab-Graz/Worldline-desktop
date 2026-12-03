@@ -35,13 +35,18 @@ function renderGroup(group, selected, opened) {
     })
     .join('')
   const open = opened ?? Boolean(group.exclude)
+  const kept = (group.kept ?? []).map((label) => `<p class="data-kept">${esc(label)} · already on your computer</p>`).join('')
+  const state = !group.values.length ? 'already on your computer' : count ? `${count} of ${group.values.length} ticked` : 'none ticked'
+  const buttons = group.values.length
+    ? `<button type="button" data-group-all="${key}">All</button> <button type="button" data-group-none="${key}">None</button>`
+    : ''
   return (
     `<details class="data-group${group.exclude ? ' data-kinds' : ''}" data-fold="${key}"${open ? ' open' : ''}>` +
     `<summary id="data-fold-${key}">${esc(group.title)}${group.hint ? ` (${esc(group.hint)})` : ''} ` +
-    `<span class="data-count">${count ? `${count} of ${group.values.length} ticked` : 'none ticked'}</span></summary>` +
+    `<span class="data-count">${state}</span></summary>` +
     `<fieldset><legend class="sr-only">${esc(group.title)}</legend>` +
-    `<button type="button" data-group-all="${key}">All</button> <button type="button" data-group-none="${key}">None</button>` +
-    `<div>${boxes}</div></fieldset></details>`
+    buttons +
+    `<div>${boxes}${kept}</div></fieldset></details>`
   )
 }
 
@@ -58,7 +63,7 @@ export function renderDataPanel({ groups, selection, summary, fileCount, fitCoun
   return (
     (fileCount === 0
       ? `<p role="status">${esc(EMPTY)}</p>`
-      : groups.filter((g) => g.values.length).map((g) => renderGroup(g, own(selection, g.key), own(open, g.key))).join('')) +
+      : groups.filter((g) => g.values.length || g.kept?.length).map((g) => renderGroup(g, own(selection, g.key), own(open, g.key))).join('')) +
     (noFit ? '<p role="status">No file fits these choices. Untick something to see more.</p>' : '') +
     `<p id="data-panel-summary" aria-live="polite">${esc(summaryText(summary, anyTick && fitCount > 0))}</p>` +
     `<button type="button" id="data-panel-download"${off} title="Copy the chosen files onto this computer so you can open them">Download selected</button> ` +

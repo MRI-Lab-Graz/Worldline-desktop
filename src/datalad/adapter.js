@@ -1379,7 +1379,8 @@ export class DataLadAdapter {
     return datasets
   }
 
-  // Annexed files of the project and its installed subdatasets, with whether the content is on this computer.
+  // Files of the project and its installed subdatasets: annexed ones with whether the content is on this computer, and
+  // ones stored in git itself (kept: true), which are always here.
   // Read-only: only a repo whose annex.uuid is set is asked (`git annex find` would otherwise initialise annex there).
   async listDataFiles(projectPath) {
     const format = '--format=${file}\\t${bytesize}\\n'
@@ -1390,9 +1391,24 @@ export class DataLadAdapter {
     const listOne = async (dataset) => {
       const repo = dataset.path
       const prefix = dataset.relativePath === '.' ? '' : `${dataset.relativePath}/`
+      const git = async (...args) => {
+        const result = await this.runner.run('git', ['-C', repo, ...args])
+        return result.failed ? fail(dataset) : (result.stdout ?? '').split('\0').filter(Boolean)
+      }
+      const keptBesides = async (others) => {
+        const [staged, deleted] = await Promise.all([git('ls-files', '-z', '--stage'), git('ls-files', '-z', '--deleted')])
+        const skip = new Set([...others, ...deleted])
+        // Mode 100…: an ordinary file. Links (annexed files among them) and sub-datasets are left out.
+        const paths = new Set(staged.filter((entry) => entry.startsWith('100')).map((entry) => entry.slice(entry.indexOf('\t') + 1)))
+        return [...paths].filter((path) => !skip.has(path)).map((path) => ({ path: prefix + path, present: true, bytes: null, kept: true }))
+      }
       const uuid = await this.runner.run('git', ['-C', repo, 'config', '--get', 'annex.uuid'])
       if (uuid.failed) {
-        return uuid.exitCode === 1 ? [] : fail(dataset) // exit 1 = key not set = no annex here
+        if (uuid.exitCode !== 1) fail(dataset) // exit 1 = key not set = no annex here
+        // git-annex was never set up here: a pointer file is not the data it stands for.
+        const grep = await this.runner.run('git', ['-C', repo, 'grep', '--cached', '-I', '-z', '-l', '-e', '^/annex/objects/'])
+        if (grep.failed && grep.exitCode !== 1) fail(dataset)
+        return keptBesides((grep.stdout ?? '').split('\0').filter(Boolean))
       }
       const found = await Promise.all([
         this.runner.run('git', ['-C', repo, 'annex', 'find', '--in=here', format]),
@@ -1401,13 +1417,15 @@ export class DataLadAdapter {
       if (found.some((result) => result.failed)) {
         fail(dataset)
       }
-      return found.flatMap((result, index) =>
+      const annexed = found.flatMap((result, index) =>
         (result.stdout ?? '').split(/\r?\n/).filter(Boolean).map((line) => {
           const tab = line.lastIndexOf('\t') // a file name may hold a tab; the size is the last field
           const size = line.slice(tab + 1)
-          return { path: prefix + line.slice(0, tab), present: index === 0, bytes: /^\d+$/.test(size) ? Number(size) : null }
+          return { path: line.slice(0, tab), present: index === 0, bytes: /^\d+$/.test(size) ? Number(size) : null }
         })
       )
+      const kept = await keptBesides(annexed.map((file) => file.path))
+      return [...annexed.map((file) => ({ ...file, path: prefix + file.path })), ...kept]
     }
     // At most 8 repos at a time (Windows spawns are slow); results stay in listDatasets order.
     const results = new Array(datasets.length)

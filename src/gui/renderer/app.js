@@ -11,7 +11,7 @@ import {
   computeDataPanelGating
 } from './button-gating.js'
 import { formatBytes, renderDataPanel } from './data-panel.js'
-import { buildFilterGroups, setGroup, summarize, toggleValue } from './data-selection.js'
+import { buildFilterGroups, listable, selectFiles, setGroup, summarize, toggleValue } from './data-selection.js'
 import {
   describeActionNote, describeGetAll, canRunReckless, describeRecklessDialog, isDeleteWord, needsRecklessOffer, panelMatchesProject, planGetAll, planPaths,
   runSelectedBatches, runStillCurrent, startSequence
@@ -2652,7 +2652,7 @@ function renderDataPanelNow() {
     open: state.dataPanel.open,
     summary: summarize(getFiles.map((p) => byPath.get(p))),
     fileCount: files.length,
-    fitCount: getFiles.length + dropFiles.length
+    fitCount: getFiles.length + dropFiles.length + selectFiles(files, selection, 'kept').length
   })
   document.getElementById('data-panel-download').title =
     `Download ${describeCount(getFiles.map((p) => byPath.get(p)))} to this computer`
@@ -2692,7 +2692,7 @@ async function loadDataPanel({ keepNote = false } = {}) {
   try {
     const files = await api.listDataFiles(projectPath)
     if (state.dataPanel.project !== projectPath) return
-    state.dataPanel.files = files
+    state.dataPanel.files = listable(files)
     if (!keepNote) elements.dataPanelNote.textContent = '' // an empty list is explained by the panel itself
   } catch (error) {
     if (state.dataPanel.project !== projectPath || state.rootProjectPath !== projectPath) return

@@ -22,6 +22,7 @@ function describe(file, hasFunc) {
     ses: own(p.entities, 'ses') ?? p.ses,
     modality: merged ? 'func' : p.modality,
     run: own(p.entities, 'run') ?? null,
+    kept: Boolean(file.kept),
     kind: merged ? `physio/${name}` : name,
     label: merged ? `${label} (physio folder)` : label
   }
@@ -31,6 +32,9 @@ const describeAll = (files) => {
   const hasFunc = files.some((f) => f.path.includes('/func/'))
   return files.map((f) => describe(f, hasFunc))
 }
+
+/** What the panel can show: every large file, and the ones stored in git that sit in a modality folder. */
+export const listable = (files) => files.filter((f) => !f.kept || parseBidsPath(f.path).modality != null)
 
 const ticked = (selection) => Object.entries(selection).filter(([key, set]) => !key.startsWith(WITHOUT) && set && set.size > 0)
 
@@ -45,14 +49,17 @@ function passes(d, key, set, selection, others) {
  * Subjects, Sessions, Modalities, then one list per ticked modality ("In func", exclude: its ticks are what is NOT
  * unticked), then Run. A value is offered only if some file fits the ticks in all other groups; ticked values always
  * stay visible so they can be unticked.
- * @returns {Array<{ key: string, title: string, hint: string, values: string[], labels?: string[], exclude?: boolean }>}
+ * Kinds made only of files stored in git have nothing to tick: they are in the list's `kept` labels.
+ * @returns {Array<{ key: string, title: string, hint: string, values: string[], labels?: string[], exclude?: boolean, kept?: string[] }>}
  */
 export function buildFilterGroups(files, selection = {}) {
   const touched = ticked(selection)
   const chosen = own(selection, 'modality') ?? new Set()
   const seen = { sub: new Set(), ses: new Set(), modality: new Set(), run: new Set() }
   const kinds = new Map([...chosen].map((m) => [m, new Map()]))
-  for (const d of describeAll(files)) {
+  const described = describeAll(files)
+  const downloadable = new Set(described.filter((d) => !d.kept).map((d) => d.modality))
+  for (const d of described) {
     // The one group this file fails (its own ticks never narrow it); failing two means it feeds nothing.
     const missed = []
     for (const [key, set] of touched) if (!passes(d, key, set, selection, touched.length > 1)) missed.push(key)
@@ -61,24 +68,33 @@ export function buildFilterGroups(files, selection = {}) {
     }
     // A modality's own list shows all it holds for the chosen subjects and sessions, ticked or not.
     if (kinds.has(d.modality) && touched.every(([key, set]) => key === 'modality' || key === 'run' || passes(d, key, set, selection, true))) {
-      kinds.get(d.modality).set(d.kind, d.label)
+      kinds.get(d.modality).set(d.kind, { label: d.label, kept: d.kept && kinds.get(d.modality).get(d.kind)?.kept !== false })
     }
   }
   for (const [key, set] of touched) if (Object.hasOwn(seen, key)) for (const v of set) seen[key].add(v)
   const plain = (key, least) => {
     if (seen[key].size < least && !own(selection, key)?.size) return []
-    return [{ key, title: TITLES[key], hint: HINTS[key], values: [...seen[key]].sort(natural.compare) }]
+    const values = [...seen[key]].sort(natural.compare)
+    const group = { key, title: TITLES[key], hint: HINTS[key], values }
+    if (key === 'modality') group.labels = values.map((m) => (downloadable.has(m) ? m : `${m} (already on your computer)`))
+    return [group]
   }
   const lists = [...kinds.keys()].sort(natural.compare).filter((m) => kinds.get(m).size).map((m) => {
-    const entries = [...kinds.get(m)].sort((a, b) => natural.compare(a[1], b[1]))
-    return { key: WITHOUT + m, title: `In ${m}`, hint: '', exclude: true, values: entries.map((e) => e[0]), labels: entries.map((e) => e[1]) }
+    const entries = [...kinds.get(m)].sort((a, b) => natural.compare(a[1].label, b[1].label))
+    const boxes = entries.filter(([, kind]) => !kind.kept)
+    return {
+      key: WITHOUT + m, title: `In ${m}`, hint: '', exclude: true,
+      values: boxes.map(([value]) => value), labels: boxes.map(([, kind]) => kind.label),
+      kept: entries.filter(([, kind]) => kind.kept).map(([, kind]) => kind.label)
+    }
   })
   return [...plain('sub', 2), ...plain('ses', 2), ...plain('modality', 1), ...lists, ...plain('run', 1)]
 }
 
 /**
  * Untouched group (missing or empty Set) = no filter; every group untouched = nothing selected.
- * get keeps files not yet present, drop keeps files that are present.
+ * get keeps files not yet present, drop keeps files that are present, and kept those stored in git: they are never
+ * downloaded or removed.
  */
 export function selectFiles(files, selection, mode) {
   const touched = ticked(selection)
@@ -86,7 +102,7 @@ export function selectFiles(files, selection, mode) {
   const wantPresent = mode === 'drop'
   const described = describeAll(files)
   return files.filter((file, i) => {
-    if (file.present !== wantPresent) return false
+    if (mode === 'kept' ? !file.kept : file.kept || file.present !== wantPresent) return false
     return touched.every(([key, set]) => ['sub', 'ses', 'modality', 'run'].includes(key) && passes(described[i], key, set, selection, touched.length > 1))
   })
 }
@@ -110,7 +126,7 @@ export function withCompanions(selected, all, mode) {
   const eventsDirs = new Set(sel.filter((p) => !p.datasetLevel && named(p)).map(keyOf))
   const out = new Map(selected.map((f) => [f.path, f]))
   for (const file of all) {
-    if (file.present !== wantPresent || out.has(file.path)) continue
+    if (file.kept || file.present !== wantPresent || out.has(file.path)) continue
     const p = parseBidsPath(file.path)
     let take = !p.datasetLevel && named(p) && (sameName.has(keyOf(p) + '\0' + p.suffix) || (p.suffix === 'events' && eventsDirs.has(keyOf(p))))
     if (!take && mode === 'get' && !file.path.includes('/')) {

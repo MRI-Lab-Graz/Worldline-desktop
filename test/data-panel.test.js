@@ -171,3 +171,16 @@ test('the page remembers folding through the redraw that follows every tick', ()
   assert.match(app, /open: state\.dataPanel\.open/)
   assert.match(app, /dataPanelBody\.addEventListener\(\s*'toggle',[\s\S]{0,300}data-fold[\s\S]{0,200}true\s*\)/) // toggle does not bubble
 })
+
+test('what is already here is shown as a plain line with no box, and an only-kept list has no All or None', () => {
+  const g = [{ key: 'without:survey', title: 'In survey', hint: '', exclude: true, values: [], labels: [], kept: ['mood <b>'] }]
+  const html = render({ groups: g })
+  assert.match(html, /<p class="data-kept">mood &lt;b&gt; · already on your computer<\/p>/)
+  assert.doesNotMatch(html, /<input|data-group-all|none ticked/)
+})
+
+test('the panel leaves out what cannot be listed and counts what is already here as fitting', () => {
+  const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8')
+  assert.match(app, /state\.dataPanel\.files = listable\(files\)/)
+  assert.match(app, /fitCount: [^\n]*selectFiles\(files, selection, 'kept'\)\.length/)
+})

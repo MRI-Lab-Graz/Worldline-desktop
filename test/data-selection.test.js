@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildFilterGroups, selectFiles, withCompanions, summarize, batchPaths, toggleValue, setGroup } from '../src/gui/renderer/data-selection.js'
+import { buildFilterGroups, selectFiles, withCompanions, summarize, batchPaths, toggleValue, setGroup, listable } from '../src/gui/renderer/data-selection.js'
 
 const f = (path, present = false) => ({ path, present, bytes: 10 })
 const files = [
@@ -282,4 +282,38 @@ test('50000 files build the lists, with ticks, in under 1000 ms', () => {
   const g = buildFilterGroups(many, tick({ sub: ['1', '2'], ses: ['1'], modality: ['func'], run: ['1'] }))
   assert.ok(performance.now() - t0 < 1000)
   assert.ok(g.length > 0)
+})
+
+// Files stored in git are always on the computer. They are shown, never downloaded and never removed.
+const stored = [
+  { path: 'sub-01/func/sub-01_task-rest_bold.nii.gz', present: false, bytes: 10 },
+  { path: 'sub-01/func/sub-01_task-rest_bold.json', present: true, bytes: null, kept: true },
+  { path: 'sub-01/func/sub-01_task-rest_physio.tsv.gz', present: true, bytes: null, kept: true },
+  { path: 'sub-01/survey/sub-01_task-mood_survey.tsv', present: true, bytes: null, kept: true },
+  { path: 'sub-01/sub-01_scans.tsv', present: true, bytes: null, kept: true },
+  { path: 'README', present: true, bytes: null, kept: true }
+]
+
+test('files stored in git are listed with their modality, as already here and without a box', () => {
+  const groups = buildFilterGroups(listable(stored), { modality: new Set(['func', 'survey']) })
+  const byKey = (key) => groups.find((g) => g.key === key)
+  assert.deepEqual(byKey('modality').values, ['func', 'survey'])
+  assert.deepEqual(byKey('modality').labels, ['func', 'survey (already on your computer)'])
+  assert.deepEqual(byKey('without:func').labels, ['rest · bold'])
+  assert.deepEqual(byKey('without:func').kept, ['rest · physio'])
+  assert.deepEqual(byKey('without:survey').values, [])
+  assert.deepEqual(byKey('without:survey').kept, ['mood · survey'])
+})
+
+test('files outside modality folders that are stored in git are left out of the chooser', () => {
+  assert.deepEqual(listable(stored).map((f) => f.path), stored.slice(0, 4).map((f) => f.path))
+})
+
+test('files stored in git are never downloaded or freed, but they count as fitting the ticks', () => {
+  const selection = { modality: new Set(['func', 'survey']) }
+  assert.deepEqual(selectFiles(stored, selection, 'drop'), [])
+  assert.equal(selectFiles(stored, selection, 'kept').length, 3)
+  const here = { path: 'sub-01/func/sub-01_task-rest_bold.nii.gz', present: true, bytes: 10 }
+  const all = [here, ...stored.slice(1)]
+  assert.deepEqual(withCompanions([here], all, 'drop'), [here])
 })

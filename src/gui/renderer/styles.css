@@ -438,6 +438,10 @@ body {
   background: linear-gradient(180deg, oklch(from rgba(250, 240, 224, 0.75) l var(--view-c, c) var(--view-h, h)), oklch(from rgba(255, 252, 248, 0.97) l var(--view-c, c) var(--view-h, h)));
 }
 
+.save-hero #save-step-message {
+  margin-bottom: 8px; /* the button belongs to the message */
+}
+
 .save-hero .section-head h2 {
   font-size: 1.4rem;
 }
@@ -1302,8 +1306,8 @@ h2 {
   letter-spacing: 0.01em;
   cursor: pointer;
   width: 100%;
-  padding: 1.05rem 1.4rem;
-  margin: 4px 0 14px 0;
+  padding: 0.65rem 1.4rem;
+  margin: 0 0 6px 0;
   color: oklch(from #fffbf4 l var(--view-c, c) var(--view-h, h));
   background: linear-gradient(180deg, oklch(from #c07e0d l var(--view-c, c) var(--view-h, h)), var(--teal));
   box-shadow: 0 10px 26px oklch(from rgba(168, 110, 11, 0.34) l var(--view-c, c) var(--view-h, h));
@@ -2605,8 +2609,8 @@ select:disabled {
   color: var(--muted, inherit);
 }
 
-/* Raw data or analysis: the line at the top, the switch, "Work on this project", the tool navigation and the Save
-   line take a colour, and the top line says it in words (describeView in analysis-view.js). The rest of the page keeps
+/* Raw data or analysis: the line at the top, the switch, "Work on this project", the tool navigation and a warning
+   in the Save area take a colour, and the top line says it in words (describeView in analysis-view.js). The rest of the page keeps
    its colours. Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
    oklch(from <brown> l var(--view-c, c) var(--view-h, h)): unset, they stay as written. Same lightness, so text
    stays as readable. */

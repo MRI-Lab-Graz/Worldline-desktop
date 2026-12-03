@@ -465,11 +465,7 @@
           <div class="section-head">
             <h2 id="project-actions-title">Save</h2>
           </div>
-          <p class="lede-small save-tip">
-            Finished a small step? Check it, then tell future you what you did. This is the action you'll
-            use most, and it works fully offline.
-          </p>
-
+          <p id="save-view" class="save-view" hidden></p>
           <label class="field" hidden>
             <span>Active Project Folder</span>
             <div class="field-row">
@@ -484,10 +480,18 @@
             <span id="message-field-label">What did you do, and why?</span>
             <input id="message" type="text" placeholder="Describe what you changed" />
           </label>
-          <p id="message-nudge" class="hint-inline hint-inline-warning save-tip" hidden></p>
 
+          <button
+            id="save-project"
+            class="button button-save-hero"
+            type="button"
+            title="Save the current state of your files with a message. Works fully offline."
+          >
+            Save this step
+          </button>
           <p id="save-guidance" class="hint-inline">Add a message, or Save will ask you for one.</p>
           <button id="use-suggestion" class="button button-ghost button-inline" type="button" hidden>Use suggestion</button>
+          <p id="message-nudge" class="hint-inline hint-inline-warning save-tip" hidden></p>
 
           <div class="save-grid">
             <section id="save-step-changes" class="status-box" aria-labelledby="changed-files-title">
@@ -524,16 +528,6 @@
               <button id="save-validity-recheck" class="button button-ghost button-inline" type="button">Check again</button>
             </section>
           </div>
-
-          <p id="save-view" class="save-view" hidden></p>
-          <button
-            id="save-project"
-            class="button button-save-hero"
-            type="button"
-            title="Save the current state of your files with a message. Works fully offline."
-          >
-            Save this step
-          </button>
 
           <details id="last-action-details" class="branch-details">
             <summary>Details of last action</summary>

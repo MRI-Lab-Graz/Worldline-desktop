@@ -95,13 +95,13 @@ test('a project without any analysis shows nothing new, and neither does nothing
   }
 })
 
-test('raw data and an analysis are named in words, on the banner and by the Save button', () => {
+test('raw data and an analysis are named in words on the banner, with no second line by the Save button', () => {
   assert.deepEqual(describeView(info()), {
-    show: true, mode: 'raw', banner: 'You are working on raw data', saveLabel: 'This save goes into the raw data.',
+    show: true, mode: 'raw', banner: 'You are working on raw data', saveLabel: '',
     choices: ['analysis/a'], chosen: null, rawGoes: null
   })
   assert.deepEqual(describeView(folder()), {
-    show: true, mode: 'analysis', banner: 'You are working on analysis: analysis/a', saveLabel: 'This save goes into the analysis: analysis/a',
+    show: true, mode: 'analysis', banner: 'You are working on analysis: analysis/a', saveLabel: '',
     choices: ['analysis/a'], chosen: 'analysis/a', rawGoes: 'folder'
   })
   const idea = describeView(info({ current: 'idea', kind: 'other' }))
@@ -143,10 +143,9 @@ test('an analysis folder on no branch says nothing about a branch', () => {
   assert.doesNotMatch(describeView(folder({ kind: 'raw', analyses: [], current: null })).banner, /\(it is on/)
 })
 
-test('banner and Save line hide invisible characters in branch names', () => {
+test('the banner hides invisible characters in branch names', () => {
   const view = describeView(folder({ current: 'analysis/\u202egpj', analyses: ['analysis/\u202egpj'] }))
   assert.equal(view.banner, 'You are working on analysis: analysis/gpj')
-  assert.equal(view.saveLabel, 'This save goes into the analysis: analysis/gpj')
 })
 
 test('BIDS and PRISM projects get derivatives proposed, others analysis/', () => {

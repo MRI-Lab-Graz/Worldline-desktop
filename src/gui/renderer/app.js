@@ -1780,7 +1780,8 @@ function drawView() {
     delete document.body.dataset.view
     elements.viewAnalysis.open = false
   }
-  elements.viewBanner.hidden = elements.viewSwitch.hidden = elements.saveView.hidden = !view.show
+  elements.viewBanner.hidden = elements.viewSwitch.hidden = !view.show
+  elements.saveView.hidden = !view.show || !view.saveLabel // only a warning: the line at the top names the side
   elements.viewOffer.hidden = !view.offer
   elements.viewBanner.textContent = view.banner
   elements.saveView.textContent = view.saveLabel
@@ -1814,7 +1815,7 @@ function setSwitching(switching) {
 // Colour and words change with the click, before the other folder is there. Nothing is saved or sent meanwhile.
 async function showingOpening(mode, what, chosen, task) {
   const before = state.pendingView
-  state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: 'Wait until the folder is open.', rawGoes: null }
+  state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: '', rawGoes: null }
   drawView()
   updateSaveButtonState()
   try {

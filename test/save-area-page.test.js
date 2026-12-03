@@ -10,9 +10,11 @@ const panel = /<section id="save-checkpoint-panel"[\s\S]*?<details id="last-acti
 const at = (text) => panel.indexOf(text)
 const fn = (name) => app.slice(app.indexOf(name), app.indexOf(name) + 2600)
 
-test('Save is message first, then changes and check side by side, then the button', () => {
+test('Save is the message with the button directly under it, then changes and check side by side', () => {
   assert.ok(panel.length > 0)
-  const order = ['id="save-step-message"', 'class="save-grid"', 'id="save-step-changes"', 'id="save-step-valid"', 'id="save-project"']
+  const order = ['id="save-step-message"', 'id="save-project"', 'class="save-grid"', 'id="save-step-changes"', 'id="save-step-valid"']
+  assert.match(panel, /<input id="message"[^>]*>\s*<\/label>\s*<button\s+id="save-project"/) // nothing between them
+  assert.doesNotMatch(panel, /Finished a small step/)
   for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) >= 0 && at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`)
   assert.match(panel, /What did you do, and why\?/)
   assert.match(panel, /id="save-step-valid"[^>]*hidden/) // only BIDS/PRISM projects have a validity step
@@ -20,7 +22,7 @@ test('Save is message first, then changes and check side by side, then the butto
 })
 
 test('the validity step has its text, the list of problems and a Check again button', () => {
-  for (const id of ['save-validity-text', 'save-validity-problems', 'save-validity-recheck']) assert.ok(at(`id="${id}"`) > at('id="save-step-valid"') && at(`id="${id}"`) < at('id="save-project"'), id)
+  for (const id of ['save-validity-text', 'save-validity-problems', 'save-validity-recheck']) assert.ok(at(`id="${id}"`) > at('id="save-step-valid"'), id)
   assert.match(html, /id="save-validity-recheck"[^>]*type="button"/)
 })
 
@@ -51,7 +53,7 @@ test('the validity step shows the check result with textContent, is marked old w
   assert.match(result, /describeSaveValidity\(\{ check: state\.rootProjectCheck, stale \}\)/)
   assert.match(result, /changeSignature\(snapshot\.files\)/)
   assert.doesNotMatch(fn('function renderSaveValidity'), /innerHTML/)
-  assert.match(app, /saveValidityRecheck\.addEventListener\('click', \(\) => void refreshValidity\(state\.rootProjectPath\)\)/)
+  assert.match(app, /saveValidityRecheck\.addEventListener\('click', \(\) => void refreshValidity\(state\.rootProjectPath, \{ fresh: true \}\)\)/)
   assert.match(app, /rootProjectCheckedSignature = state\.workingTreeSnapshot/) // remembered when the check finishes
 })
 

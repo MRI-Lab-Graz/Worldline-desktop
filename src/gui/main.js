@@ -29,6 +29,7 @@ import { parseVersion, repairEnvDir } from '../datalad/validator-update.js'
 import { skipNotice } from '../datalad/tool-notices.js'
 import { listSshFolders, runSsh } from './ssh-browse.js'
 import { createAnalysisActions } from './analysis-actions.js'
+import { createCheckCache } from './check-cache.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -488,8 +489,10 @@ handle('prism:inspect', async (_event, projectPath) => {
 })
 
 // Display only (the "valid / not valid" badge): the Save gate never relies on it. The page names a folder and a run id.
-const checkCache = new Map() // the last badge answer per folder: switching back to an unchanged folder is instant
-handle('prism:check', async (event, projectPath, runId) => {
+// The last badge answer per folder, kept across starts: reopening an unchanged folder is instant.
+let checks = null
+const checkCache = () => (checks ??= createCheckCache(join(app.getPath('userData'), 'data-checks.json')))
+handle('prism:check', async (event, projectPath, runId, fresh) => {
   requireAuthorizedRoot(projectPath)
   return runWithHandle(event, runId, (runOptions) =>
     validatorUse.track(() =>
@@ -499,7 +502,8 @@ handle('prism:check', async (event, projectPath, runId) => {
         validatorBin: envBin(managedEnvDir(), 'prism-validator'),
         checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
         signal: runOptions.signal,
-        cache: checkCache
+        cache: checkCache(),
+        fresh: fresh === true
       })
     )
   )

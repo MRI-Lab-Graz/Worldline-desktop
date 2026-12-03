@@ -4896,7 +4896,7 @@ async function refreshPrismInspect(projectPath) {
 // The "valid / not valid" badges. Display only: Save runs its own check. Runs on open and after each Save; a newer
 // run cancels the one before, and an answer for another project (or an older run) is dropped.
 let validityRunId = null
-async function refreshValidity(projectPath) {
+async function refreshValidity(projectPath, { fresh = false } = {}) {
   if (!projectPath || projectPath !== state.rootProjectPath) return
   if (validityRunId) api.cancelCommand(validityRunId).catch(() => {})
   const runId = `prism-check-${Date.now()}`
@@ -4905,7 +4905,7 @@ async function refreshValidity(projectPath) {
   renderValidity()
   let check
   try {
-    check = await api.checkPrism(projectPath, runId)
+    check = await api.checkPrism(projectPath, runId, fresh)
   } catch {
     check = { verdict: 'unchecked', reason: 'failed' }
   }
@@ -4980,7 +4980,7 @@ for (const badge of [elements.currentProjectBidsBadge, elements.currentProjectPr
     elements.saveValidityRecheck.focus()
   })
 }
-elements.saveValidityRecheck.addEventListener('click', () => void refreshValidity(state.rootProjectPath))
+elements.saveValidityRecheck.addEventListener('click', () => void refreshValidity(state.rootProjectPath, { fresh: true }))
 
 function applyDatasetGatedButtons(classification) {
   state.currentProjectClassification = classification

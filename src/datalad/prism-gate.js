@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -5,6 +6,8 @@ export const PRISM_MARKER = 'project.json'
 const BIDS_MARKER = 'dataset_description.json'
 const MAX_LISTED_ERRORS = 10
 const DEFAULT_TIMEOUT_MS = 300000
+// A kept badge answer is asked again after this: git does not show everything (ignored files, data fetched or dropped).
+const KEPT_FOR_MS = 7 * 24 * 60 * 60 * 1000
 
 // lstat, not access: an annexed marker file whose content isn't fetched is a dangling symlink,
 // and the project is still a PRISM/BIDS project (the validator then fails closed on the missing file).
@@ -140,11 +143,12 @@ export async function inspectProject({ runner, projectPath, checkValidator }) {
   return { kind: prism ? 'prism' : 'bids', validatorReady, introducesPrism }
 }
 
-// What the folder looks like right now: the last save, every changed file's size and time, and the validator's own
-// time (a new validator may judge differently). null when git cannot say: then nothing is skipped.
+// What the folder looks like right now: the last save, every changed file's size and time, the validator's own time
+// (a new validator may judge differently) and how it is called. null when that cannot be told: git cannot say, or a
+// changed entry is a folder (a nested dataset), whose own time says nothing about the files in it.
 // ponytail: files git ignores are not looked at. The badge is display only and Save checks again itself.
-async function fingerprint({ runner, projectPath, validatorBin }) {
-  const git = (...args) => runner.run('git', ['-C', projectPath, ...args])
+async function fingerprint({ runner, projectPath, validatorBin, args }) {
+  const git = (...rest) => runner.run('git', ['-C', projectPath, ...rest])
   const [head, status] = await Promise.all([
     git('rev-parse', 'HEAD'),
     git('status', '--porcelain=v1', '-z', '--untracked-files=all')
@@ -152,29 +156,32 @@ async function fingerprint({ runner, projectPath, validatorBin }) {
   if (head.failed || status.failed) return null
   const files = status.stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3))
   const times = await Promise.all([validatorBin, ...files.map((file) => join(projectPath, file))].map((file) =>
-    stat(file).then((info) => `${info.size}:${info.mtimeMs}`, () => 'gone')))
-  return [head.stdout.trim(), status.stdout, ...times].join('\n')
+    stat(file).then((info) => (info.isDirectory() ? null : `${info.size}:${info.mtimeMs}`), () => 'gone')))
+  if (times.includes(null)) return null
+  return createHash('sha256').update([head.stdout.trim(), status.stdout, ...args, ...times].join('\n')).digest('hex')
 }
 
 // The same validator run as the Save check, for the "valid / not valid" badge. Display only: Save runs its own check and
 // never trusts this. Never throws and never says "valid" unless the validator did.
-// cache (a Map, optional): a folder that is exactly as when it was last judged valid or invalid is not validated again.
-export async function checkProject({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
+// cache (get/set per folder, optional): a folder that is exactly as when it was last judged valid or invalid is not
+// validated again. fresh: the person asked to check again.
+export async function checkProject({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache, fresh = false, now: clock = Date.now }) {
   const prism = await isPrismProject(projectPath)
   if (!prism && !(await isBidsProject(projectPath))) return { kind: null, verdict: 'none' }
   const kind = prism ? 'prism' : 'bids'
   try {
     if (!(await checkValidator())) return { kind, verdict: 'unchecked', reason: 'validator-missing' }
-    const now = cache ? await fingerprint({ runner, projectPath, validatorBin }).catch(() => null) : null
+    const args = validatorArgs(projectPath, prism)
+    const now = cache ? await fingerprint({ runner, projectPath, validatorBin, args }).catch(() => null) : null
     const kept = cache?.get(projectPath)
-    if (now && kept?.now === now) return kept.result
-    const run = await runner.run(validatorBin, validatorArgs(projectPath, prism), { signal, onOutput, timeoutMs })
+    if (!fresh && now && kept?.now === now && clock() - (kept.at ?? 0) < KEPT_FOR_MS) return kept.result
+    const run = await runner.run(validatorBin, args, { signal, onOutput, timeoutMs })
     if (run.cancelled) return { kind, verdict: 'unchecked', reason: 'cancelled' }
     const report = interpretReport(run.stdout)
     let result = { kind, verdict: 'unchecked', reason: 'unreadable' }
     if (report.verdict === 'valid') result = { kind, verdict: 'valid' }
     if (report.verdict === 'invalid') result = { kind, verdict: 'invalid', errorCount: report.errorCount, errors: report.errors }
-    if (now && result.verdict !== 'unchecked') cache.set(projectPath, { now, result })
+    if (now && result.verdict !== 'unchecked') cache.set(projectPath, { now, result, at: clock() })
     return result
   } catch {
     return { kind, verdict: 'unchecked', reason: 'failed' }

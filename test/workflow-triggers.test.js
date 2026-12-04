@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 const read = (name) =>
   readFile(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8')
 
-const perCommit = ['smoke-cross-platform', 'test-coverage', 'security-checks']
+const perCommit = ['smoke-cross-platform', 'security-checks']
 
 for (const name of perCommit) {
   test(`${name}: pushes only on main, still runs on PRs, and cancels superseded runs`, async () => {
@@ -16,6 +16,13 @@ for (const name of perCommit) {
     assert.match(workflow, /concurrency:\s*\n\s*group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\s*\n\s*cancel-in-progress: true/)
   })
 }
+
+// The coverage run repeats the tests the pull request already runs, and takes a quarter of an hour: it follows the merge.
+test('coverage runs after the merge, not while a pull request waits', async () => {
+  const workflow = await read('test-coverage')
+  assert.match(workflow, /push:\s*\n\s*branches:\s*\n\s*- main\b/)
+  assert.doesNotMatch(workflow, /pull_request/)
+})
 
 test('smoke skips docs-only commits', async () => {
   const workflow = await read('smoke-cross-platform')

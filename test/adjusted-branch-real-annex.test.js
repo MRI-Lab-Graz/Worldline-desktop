@@ -1,7 +1,7 @@
 // Real git, git-annex and DataLad. On Windows git-annex keeps every dataset on an adjusted branch
 // ("adjusted/master(unlocked)"): the clone has no upstream there, and each nested dataset sits one git-annex commit
 // above the version the project records. `git annex adjust` makes the same situation on any platform.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'

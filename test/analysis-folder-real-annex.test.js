@@ -1,5 +1,5 @@
 // Each analysis opens in a folder of its own, made from the raw data folder. Real DataLad, bare "server" repositories.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, mkdtemp, readFile, readdir, readlink, rename, symlink, writeFile } from 'node:fs/promises'

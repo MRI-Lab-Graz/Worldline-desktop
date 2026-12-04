@@ -1,6 +1,6 @@
 // Real git, git-annex and DataLad: a subject folder nested into a project that was cloned from a read-only
 // source must still be able to download its files from that source (an rsync remote stands in for OpenNeuro's S3).
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises'

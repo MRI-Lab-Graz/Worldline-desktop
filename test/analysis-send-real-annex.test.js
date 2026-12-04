@@ -1,6 +1,6 @@
 // Send from an analysis, and Run & record: whatever slipped past the earlier checks must not leave this computer into
 // the raw data. Real DataLad against bare "server" repositories.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'

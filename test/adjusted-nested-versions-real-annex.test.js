@@ -1,7 +1,7 @@
 // Windows keeps datasets on git-annex's adjusted branches. git-annex copies a commit made there down to the branch
 // underneath, but drops the new version of a nested dataset that sits below a subfolder (derivatives/fs): that branch,
 // the one that is sent and cloned, would stay on the old results.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync, mkdtempSync } from 'node:fs'

@@ -1,7 +1,7 @@
 // Real git, git-annex and DataLad: the "merge a local PRISM dataset into a cloned, nested BIDS project" workflow.
 // Clone (nested subjects come along), copy the PRISM files over the project folder, Save once: every subject
 // records its own new files and the project records the new subject commits, with nothing left changed.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'

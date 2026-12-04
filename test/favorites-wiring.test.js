@@ -6,9 +6,9 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\
 const html = read('../src/gui/renderer/index.html')
 const app = read('../src/gui/renderer/app.js')
 
-test('Setup has the Connection Favorites section and Create project has the Favorite chooser', () => {
+test('Setup has the Connection Favorites section and Create project has a row of saved servers under each source type', () => {
   assert.match(html, />Connection favorites<\/h4>/)
-  for (const id of ['favorites-list', 'favorites-name', 'favorites-address', 'favorites-add', 'favorites-note', 'create-favorite']) {
+  for (const id of ['favorites-list', 'favorites-name', 'favorites-address', 'favorites-add', 'favorites-note', 'url-favorites', 'network-favorites']) {
     assert.match(html, new RegExp(`id="${id}"`), id)
   }
 })
@@ -23,14 +23,14 @@ test('the page loads favorites through cleanFavorites, guarded storage, and show
   assert.doesNotMatch(body, /innerHTML/)
 })
 
-test('choosing a favorite switches to the matching source type and only fills the field', () => {
-  const at = app.indexOf("elements.createFavorite.addEventListener('change'")
+test('clicking a saved server only fills the field of its source type', () => {
+  const at = app.indexOf('function favoriteIcon')
   assert.ok(at !== -1)
-  const body = app.slice(at, app.indexOf('\n})\n', at))
-  assert.match(body, /favoriteTarget\(/)
-  assert.match(body, /updateGetRemoteMode\(\)/)
+  const body = app.slice(at, app.indexOf('\n}\n', at))
+  assert.match(body, /textContent/)
   assert.match(body, /dispatchEvent\(new Event\('input'/)
-  assert.doesNotMatch(body, /runCommand|createProject\(/)
+  assert.doesNotMatch(body, /innerHTML|runCommand|createProject\(|sshBrowse/)
+  assert.match(app, /favoriteTarget\(/)
 })
 
 test('the Add-favorite row gives the name a narrow column, the address the wide one, and Add its own', () => {

@@ -25,7 +25,8 @@ concurrency:
 
 jobs:
   # Which parts to run. The real git-annex tests take most of the time on Windows: a pull request runs them only when
-  # src/datalad, those tests, their helpers, the dependencies or this workflow changed. Pushes to main and the nightly run all.
+  # src/datalad, those tests, their helpers, the dependencies (package-lock.json) or this workflow changed. Pushes to
+  # main and the nightly run all.
   changes:
     name: Choose what to run
     runs-on: ubuntu-latest
@@ -42,9 +43,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          fast='"unit-1","unit-2","e2e"'
-          annex='"annex-1","annex-2","annex-3","annex-4"'
-          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE" HEAD | grep -Eq '^(src/datalad/|test/.*real-annex|test/helpers|package(-lock)?\.json$|\.github/workflows/smoke)'; then
+          fast='"unit-1","unit-2","e2e-1","e2e-2","e2e-3"'
+          annex='"annex-1","annex-2","annex-3","annex-4","annex-5","annex-6","annex-7","annex-8"'
+          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE" HEAD | grep -Eq '^(src/datalad/|test/.*real-annex|test/helpers|package-lock\.json$|\.github/workflows/smoke)'; then
             echo "parts=[$fast,$annex]" >> "$GITHUB_OUTPUT"
           else
             echo "parts=[$fast]" >> "$GITHUB_OUTPUT"
@@ -106,19 +107,23 @@ jobs:
           PART: ${{ matrix.part }}
         run: node --test --test-shard="${PART#unit-}/2" $(ls test/*.test.js | grep -v real-annex)
 
+      # Every file in every job; each job takes its share of the tests inside them (test/helpers-annex-part.js).
       - name: Run real git-annex tests
         if: startsWith(matrix.part, 'annex-')
         shell: bash
         env:
           PART: ${{ matrix.part }}
-        run: node --test --test-shard="${PART#annex-}/4" $(ls test/*.test.js | grep real-annex)
+        run: ANNEX_PART="${PART#annex-}/8" node --test $(ls test/*.test.js | grep real-annex)
 
       - name: Run UI e2e tests (real Electron window)
-        if: matrix.part == 'e2e'
-        run: npm run test:e2e
+        if: startsWith(matrix.part, 'e2e-')
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: node --test --test-concurrency=1 --test-shard="${PART#e2e-}/3" e2e/*.e2e.mjs
 
       - name: Run packaging smoke build (unpacked)
-        if: matrix.part == 'e2e' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e-1' && github.event_name != 'pull_request'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run package:dir
@@ -126,13 +131,13 @@ jobs:
       # Launches the unpacked app built above (real asar, real main process)
       # and drives it over CDP, so packaging-only breakage fails CI.
       - name: Run packaged app smoke test (Windows)
-        if: matrix.part == 'e2e' && runner.os == 'Windows' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e-1' && runner.os == 'Windows' && github.event_name != 'pull_request'
         env:
           DLAD_APP_EXECUTABLE: dist/win-unpacked/Worldline Desktop.exe
         run: node --test e2e/packaged.e2e.mjs
 
       - name: Run packaged app smoke test (macOS)
-        if: matrix.part == 'e2e' && runner.os == 'macOS' && github.event_name != 'pull_request'
+        if: matrix.part == 'e2e-1' && runner.os == 'macOS' && github.event_name != 'pull_request'
         env:
           DLAD_APP_EXECUTABLE: dist/mac-arm64/Worldline Desktop.app/Contents/MacOS/Worldline Desktop
         run: node --test e2e/packaged.e2e.mjs

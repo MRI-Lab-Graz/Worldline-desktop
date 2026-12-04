@@ -102,7 +102,7 @@ Each control below has a test; the file names are where to verify it.
 **Build and release** (`.github/workflows/`)
 - Every action is pinned to a commit SHA; workflows default to a read-only token; the gitleaks download is checksum-verified (`test/workflow-security.test.js`).
 - Releases are **unsigned** and will stay so for now; the release notes say so and say how to install. The install scripts are the way in: a file fetched with `curl` (macOS) or PowerShell (Windows) carries no download mark, so Gatekeeper and SmartScreen do not prompt, and the app's integrity rests on the SHA-256 written into the script. Every release also publishes `SHA256SUMS.txt` and a build provenance attestation that ties each file to the commit and workflow that built it. Verify a download with `sha256sum -c SHA256SUMS.txt --ignore-missing` and `gh attestation verify <file> --repo <owner/repo>`. There are no `.dmg`, installer or portable `.exe` downloads: nothing runs elevated at install time.
-- Checks on pushes to `main` and pull requests: unit and e2e tests with a coverage gate, gitleaks, and `npm audit` (`tests/npm-audit.sh`).
+- Checks on pushes to `main` and pull requests: unit and e2e tests, gitleaks, and `npm audit` (`tests/npm-audit.sh`). The coverage gate runs on pushes to `main`, after the merge.
 
 **Recommended for institutional deployment**
 - Pre-trust shared lab locations with the system-level `policy.json` (see Administrator policy above).

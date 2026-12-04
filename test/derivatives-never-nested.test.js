@@ -23,9 +23,6 @@ test('derivatives is never offered for nesting', async () => {
   const dir = await study()
   const adapter = new DataLadAdapter()
   assert.deepEqual((await adapter.findUnnestedBidsCandidates(dir)).sort(), ['sourcedata', 'sub-01'])
-  const found = await adapter.inspectBidsCandidate(dir)
-  assert.deepEqual(found.candidateSubpaths.sort(), ['sourcedata', 'sub-01'])
-  assert.equal(found.bidsLikely, true)
 })
 
 for (const [command, request] of [

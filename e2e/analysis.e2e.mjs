@@ -358,6 +358,7 @@ test('Save stops when the branch changed outside the app since the window was dr
   await app.openProject(project)
   await shows('raw')
   await readyToSave('late.tsv')
+  await app.page.waitForTimeout(2000) // the watcher's redraw for late.tsv must not see the switch below before the click
   git(project, 'checkout', '-q', '-b', 'behind-the-back') // same files: nothing tells the app
   await click('#save-project')
   await until(() => /Nothing was done/.test(document.getElementById('command-output').textContent))

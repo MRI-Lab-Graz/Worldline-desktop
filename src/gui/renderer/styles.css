@@ -2585,6 +2585,32 @@ select:disabled {
   text-align: left;
 }
 
+/* Saved servers in Create Project: one tile each; long names wrap inside the tile. */
+.server-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.server-icons[hidden] {
+  display: none;
+}
+
+.server-icons .server-icon {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 96px;
+  max-width: 180px;
+  overflow-wrap: anywhere;
+}
+
+.server-symbol {
+  font-size: 1.6rem;
+}
+
 .favorites-form {
   grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) auto;
 }

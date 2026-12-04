@@ -207,14 +207,23 @@ test('Save, Run & record and Send look again right before they act', () => {
     ["elements.publishProjectButton.addEventListener('click'", 'api.prepareSubjectRemotes']
   ]) {
     const body = functionBody(start)
-    const guard = body.indexOf('await viewStillHolds(projectPath)')
+    const guard = body.indexOf('await viewStillHolds(projectPath')
     assert.ok(guard !== -1 && guard < body.indexOf(command), `${start} does not look again first`)
   }
   // Save: after the scan (its own errors are said first), before anything is committed.
   const save = functionBody("elements.saveProjectButton.addEventListener('click'")
-  const guard = save.indexOf('await viewStillHolds(projectPath)')
+  const guard = save.indexOf('await viewStillHolds(projectPath')
   assert.ok(save.indexOf('await refreshWorkingTreeStatus(') < guard && guard < save.indexOf("'nestSubdatasets'"))
   assert.match(app, /state\.watchRefreshPending = false\s*void recheckView\(\)/)
+})
+
+test('the look right before acting compares with what the window showed at the click, not at the end of a scan', () => {
+  assert.match(app, /async function viewStillHolds\(projectPath, drawn = state\.viewInfo\)/)
+  assert.match(functionBody('async function viewStillHolds'), /claim\(info \?\? \{ failed: true \}\) === claim\(drawn\)/)
+  const save = functionBody("elements.saveProjectButton.addEventListener('click'")
+  const taken = save.indexOf('const drawn = state.viewInfo')
+  assert.ok(taken !== -1 && taken < save.indexOf('await '), 'Save takes it before it waits for anything')
+  assert.match(save, /await viewStillHolds\(projectPath, drawn\)/)
 })
 
 test('Raw data is shown as current only when clicking it changes nothing', () => {

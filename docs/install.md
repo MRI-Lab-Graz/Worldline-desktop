@@ -190,6 +190,7 @@ must already work (try `ssh your-server` in a terminal first). On Windows, if yo
 passphrase, the "OpenSSH Authentication Agent" service must be running.
 
 To avoid typing the address every time, name it once in **Setup → You → Connection favorites**. In
-Create Project you then pick it from the **Favorite** list.
+Create Project it then appears as an icon above the address field (servers and folders under
+**Network Folder**, web addresses under **Remote URL**). Click it to fill in the address.
 
 ![Setup, Connection Favorites: a named server address](_static/screenshots/14-connection-favorites.png)

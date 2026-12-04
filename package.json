@@ -88,7 +88,7 @@
       ],
       "artifactName": "Worldline-Desktop-${version}.AppImage",
       "category": "Science",
-      "icon": "src/gui/assets/icons/worldline_desktop.png"
+      "icon": "src/gui/assets/icons/worldline_desktop_512.png"
     },
     "npmRebuild": false
   },

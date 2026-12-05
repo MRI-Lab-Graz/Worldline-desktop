@@ -54,8 +54,9 @@ test('inspectBidsCandidate says what kind of study a folder is, and whether it a
   const plain = { study: 'plain', subjects: 0, isRepository: false, isDirectory: true }
   assert.deepEqual(await kind('ordinary', 'code/x.py', 'participants.tsv'), plain) // not BIDS for a code folder alone
   assert.deepEqual(await kind('marker', 'dataset_description.json'), { ...plain, study: 'bids' })
-  assert.deepEqual(await kind('subjects', 'sub-01/a', 'sub-02/a'), { ...plain, study: 'bids', subjects: 2 })
-  assert.deepEqual(await kind('prism', 'project.json', 'sub-01/a'), { ...plain, study: 'prism', subjects: 1 })
+  assert.deepEqual(await kind('subjects', 'sub-01/a', 'sub-02/a'), { ...plain, subjects: 2 }) // subject folders alone: ask
+  assert.deepEqual(await kind('lone', 'project.json', 'sub-01/a'), { ...plain, subjects: 1 })
+  assert.deepEqual(await kind('prism', 'dataset_description.json', 'project.json'), { ...plain, study: 'prism' })
   assert.equal((await kind('git', '.git/HEAD')).isRepository, true)
   assert.equal((await kind('lad', '.datalad/config')).isRepository, true)
   await file(base, 'a-file')

@@ -46,7 +46,7 @@ const runnerFor = (state) => ({
 })
 async function study() {
   const dir = await temp()
-  await writeFile(join(dir, 'dataset_description.json'), '{}')
+  await writeFile(join(dir, 'dataset_description.json'), '{"BIDSVersion":"1.9.0"}')
   return dir
 }
 const check = (runner, projectPath, extra) => checkProject({ runner, projectPath, validatorBin: '/env/bin/prism-validator', checkValidator: async () => true, ...extra })

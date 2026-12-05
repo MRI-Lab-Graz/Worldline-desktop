@@ -1,6 +1,20 @@
 # Changelog
 
-Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0.
+Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0.
+
+## 0.8.0
+
+Easier to find your way: choosing data, Sync, Setup and Run & record.
+
+- **Choose data starts with the kind of data.** Each modality unfolds where it is listed and shows what it holds. Lists start folded, their headings say how much there is and how much is ticked, and files that are already on your computer are shown too.
+- **Sync asks the server what is new when you open it**, and turns green only after a check that worked with nothing waiting, unsent or unsaved. The tab is more compact.
+- **Create Project offers a new project, an existing study folder, or a copy.** Using a study folder saves none of its files. Saved server addresses appear as icons.
+- **Run & record has its own tile** in the tools on the left, with the form right there instead of a popup behind a button in History.
+- **Setup is four groups you can fold**, and a group that needs something opens by itself.
+- **A tidier project page:** "Work on this project" sits on top, the Save area is compact, the raw data/analysis colour stays on the navigation, and the command log is at the bottom.
+- **Save and Send are faster** on projects with many nested folders, and the data check badge is remembered after a restart.
+- **Fixed:** a branch switched outside the app while Save was looking for changes no longer receives that save.
+- **Fixed:** the Windows installer installs DataLad 1.8.0, as the macOS one does. Linux shows the app icon on Fedora.
 
 ## 0.7.0
 

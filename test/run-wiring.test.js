@@ -29,43 +29,58 @@ test('capabilities tell the page whether Run & record is available', () => {
   assert.match(preload, /getCapabilities: \(\) => ipcRenderer\.invoke\('app:capabilities'\)/)
 })
 
-test('the History panel has a Run & record button and a modal form', () => {
-  const history = html.slice(html.indexOf('id="time-machine-zone"'))
-  assert.match(history, /id="open-run"[^>]*>Run &amp; record…</)
-  const form = html.slice(html.indexOf('id="run-overlay"'))
-  assert.match(form, /id="run-form"[^>]*role="dialog"[^>]*aria-modal="true"/)
-  for (const id of ['run-command', 'run-inputs', 'run-outputs', 'run-message', 'run-hint', 'run-submit', 'run-cancel']) {
-    assert.match(form, new RegExp(`id="${id}"`), id)
-  }
-  assert.match(html, /id="run-overlay"[^>]*hidden/)
+test('Run & record has its own tool tile after History, hidden until the app says running is allowed', () => {
+  const nav = html.slice(html.indexOf('aria-label="Project tools"'), html.indexOf('class="tools-panels"'))
+  const order = [...nav.matchAll(/data-nav-target="([^"]+)"/g)].map((match) => match[1])
+  assert.deepEqual(order, ['files-panel', 'sync-data-section', 'time-machine-zone', 'run-record-section', 'project-health-panel', 'project-setup-zone'])
+  assert.match(nav, /id="project-nav-tile-run"[^>]*aria-controls="run-record-section"[^>]*\bhidden\b/)
+  assert.match(app, /api\.getCapabilities\(\)\.then\(\(capabilities\) => \{\s*elements\.projectNavTileRun\.hidden = !capabilities\.run/)
 })
 
-test('submitting runs through the shared workflow with the parsed fields, then refreshes History', () => {
-  const body = fnBody("elements.runForm.addEventListener('submit'")
+test('the form sits in its own panel: no popup, and nothing about running left in History', () => {
+  const panel = html.slice(html.indexOf('id="run-record-section"'))
+  const form = panel.slice(0, panel.indexOf('</section>'))
+  assert.match(html, /id="run-record-section"[^>]*role="tabpanel"[^>]*hidden/)
+  for (const id of ['run-form', 'run-command', 'run-inputs', 'run-outputs', 'run-message', 'run-hint', 'run-submit']) {
+    assert.match(form, new RegExp(`id="${id}"`), id)
+  }
+  assert.doesNotMatch(html, /id="(open-run|run-overlay|run-cancel)"/)
+  assert.doesNotMatch(app, /runOverlay|openRunButton|runFocus/)
+})
+
+const submit = () => fnBody("elements.runForm.addEventListener('submit'")
+
+test('submitting runs through the shared workflow with the parsed fields, then empties the form and refreshes History', () => {
+  const body = submit()
   assert.match(body, /runWorkflowCommand\(\s*'run',/)
   assert.match(body, /inputs: linesOf\(elements\.runInputs\.value\)/)
   assert.match(body, /outputs: linesOf\(elements\.runOutputs\.value\)/)
-  assert.match(body, /refreshTimeMachineHistory\(projectPath\)/)
-  assert.match(body, /closeRunDialog\(\)/)
+  assert.match(body, /if \(result\?\.ok\) \{\s*resetRunForm\(\)\s*await refreshTimeMachineHistory\(projectPath\)/)
+  assert.equal(body.split('resetRunForm()').length, 2, 'a failed, declined or blocked run keeps what was typed')
 })
 
-test('the form keeps Run disabled for an empty form or unsaved changes, and Escape closes it', () => {
-  assert.match(fnBody('function updateRunGating'), /computeRunGating\(\{[\s\S]*clean: state\.workingTreeSnapshot\?\.clean/)
-  assert.match(app, /elements\.runOverlay\.addEventListener\('keydown'[\s\S]{0,120}Escape/)
+test('the running strip and its Cancel button are brought into view as the run starts', () => {
+  const body = submit()
+  assert.ok(body.indexOf('runWorkflowCommand(') < body.indexOf('elements.runningCommands.scrollIntoView('), 'after the strip is drawn')
+  assert.ok(body.indexOf('elements.runningCommands.scrollIntoView(') < body.indexOf('await running'), 'before the run is awaited')
 })
 
-test('the button follows the admin switch and a run is labelled Run', () => {
-  assert.match(app, /api\.getCapabilities\(\)\.then\(\(capabilities\) => \{\s*elements\.openRunButton\.hidden = !capabilities\.run/)
+test('Run follows the live project status and stays off for unsaved changes, a running run or a changing folder', () => {
+  const gating = fnBody('function updateRunGating')
+  assert.match(gating, /clean: state\.workingTreeSnapshot\?\.clean/)
+  assert.match(gating, /busy: state\.pendingCommands\.has\('run'\) \|\| state\.switching \|\| Boolean\(state\.pendingView\)/)
+  assert.match(fnBody('function updateSaveButtonState'), /syncRunForm\(\)\s*updateRunGating\(\)/)
+})
+
+test('what was typed for one project is never shown or run for another', () => {
+  assert.match(fnBody('function syncRunForm'), /elements\.commandProjectPath\.value[\s\S]*resetRunForm\(\)/)
+  assert.ok(fnBody("elements.runForm.addEventListener('input'").includes('state.runFormProject = '), 'the form remembers its project')
+  const body = submit()
+  assert.ok(body.indexOf('syncRunForm()') < body.indexOf('readProjectPath()'), 'checked before anything is read from the form')
+})
+
+test('a run is labelled Run', () => {
   assert.match(fnBody('function actionLabel'), /commandName === 'run'\) \{\s*return 'Run'/)
-})
-
-test('an open form follows the live project status, so a change appearing while it is open disables Run', () => {
-  assert.match(fnBody('function updateSaveButtonState'), /if \(!elements\.runOverlay\.hidden\) \{\s*updateRunGating\(\)/)
-})
-
-test('the form closes as the run starts, so the running strip and its Cancel button are not hidden behind it', () => {
-  const body = fnBody("elements.runForm.addEventListener('submit'")
-  assert.ok(body.indexOf('closeRunDialog()') < body.indexOf("runWorkflowCommand("), 'closed before the run is awaited')
 })
 
 test('History shows a recorded command with its braces as typed', () => {
@@ -81,4 +96,11 @@ test('the request is validated before the person is asked, and the dialog shows 
   assert.match(run, /payload\.request\.inputs/)
   assert.match(run, /payload\.request\.outputs/)
   assert.match(run, /command\.length\} characters/)
+})
+
+test('the project the form was typed for is known before the page first updates its buttons', () => {
+  // updateSaveButtonState runs while app.js is still loading: a later `let` would throw there and stop the page.
+  const declared = app.indexOf("runFormProject: ''")
+  assert.ok(declared > -1 && declared < app.indexOf('\nupdateSaveButtonState()\n'))
+  assert.match(fnBody('function syncRunForm'), /state\.runFormProject/)
 })

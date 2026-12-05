@@ -54,29 +54,6 @@ test('Accessibility · the project title box has a name for screen readers', () 
     assert.notEqual(name, '', 'the title box has only a placeholder')
   }))
 
-test('Accessibility · Run & record keeps keyboard focus inside, Escape closes it, focus goes back', () =>
-  step('Accessibility · dialog focus', async () => {
-    const page = app.page
-    await page.click('#open-tools')
-    await page.click('[data-nav-target="time-machine-zone"]')
-    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => /Run & record/i.test(b.textContent) && b.offsetParent), null, { timeout: 30_000 })
-    const opener = await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Run & record/i.test(b.textContent))?.id)
-    assert.ok(opener, 'could not find the Run & record button')
-    await page.focus(`#${opener}`)
-    await page.keyboard.press('Enter')
-    await page.waitForSelector('#run-form', { state: 'visible' })
-    for (let i = 0; i < 16; i += 1) {
-      await page.keyboard.press('Tab')
-      const inside = await page.evaluate(() => !!document.activeElement?.closest('#run-form'))
-      assert.ok(inside, `Tab ${i + 1} moved focus out of the dialog`)
-    }
-    await page.keyboard.press('Shift+Tab')
-    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('#run-form')), 'Shift+Tab moved focus out of the dialog')
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('#run-form', { state: 'hidden' })
-    assert.equal(await page.evaluate(() => document.activeElement?.id), opener, 'focus did not return to the button that opened the dialog')
-  }))
-
 test('Accessibility · the name-and-email dialog keeps keyboard focus inside and gives it back', () =>
   step('Accessibility · identity dialog focus', async () => {
     const page = app.page

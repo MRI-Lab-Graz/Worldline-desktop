@@ -26,3 +26,7 @@ test('computeRunGating needs a command and a message, and a project without unsa
   assert.match(dirty.hint, /Save your changes first/)
   assert.equal(computeRunGating({ command: 'a', message: 'm', clean: undefined }).disabled, false) // status not read yet: DataLad decides
 })
+
+test('computeRunGating keeps Run disabled while a run is going or the folder is changing, without a hint', () => {
+  assert.deepEqual(computeRunGating({ command: 'a', message: 'm', clean: false, busy: true }), { disabled: true, hint: '' })
+})

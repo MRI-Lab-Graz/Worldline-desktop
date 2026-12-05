@@ -72,6 +72,7 @@ import { suggestMessage, vagueMessageNudge } from './message-suggestion.js'
 const api = window.worldlineDesktop
 
 const state = {
+  runFormProject: '', // the project the Run & record form was typed for
   currentBranch: null,
   detachedHead: false,
   localBranches: [],
@@ -310,8 +311,7 @@ const elements = {
   projectActionsTitle: document.getElementById('project-actions-title'),
   saveGuidance: document.getElementById('save-guidance'),
   checkEnvButton: document.getElementById('check-env'),
-  openRunButton: document.getElementById('open-run'),
-  runOverlay: document.getElementById('run-overlay'),
+  projectNavTileRun: document.getElementById('project-nav-tile-run'),
   runForm: document.getElementById('run-form'),
   runCommand: document.getElementById('run-command'),
   runInputs: document.getElementById('run-inputs'),
@@ -319,7 +319,6 @@ const elements = {
   runMessage: document.getElementById('run-message'),
   runHint: document.getElementById('run-hint'),
   runSubmit: document.getElementById('run-submit'),
-  runCancel: document.getElementById('run-cancel'),
   identityOverlay: document.getElementById('identity-overlay'),
   identityForm: document.getElementById('identity-form'),
   identityName: document.getElementById('identity-name'),
@@ -880,7 +879,6 @@ async function refreshGitIdentity() {
 }
 
 const identityFocus = trapFocus(elements.identityOverlay)
-const runFocus = trapFocus(elements.runOverlay)
 
 function openIdentityDialog() {
   if (!elements.identityOverlay.hidden) {
@@ -921,39 +919,30 @@ function updateRunGating() {
   const gating = computeRunGating({
     command: elements.runCommand.value,
     message: elements.runMessage.value,
-    clean: state.workingTreeSnapshot?.clean
+    clean: state.workingTreeSnapshot?.clean,
+    busy: state.pendingCommands.has('run') || state.switching || Boolean(state.pendingView)
   })
   elements.runSubmit.disabled = gating.disabled
   elements.runHint.textContent = gating.hint
 }
 
-function openRunDialog() {
-  if (!elements.runOverlay.hidden || !readProjectPath()) {
-    return
-  }
-  for (const field of [elements.runCommand, elements.runInputs, elements.runOutputs, elements.runMessage]) {
-    field.value = ''
-  }
+function resetRunForm() {
+  elements.runForm.reset()
   elements.runMessage.dataset.edited = ''
-  runFocus.remember()
-  elements.runOverlay.hidden = false
   updateRunGating()
-  elements.runCommand.focus()
 }
 
-function closeRunDialog() {
-  elements.runOverlay.hidden = true
-  runFocus.restore()
-}
-
-elements.openRunButton.addEventListener('click', openRunDialog)
-elements.runCancel.addEventListener('click', closeRunDialog)
-elements.runOverlay.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    closeRunDialog()
+// A command typed for one project must never be shown, or run, for another.
+function syncRunForm() {
+  const projectPath = elements.commandProjectPath.value
+  if (state.runFormProject && state.runFormProject !== projectPath) {
+    state.runFormProject = ''
+    resetRunForm()
   }
-})
+}
+
 elements.runForm.addEventListener('input', (event) => {
+  state.runFormProject = elements.commandProjectPath.value
   // Until the person edits the message themselves, it follows the command.
   if (event.target === elements.runCommand && elements.runMessage.dataset.edited !== 'true') {
     elements.runMessage.value = defaultRunMessage(elements.runCommand.value)
@@ -965,6 +954,7 @@ elements.runForm.addEventListener('input', (event) => {
 })
 elements.runForm.addEventListener('submit', async (event) => {
   event.preventDefault()
+  syncRunForm()
   const projectPath = readProjectPath()
   if (!projectPath || elements.runSubmit.disabled) {
     return
@@ -980,15 +970,16 @@ elements.runForm.addEventListener('submit', async (event) => {
     elements.runHint.textContent = elements.commandOutput.textContent // the form stays, with what was typed
     return
   }
-  // Close first: the running strip (progress, Cancel) must not sit behind the dimmed form.
-  closeRunDialog()
-  const result = await runWorkflowCommand('run', request, elements.openRunButton)
+  const running = runWorkflowCommand('run', request, elements.runSubmit, 'Running…')
+  elements.runningCommands.scrollIntoView({ block: 'nearest' }) // progress and Cancel sit above the tools
+  const result = await running
   if (result?.ok) {
+    resetRunForm()
     await refreshTimeMachineHistory(projectPath)
   }
 })
 api.getCapabilities().then((capabilities) => {
-  elements.openRunButton.hidden = !capabilities.run
+  elements.projectNavTileRun.hidden = !capabilities.run
 })
 
 // Update notices: text only (textContent), errors leave the strip hidden.
@@ -4470,10 +4461,9 @@ function updateSaveButtonState() {
   elements.saveGuidance.textContent = gating.guidance.text
   elements.saveGuidance.classList.toggle('hint-inline-warning', gating.guidance.warning)
 
-  // The Run & record form follows the same status: a change appearing while it is open disables Run.
-  if (!elements.runOverlay.hidden) {
-    updateRunGating()
-  }
+  // The Run & record form follows the same status: a change appearing meanwhile disables Run.
+  syncRunForm()
+  updateRunGating()
 
   // PRISM and BIDS projects are saved as a whole, whatever is ticked: offer no choice, and describe all of it.
   const savesEverything = Boolean(prismMode)

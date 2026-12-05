@@ -8,13 +8,16 @@
 set -eu
 export LC_ALL=C
 
-root_in=${WORLDLINE_ROOT:-/datalad/mri/MRI-Lab_Repository}
+# The folder that holds the projects. No default: set it between ":-" and "}" when installing (docs/server-setup.md).
+root_in=${WORLDLINE_ROOT:-}
 
 bad() { echo "error $1"; exit 2; }
 # Names come from an untrusted client: keep echoed text on one safe line.
 safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9+._/-' '?'; }
 
 [ "$#" -ge 2 ] || bad "usage: project and at least one subject needed"
+# An empty folder name must never mean "wherever this was started".
+[ -n "$root_in" ] || bad "server root not set"
 project=$1; shift
 case $project in /*) ;; *) bad "project path must be absolute" ;; esac
 root=$(cd -P -- "$root_in" 2>/dev/null && pwd -P) || bad "server root not found"

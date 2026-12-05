@@ -147,5 +147,5 @@
 
 - [ ] **Step 1:** Add the doc section in plain words with the reckless warning.
 - [ ] **Step 2:** `npm test` → all green, read the output.
-- [ ] **Step 3:** Run the app on a clone of `/Volumes/Evo/test_world/test-world-remote` (use the `run` skill, unset `ELECTRON_RUN_AS_NODE`): tick one subject + `func` + `task-imagery`, check the summary matches `git annex find --not --in=here`, download, confirm only those plus sidecars arrived, then free them again. Record what was seen.
+- [ ] **Step 3:** Run the app on a clone of `/path/to/test-world-remote` (use the `run` skill, unset `ELECTRON_RUN_AS_NODE`): tick one subject + `func` + `task-imagery`, check the summary matches `git annex find --not --in=here`, download, confirm only those plus sidecars arrived, then free them again. Record what was seen.
 - [ ] **Step 4:** Run `ponytail:ponytail-audit`, `security-review`, `superpowers:verification-before-completion`; fix or consciously decline findings. Push the branch, open the PR on GitHub, read the CI results (Claude cannot merge).

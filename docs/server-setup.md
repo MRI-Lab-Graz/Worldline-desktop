@@ -25,7 +25,7 @@ The script only **adds**:
 sudo install -m 0755 -o root -g root server/worldline-ensure-subjects /usr/local/bin/worldline-ensure-subjects
 ```
 
-Check the root, the folder that holds your projects. This guide writes it as `/data/lab-repository`; use your own. sshd does not read login profiles and the app cannot pass a variable, so the simple way is to edit the installed script: in `/usr/local/bin/worldline-ensure-subjects` set your folder as the default in the line that starts `root_in=${WORLDLINE_ROOT:-` (re-apply after reinstalling). Alternatively set `WORLDLINE_ROOT` per account with `PermitUserEnvironment yes` in `sshd_config` and `~/.ssh/environment`.
+Set the root, the folder that holds your projects. The script has no default and refuses every request (`server root not set`) until it is set. This guide writes it as `/data/lab-repository`; use your own. sshd does not read login profiles and the app cannot pass a variable, so the simple way is to edit the installed script: in `/usr/local/bin/worldline-ensure-subjects` put your folder between `:-` and `}` in the line `root_in=${WORLDLINE_ROOT:-}` (re-apply after reinstalling). Alternatively set `WORLDLINE_ROOT` per account with `PermitUserEnvironment yes` in `sshd_config` and `~/.ssh/environment`.
 
 Check it from a computer, the way the app logs in (no terminal, no profile):
 
@@ -33,11 +33,11 @@ Check it from a computer, the way the app logs in (no terminal, no profile):
 ssh <server> 'command -v worldline-ensure-subjects'
 ```
 
-This must print `/usr/local/bin/worldline-ensure-subjects`. If it prints nothing, the script is not found by non-interactive logins. When we looked (2026-11-21), `git`, `git-annex` and `datalad` were on the path of non-interactive logins on the lab server.
+This must print `/usr/local/bin/worldline-ensure-subjects`. If it prints nothing, the script is not found by non-interactive logins. `git`, `git-annex` and `datalad` must be on that path too.
 
 ## 3. Protect against deletion and history rewriting
 
-Today nothing on the server stops a push from deleting a branch or rewriting history, and the repository folder has no sticky bit. Two small changes close this:
+Unless the server is set up against it, a push can delete a branch or rewrite history, and people who can write to the folder of all projects can remove each other's projects. These settings prevent that:
 
 ```
 sudo chmod +t /data/lab-repository
@@ -45,7 +45,7 @@ sudo git config --system receive.denyDeletes true
 sudo git config --system receive.denyNonFastForwards true
 ```
 
-- **`chmod +t` (sticky bit):** in that folder only the owner of a project folder, the owner of the repository folder itself or root can delete or rename a project folder. Verify: `ls -ld /data/lab-repository` shows a `t` at the end of the permissions (for example `drwxrwsr-t`). This protects the project folders themselves, NOT their contents: subject folders and files inside a project stay governed by the project folder's own permissions (`rwxrwx---`, group `domain users` today), so group members can still delete files directly on the server.
+- **`chmod +t` (sticky bit):** in that folder only the owner of a project folder, the owner of the repository folder itself or root can delete or rename a project folder. Verify: `ls -ld /data/lab-repository` shows a `t` at the end of the permissions (for example `drwxrwsr-t`). This protects the project folders themselves, NOT their contents: subject folders and files inside a project stay governed by the project folder's own permissions permissions, so whoever may write there can still delete files directly on the server.
 - **`receive.denyDeletes`:** a push cannot delete a branch or tag.
 - **`receive.denyNonFastForwards`:** a push cannot overwrite history that is already on the server. It affects every repository on the server, so a colleague's legitimate non-fast-forward push will now be refused.
 
@@ -55,7 +55,7 @@ These two settings only stop deleting branches and rewriting history through git
 
 ## 4. Who sees what
 
-Project folders currently get the group `domain users` and mode `rwxrwx---`, which probably means everyone in that group can read and write them. Who may see or change which project is for the lab to decide later (for example with separate groups per project). The script does not touch existing permissions: a folder it creates gets the ordinary defaults of the person who runs it, unless the project is group-shared.
+Check which group and permissions project folders get on your server: everyone in a project folder's group who may write there can change its files. Who may see or change which project is for the lab to decide (for example with separate groups per project). The script does not touch existing permissions: a folder it creates gets the ordinary defaults of the person who runs it, unless the project is group-shared.
 
 ### A project that a team shares
 

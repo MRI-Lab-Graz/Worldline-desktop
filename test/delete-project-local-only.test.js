@@ -18,10 +18,10 @@ test('df lines of local disks are not network locations', () => {
 
 test('df lines of network shares and mounted servers are network locations', () => {
   for (const line of [
-    '//karl@server.uni.at/MRI Lab 1000 1 999 1% /Volumes/MRI Lab',
+    '//user@fileserver.example.org/MRI Lab 1000 1 999 1% /Volumes/MRI Lab',
     '//server/share 1000 1 999 1% /mnt/share',
     'fileserver:/export/data 1000 1 999 1% /mnt/data',
-    'karl@143.50.35.16:/datalad 1000 1 999 1% /Users/karl/mnt'
+    'user@192.0.2.16:/data 1000 1 999 1% /Users/ana/mnt'
   ]) {
     assert.equal(isNetworkLocation(line), true, line)
   }
@@ -29,7 +29,7 @@ test('df lines of network shares and mounted servers are network locations', () 
 
 test('on macOS and Linux a project on a local disk may be deleted, one on a network or server folder may not', async () => {
   await assert.doesNotReject(assertOnLocalDisk('/x/p', { platform: 'darwin', run: df('/dev/disk3s5 1 1 1 1% /') }))
-  await assert.rejects(assertOnLocalDisk('/Volumes/lab/p', { platform: 'darwin', run: df('//karl@server/lab 1 1 1 1% /Volumes/lab') }), NO)
+  await assert.rejects(assertOnLocalDisk('/Volumes/lab/p', { platform: 'darwin', run: df('//user@fileserver/lab 1 1 1 1% /Volumes/lab') }), NO)
   await assert.rejects(assertOnLocalDisk('/mnt/p', { platform: 'linux', run: df('server:/export 1 1 1 1% /mnt') }), NO)
 })
 

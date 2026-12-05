@@ -16,8 +16,8 @@ test('the package version is valid semver and package-lock agrees', () => {
   assert.equal(lock.packages[''].version, pkg.version)
 })
 
-test('this branch is the stable 0.7.0', () => {
-  assert.equal(pkg.version, '0.7.0')
+test('this branch is the stable 0.8.0', () => {
+  assert.equal(pkg.version, '0.8.0')
 })
 
 for (const [name, file] of [['macos-install.sh', 'scripts/macos/macos-install.sh'], ['linux-install.sh', 'scripts/linux/linux-install.sh'], ['windows-install.cmd', 'scripts/windows/windows-install.cmd']]) {

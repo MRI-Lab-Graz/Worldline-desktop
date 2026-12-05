@@ -1,6 +1,6 @@
 # Connection Favorites (short design, approved 2026-11-19)
 
-**Why:** students and colleagues should pick a place by name (e.g. `Datalad-server`, `OpenNeuro`) instead of typing
+**Why:** students and colleagues should pick a place by name (e.g. `Lab server`, `OpenNeuro`) instead of typing
 or remembering addresses.
 
 **Goals:** add/remove named favorites in Setup; choose one in Create project > Based on a remote dataset, which fills

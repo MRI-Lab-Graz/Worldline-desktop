@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 
-const ORIGIN = 'ssh://datalad/lab/proj'
-const FAVS = ['ssh://datalad/lab']
+const ORIGIN = 'ssh://labhost/lab/proj'
+const FAVS = ['ssh://labhost/lab']
 
 // Answers by prefix; every call is recorded. Remote changes (set-url/add) always succeed.
 class Runner {
@@ -164,7 +164,7 @@ const originCase = async (current, { subs = ['sub-01'] } = {}) => {
 }
 
 test('origins on another host, another protocol or a local path are kept, not sent, not changed', async () => {
-  for (const url of ['https://example.org/x/sub-01', 'ssh://other/lab/proj/sub-01', 'ssh://datalad/lab/other/sub-01', '/Volumes/USB/sub-01', 'datalad:lab/proj/sub-01', 'C:\\data\\sub-01']) {
+  for (const url of ['https://example.org/x/sub-01', 'ssh://other/lab/proj/sub-01', 'ssh://labhost/lab/other/sub-01', '/Volumes/USB/sub-01', 'labhost:lab/proj/sub-01', 'C:\\data\\sub-01']) {
     const { out, calls, runner } = await originCase(url)
     assert.deepEqual(out.kept, ['sub-01'], url)
     assert.equal(calls, 0, url)
@@ -173,7 +173,7 @@ test('origins on another host, another protocol or a local path are kept, not se
 })
 
 test('missing, relative and same-host same-parent origins are processed; an equal one is not', async () => {
-  for (const url of [undefined, './sub-134001', 'ssh://DATALAD/lab/proj/sub-134001']) {
+  for (const url of [undefined, './sub-134001', 'ssh://LABHOST/lab/proj/sub-134001']) {
     const { out, calls } = await originCase(url)
     assert.equal(calls, 1, String(url))
     assert.deepEqual(out.pointed, ['sub-01'])

@@ -221,3 +221,14 @@ test('the server script keeps Unix line endings in every checkout, also on Windo
   assert.match(r.stdout, /: eol: lf\s*$/)
   assert.ok(!fs.readFileSync(SCRIPT).includes('\r'))
 })
+
+test('without a server folder set, the script refuses instead of guessing one', { skip: process.platform === 'win32' }, () => {
+  const s = setup()
+  const env = { ...s.env }
+  delete env.WORLDLINE_ROOT
+  // Started inside the folder above the project: an empty root must not mean "here".
+  const r = spawnSync('bash', [SCRIPT, s.project, 'sub-001'], { env, cwd: s.root, encoding: 'utf8' })
+  assert.strictEqual(r.stdout.trim(), 'error server root not set')
+  assert.strictEqual(r.status, 2)
+  assert.ok(!fs.existsSync(path.join(s.project, 'sub-001')))
+})

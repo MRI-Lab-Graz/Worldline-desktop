@@ -1,6 +1,6 @@
 // A subject taken out of the project must not come back: "Get updates" cannot delete a separately tracked folder, so
 // it stays behind untracked, and a plain Save would record (and a Send upload) it again. Real git, annex and DataLad.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'

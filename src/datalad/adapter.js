@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
 import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
@@ -350,30 +351,18 @@ export class DataLadAdapter {
     } catch (error) {
       // ENOENT: nothing there yet. Anything else (a file, no permission): something is there, so not free to create into.
       const missing = error.code === 'ENOENT'
-      return { folderPath, exists: !missing, isDirectory: false, isEmpty: missing, bidsLikely: false, confidence: 'none', signals: [], candidateSubpaths: [] }
+      return { folderPath, exists: !missing, isDirectory: false, isEmpty: missing }
     }
 
     const names = new Set(entries.map((entry) => entry.name))
-    const signals = []
-    if (names.has(BIDS_MARKER_FILE)) signals.push(BIDS_MARKER_FILE)
-    if (names.has('participants.tsv')) signals.push('participants.tsv')
-    if (names.has('participants.json')) signals.push('participants.json')
-    const presentTopLevelDirs = BIDS_TOP_LEVEL_DIR_NAMES.filter((name) => names.has(name))
-    for (const name of presentTopLevelDirs) signals.push(`${name}/`)
-
     const subjectDirs = entries
       .filter((entry) => entry.isDirectory() && BIDS_SUBJECT_DIR_PATTERN.test(entry.name))
       .map((entry) => entry.name)
-    if (subjectDirs.length > 0) signals.push(`${subjectDirs.length} sub-* folder(s)`)
-
-    const confidence = names.has(BIDS_MARKER_FILE) ? 'high' : signals.length > 0 ? 'medium' : 'none'
-    const candidateSubpaths = [...subjectDirs, ...presentTopLevelDirs.filter((name) => !isDerivatives(name))]
-
     // What the page says it found. BIDS only with its marker file or subject folders: a "derivatives" folder alone is not.
     const study = names.has(PRISM_MARKER) ? 'prism' : names.has(BIDS_MARKER_FILE) || subjectDirs.length > 0 ? 'bids' : 'plain'
     const isRepository = names.has('.git') || names.has('.datalad')
 
-    return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length, bidsLikely: confidence !== 'none', confidence, signals, candidateSubpaths }
+    return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length }
   }
 
   // Writes the BIDS root marker file if one isn't already present — needed
@@ -987,11 +976,13 @@ export class DataLadAdapter {
       if (tracked.failed || addable.failed) return { failed: tracked.failed ? tracked : addable }
       if (!tracked.stdout && addable.stdout) paths.push(prefix + path)
     }
-    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+    const inners = await mapAtOnce(await this.#readSubdatasetPathsFromGitModules(root), async (name) => {
       const folder = join(root, name)
       // A symbolic link could point at another repository: only a real folder counts as installed.
-      if (!(await lstat(folder).catch(() => null))?.isDirectory()) continue
-      const inner = await this.#removedFoldersStillHere(folder, runOptions, `${prefix}${name}/`)
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return { paths: [] }
+      return this.#removedFoldersStillHere(folder, runOptions, `${prefix}${name}/`)
+    })
+    for (const inner of inners) {
       if (inner.failed) return inner
       paths.push(...inner.paths)
     }

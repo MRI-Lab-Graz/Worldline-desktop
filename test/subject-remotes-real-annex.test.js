@@ -2,7 +2,7 @@
 // plus a brand-new one, then Send: the server gets both folders, the project push is accepted, and it is repeatable.
 // "ssh" is faked by running the remote command locally; pushInsteadOf lands pushes to ssh://testhost/<abs> in /<abs>
 // (not insteadOf: that would also rewrite `git remote get-url`, which the app reads to decide what to prepare).
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'

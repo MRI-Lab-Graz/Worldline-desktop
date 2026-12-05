@@ -317,10 +317,6 @@
 
           <div class="open-project-controls">
             <div id="create-remote-source-panel" hidden>
-              <label id="create-favorite-row" class="field" hidden>
-                <span>Favorite</span>
-                <select id="create-favorite"></select>
-              </label>
               <div class="get-remote-mode-row" role="group" aria-label="Source type">
                 <label class="get-remote-mode-option">
                   <input type="radio" name="get-remote-mode" id="get-remote-mode-url" value="url" checked />
@@ -333,6 +329,7 @@
               </div>
 
               <div id="get-remote-url-panel">
+                <div id="url-favorites" class="server-icons" role="group" aria-label="Saved web addresses" hidden></div>
                 <label class="field">
                   <span>Remote URL</span>
                   <input id="get-remote-source-url" type="text" placeholder="https://…" />
@@ -345,6 +342,7 @@
               </div>
 
               <div id="get-remote-network-panel" hidden>
+                <div id="network-favorites" class="server-icons" role="group" aria-label="Saved servers" hidden></div>
                 <label class="field">
                   <span>Network Folder Path</span>
                   <div class="field-row">

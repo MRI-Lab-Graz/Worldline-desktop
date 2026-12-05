@@ -1409,41 +1409,17 @@ test('detectProject reports isBids false for a plain git project', async () => {
   assert.equal(project.bidsReason, null)
 })
 
-test('inspectBidsCandidate reports high confidence when dataset_description.json exists', async () => {
+// The page reads these and nothing else (project-path.js).
+test('inspectBidsCandidate answers with exactly what the page reads', async () => {
+  const adapter = new DataLadAdapter({ runner: new FakeRunner() })
   const root = await mkdtemp(join(tmpdir(), 'dlad-bids-candidate-'))
   await writeFile(join(root, 'dataset_description.json'), '{}')
   await mkdir(join(root, 'sub-01'))
-
-  const adapter = new DataLadAdapter({ runner: new FakeRunner() })
-  const result = await adapter.inspectBidsCandidate(root)
-
-  assert.equal(result.confidence, 'high')
-  assert.equal(result.bidsLikely, true)
-  assert.deepEqual(result.candidateSubpaths, ['sub-01'])
-})
-
-test('inspectBidsCandidate reports medium confidence from folder-name heuristics alone', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dlad-bids-heuristic-'))
-  await mkdir(join(root, 'rawdata'))
-  await mkdir(join(root, 'derivatives'))
-  await mkdir(join(root, 'sourcedata'))
-  await mkdir(join(root, 'sub-02'))
-
-  const adapter = new DataLadAdapter({ runner: new FakeRunner() })
-  const result = await adapter.inspectBidsCandidate(root)
-
-  assert.equal(result.confidence, 'medium')
-  assert.equal(result.bidsLikely, true)
-  assert.deepEqual(new Set(result.candidateSubpaths), new Set(['sub-02', 'rawdata', 'sourcedata']))
-})
-
-test('inspectBidsCandidate returns bidsLikely=false for a nonexistent folder without throwing', async () => {
-  const adapter = new DataLadAdapter({ runner: new FakeRunner() })
-  const result = await adapter.inspectBidsCandidate('/tmp/this-folder-does-not-exist-dlad-test')
-
-  assert.equal(result.bidsLikely, false)
-  assert.equal(result.confidence, 'none')
-  assert.deepEqual(result.candidateSubpaths, [])
+  const found = await adapter.inspectBidsCandidate(root)
+  assert.deepEqual(Object.keys(found).sort(), ['exists', 'folderPath', 'isDirectory', 'isEmpty', 'isRepository', 'study', 'subjects'])
+  assert.deepEqual([found.study, found.subjects], ['bids', 1])
+  const missing = await adapter.inspectBidsCandidate(join(root, 'nope'))
+  assert.deepEqual(Object.keys(missing).sort(), ['exists', 'folderPath', 'isDirectory', 'isEmpty'])
 })
 
 test('inspectBidsCandidate says whether the folder exists and is empty', async () => {

@@ -1,10 +1,10 @@
 name: Test Coverage
 
+# After the merge only: it repeats the tests a pull request already runs, and a pull request should not wait for that.
 on:
   push:
     branches:
       - main
-  pull_request:
 
 permissions:
   contents: read

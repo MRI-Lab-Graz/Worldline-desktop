@@ -81,7 +81,9 @@ const blocked = (code, title, message, extra = {}) => ({
 const unchecked = (technicalDetails, label = 'PRISM') =>
   blocked('PRISM_UNCHECKED', `${label} check could not run`, "Couldn't check your data, so nothing was saved. Try again.", { technicalDetails })
 
-export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+// cache (the badge's, optional): when the check passes, keep() stores that answer for the badge once the save is made.
+// The gate itself never reads it.
+export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
   let root
   let prism
   let label = 'PRISM'
@@ -113,12 +115,17 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   }
 
   onValidate?.()
+  const args = validatorArgs(projectPath, prism)
+  const checked = cache ? await snapshot({ runner, projectPath, validatorBin }).catch(() => null) : null
   const run = await runner.run(validatorBin, validatorArgs(root, prism), { signal, onOutput, timeoutMs })
   if (run.cancelled) return unchecked('Cancelled.', label)
 
   // The validator exits non-zero for invalid data, so the report (not the exit code) decides.
   const report = interpretReport(run.stdout)
-  if (report.verdict === 'valid') return { allow: true, saveAll: true }
+  if (report.verdict === 'valid') {
+    const keep = checked && (() => keepForBadge({ runner, projectPath, validatorBin, args, cache, checked, kind: prism ? 'prism' : 'bids' }).catch(() => {}))
+    return { allow: true, saveAll: true, ...(keep ? { keep } : {}) }
+  }
   if (report.verdict === 'invalid') {
     const count = report.errorCount
     const problems = count > 0 ? ` (${count} problem${count === 1 ? '' : 's'})` : ''
@@ -143,11 +150,12 @@ export async function inspectProject({ runner, projectPath, checkValidator }) {
   return { kind: prism ? 'prism' : 'bids', validatorReady, introducesPrism }
 }
 
-// What the folder looks like right now: the last save, every changed file's size and time, the validator's own time
-// (a new validator may judge differently) and how it is called. null when that cannot be told: git cannot say, or a
-// changed entry is a folder (a nested dataset), whose own time says nothing about the files in it.
-// ponytail: files git ignores are not looked at. The badge is display only and Save checks again itself.
-async function fingerprint({ runner, projectPath, validatorBin, args }) {
+const timesOf = (paths) => Promise.all(paths.map((path) =>
+  stat(path).then((info) => (info.isDirectory() ? null : `${info.size}:${info.mtimeMs}`), () => 'gone')))
+
+// The last save, and the size and time of the validator and of every changed file. null when that cannot be told: git
+// cannot say, or a changed entry is a folder (a nested dataset), whose own time says nothing about the files in it.
+async function snapshot({ runner, projectPath, validatorBin }) {
   const git = (...rest) => runner.run('git', ['-C', projectPath, ...rest])
   const [head, status] = await Promise.all([
     git('rev-parse', 'HEAD'),
@@ -155,10 +163,37 @@ async function fingerprint({ runner, projectPath, validatorBin, args }) {
   ])
   if (head.failed || status.failed) return null
   const files = status.stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3))
-  const times = await Promise.all([validatorBin, ...files.map((file) => join(projectPath, file))].map((file) =>
-    stat(file).then((info) => (info.isDirectory() ? null : `${info.size}:${info.mtimeMs}`), () => 'gone')))
+  const times = await timesOf([validatorBin, ...files.map((file) => join(projectPath, file))])
   if (times.includes(null)) return null
-  return createHash('sha256').update([head.stdout.trim(), status.stdout, ...args, ...times].join('\n')).digest('hex')
+  return { head: head.stdout.trim(), status: status.stdout, files, times }
+}
+
+// What the folder looks like right now, and how the validator is called. null: cannot be told.
+// ponytail: files git ignores are not looked at. The badge is display only and Save checks again itself.
+async function fingerprint({ runner, projectPath, validatorBin, args }) {
+  const now = await snapshot({ runner, projectPath, validatorBin })
+  return now && createHash('sha256').update([now.head, now.status, ...args, ...now.times].join('\n')).digest('hex')
+}
+
+// Stores "valid" for the folder as it is after the save, only if that is exactly what was checked: nothing left
+// unsaved, at most one new commit holding nothing but the files that had changed, and those and the validator untouched.
+async function keepForBadge({ runner, projectPath, validatorBin, args, cache, checked, kind }) {
+  const git = (...rest) => runner.run('git', ['-C', projectPath, ...rest])
+  // From a folder inside the project the badge would ask about that folder only, which was not what was checked.
+  const prefix = await git('rev-parse', '--show-prefix')
+  if (prefix.failed || prefix.stdout.trim() !== '') return
+  const saved = await snapshot({ runner, projectPath, validatorBin })
+  if (!saved || saved.status !== '') return
+  if (saved.head !== checked.head) {
+    const parent = await git('rev-parse', 'HEAD^')
+    const diff = await git('diff', '--name-only', '--no-renames', '-z', checked.head, saved.head)
+    if (parent.failed || parent.stdout.trim() !== checked.head || diff.failed) return
+    if (diff.stdout.split('\0').filter(Boolean).some((file) => !checked.files.includes(file))) return
+  }
+  const times = await timesOf([validatorBin, ...checked.files.map((file) => join(projectPath, file))])
+  if (times.join() !== checked.times.join()) return
+  const state = await fingerprint({ runner, projectPath, validatorBin, args })
+  if (state) cache.set(projectPath, { now: state, result: { kind, verdict: 'valid' }, at: Date.now() })
 }
 
 // The same validator run as the Save check, for the "valid / not valid" badge. Display only: Save runs its own check and

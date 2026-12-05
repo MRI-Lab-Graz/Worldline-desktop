@@ -1,6 +1,6 @@
 // Real git, git-annex and DataLad: nesting a subject folder with plain git/git-annex (nestSubdataset) must leave
 // what `datalad create -c text2git` + `datalad save` leave, so DataLad keeps working with it afterwards.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'

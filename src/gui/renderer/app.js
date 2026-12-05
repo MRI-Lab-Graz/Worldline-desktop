@@ -362,8 +362,8 @@ const elements = {
   favoritesAddress: document.getElementById('favorites-address'),
   favoritesAdd: document.getElementById('favorites-add'),
   favoritesNote: document.getElementById('favorites-note'),
-  createFavorite: document.getElementById('create-favorite'),
-  createFavoriteRow: document.getElementById('create-favorite-row'),
+  urlFavorites: document.getElementById('url-favorites'),
+  networkFavorites: document.getElementById('network-favorites'),
   sshBrowsePath: document.getElementById('ssh-browse-path'),
   sshBrowseNote: document.getElementById('ssh-browse-note'),
   sshBrowseList: document.getElementById('ssh-browse-list'),
@@ -838,6 +838,7 @@ function updateCreateProjectSourceMode() {
   elements.createProjectBidsRow.hidden = mode !== 'new'
   elements.createProjectPathLabel.textContent = mode === 'existing' ? 'Study folder' : 'Location'
   elements.createProjectButton.textContent = mode === 'existing' ? 'Set Up This Folder' : 'Create Project'
+  elements.createProjectPath.placeholder = mode === 'existing' ? '/path/to/my-study' : '/path/to/parent-folder'
   elements.createProjectPathHint.textContent = {
     new: 'A new, empty folder with this name is made inside the location.',
     existing: 'The folder is set up where it is. Your files are not moved, and nothing of yours is saved until you press Save.',
@@ -1333,6 +1334,7 @@ elements.saveProjectButton.addEventListener('click', async () => {
     return
   }
 
+  const drawn = state.viewInfo
   const message = elements.message.value.trim()
 
   if (!message) {
@@ -1352,7 +1354,7 @@ elements.saveProjectButton.addEventListener('click', async () => {
       return
     }
     // After the scan, whose own errors say more; before anything is committed.
-    if (!(await viewStillHolds(projectPath))) return
+    if (!(await viewStillHolds(projectPath, drawn))) return
 
     if (latestStatus.conflictCount > 0) {
       elements.commandOutput.textContent =
@@ -1832,7 +1834,8 @@ async function showingOpening(mode, what, chosen, task) {
 
 // Right before something is committed or sent: is the folder still what the window says? A branch switched outside
 // the app may give no sign of its own. false: nothing is to be done, and the window is drawn again.
-async function viewStillHolds(projectPath) {
+// drawn: what the window showed at the click; a redraw while something else was awaited must not count as seen.
+async function viewStillHolds(projectPath, drawn = state.viewInfo) {
   if (state.pendingView) {
     setLastActionState('Wait: the other folder is still opening.', 'warning')
     return false
@@ -1841,7 +1844,7 @@ async function viewStillHolds(projectPath) {
   const claim = (info) => JSON.stringify([describeView(info).mode, info?.current ?? null])
   const info = await api.analysisInfo(projectPath).catch(() => null)
   if (readProjectPath() !== projectPath) return false // another project meanwhile
-  if (claim(info ?? { failed: true }) === claim(state.viewInfo)) return true
+  if (claim(info ?? { failed: true }) === claim(drawn)) return true
   const message = 'Nothing was done: this folder is no longer what the window showed. Read the line at the top, then try again.'
   elements.commandOutput.textContent = message
   setLastActionState(message, 'warning')
@@ -6191,9 +6194,26 @@ function renderFavorites() {
       return item
     })
   )
-  const placeholder = Object.assign(document.createElement('option'), { value: '', textContent: 'Choose a favorite…' })
-  elements.createFavorite.replaceChildren(placeholder, ...favorites.map((f, index) => Object.assign(document.createElement('option'), { value: String(index), textContent: f.name })))
-  elements.createFavoriteRow.hidden = favorites.length === 0
+  for (const [row, target] of [[elements.urlFavorites, 'url'], [elements.networkFavorites, 'network']]) {
+    const saved = favorites.filter((favorite) => favoriteTarget(favorite.address) === target)
+    row.replaceChildren(...saved.map(favoriteIcon))
+    row.hidden = saved.length === 0
+  }
+}
+
+// A saved address as a button under its source type. It only fills the field: nothing runs until Create.
+function favoriteIcon({ name, address }) {
+  const isUrl = favoriteTarget(address) === 'url'
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'button button-ghost server-icon', title: address })
+  const icon = Object.assign(document.createElement('span'), { className: 'server-symbol', textContent: isUrl ? '🌐' : /^(ssh:|smb:|\\\\)/i.test(address) ? '🖥️' : '📁' })
+  icon.setAttribute('aria-hidden', 'true')
+  button.append(icon, Object.assign(document.createElement('span'), { className: 'server-name', textContent: name }))
+  button.addEventListener('click', () => {
+    const field = isUrl ? elements.getRemoteSourceUrl : elements.getRemoteSourceNetwork
+    field.value = address
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  return button
 }
 
 elements.favoritesAdd.addEventListener('click', () => {
@@ -6208,18 +6228,6 @@ elements.favoritesAdd.addEventListener('click', () => {
   elements.favoritesAddress.value = ''
   elements.favoritesNote.textContent = 'Added.'
   renderFavorites()
-})
-
-elements.createFavorite.addEventListener('change', () => {
-  const favorite = favorites[Number(elements.createFavorite.value)]
-  if (!favorite) return
-  const isUrl = favoriteTarget(favorite.address) === 'url'
-  ;(isUrl ? elements.getRemoteModeUrlRadio : elements.getRemoteModeNetworkRadio).checked = true
-  updateGetRemoteMode()
-  const field = isUrl ? elements.getRemoteSourceUrl : elements.getRemoteSourceNetwork
-  field.value = favorite.address
-  field.dispatchEvent(new Event('input', { bubbles: true }))
-  elements.createFavorite.value = ''
 })
 
 renderFavorites()

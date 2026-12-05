@@ -214,6 +214,7 @@ jobs:
       - name: Script left an executable AppImage and a menu entry
         run: |
           test -x "$HOME/Applications/Worldline-Desktop.AppImage"
+          test -f "$HOME/.local/share/icons/hicolor/512x512/apps/worldline-desktop.png" # Fedora searches no larger size
           grep -q '^Exec=' "$HOME/.local/share/applications/worldline-desktop.desktop"
 
       # Runners have no FUSE, so the installed AppImage is unpacked and the unpacked app is driven. The wrapper adds

@@ -1,6 +1,6 @@
 // A send visits every nested folder (about a second each). Only folders with something new need it. A wrong "nothing
 // new" would leave data on this computer only, so anything unclear means the full send. Real git, annex and DataLad.
-import test from 'node:test'
+import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'

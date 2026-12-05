@@ -447,6 +447,7 @@ handle('adapter:runCommand', async (event, payload) => {
   }
 
   let request = payload.request
+  let keepVerdict
   if (createdEmpty) {
     request = { ...request, force: false } // empty a moment ago: nothing to adopt, and nothing filled in since may be
   }
@@ -463,6 +464,7 @@ handle('adapter:runCommand', async (event, payload) => {
           validatorBin: envBin(managedEnvDir(), 'prism-validator'),
           checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
           onValidate: () => step('checking'),
+          cache: checkCache(),
           ...runOptions
         })
       )
@@ -470,6 +472,7 @@ handle('adapter:runCommand', async (event, payload) => {
     if (!gate.allow) {
       return gate.result
     }
+    keepVerdict = gate.keep
     step('saving')
     // The validator checked the whole project, so commit the whole project, whatever the UI selected.
     if (gate.saveAll) {
@@ -504,6 +507,9 @@ handle('adapter:runCommand', async (event, payload) => {
     await recheckTrust()
     return adapter.runCommand(payload.commandName, request, runOptions)
   }, { progress: payload.commandName === 'get' || payload.commandName === 'push' })
+  if (result?.ok) {
+    await keepVerdict?.() // the badge need not run the check that just passed again
+  }
   if (result?.ok && createdEmpty) {
     trustGate().createdByApp(request.targetPath)
   }

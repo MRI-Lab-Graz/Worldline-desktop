@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { lstat, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readFile, readlink, stat } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
 const PRISM_MARKER = 'project.json'
 export const BIDS_MARKER = 'dataset_description.json'
@@ -26,14 +26,22 @@ function parseMarker(text) {
   }
 }
 
+// The git-annex key a link target or pointer file names, or undefined.
+function annexKey(text) {
+  const line = text.split('\n')[0].trim().replaceAll('\\', '/')
+  const key = /(?:^\/|\.git\/)annex\/objects\/(?:.*\/)?([^/]+)$/.exec(line)?.[1]
+  return /^[A-Z][A-Z0-9_]*-[^/]*--[^/]+$/.test(key ?? '') ? key : undefined
+}
+
 export async function readMarker(path) {
-  let info
   try {
-    info = await lstat(path)
+    let info = await lstat(path)
+    // The one link that is followed: git-annex's, to content that is on this computer.
+    if (info.isSymbolicLink() && annexKey(await readlink(path))) info = await stat(path).catch(() => info)
+    if (!info.isFile() || info.size > MAX_MARKER_BYTES) return null
   } catch (error) {
     return ['ENOENT', 'ENOTDIR'].includes(error.code) ? undefined : null
   }
-  if (!info.isFile() || info.size > MAX_MARKER_BYTES) return null
   return readFile(path, 'utf8').then(parseMarker, () => null)
 }
 
@@ -67,8 +75,16 @@ async function savedStudy({ runner, projectPath }) {
     const found = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t(.*)$/s.exec(entry)
     if (!found) continue
     const [, mode, id, size, name] = found
-    const plain = mode.startsWith('100') && Number(size) <= MAX_MARKER_BYTES
-    files.set(name, plain ? parseMarker(await must('cat-file', 'blob', id)) : null)
+    const readable = /^(100|120)/.test(mode) && Number(size) <= MAX_MARKER_BYTES
+    const text = readable ? await must('cat-file', 'blob', id) : ''
+    const key = readable ? annexKey(text) : undefined
+    if (key) {
+      // Annexed: the saved content, if it is on this computer. Otherwise it cannot be judged.
+      const at = await git('annex', 'contentlocation', key)
+      files.set(name, at.exitCode === 0 && at.stdout.trim() ? (await readMarker(resolve(projectPath, at.stdout.trim()))) ?? null : null)
+    } else {
+      files.set(name, mode.startsWith('100') && readable ? parseMarker(text) : null)
+    }
   }
   return judge({ description: files.get(BIDS_MARKER), project: files.get(PRISM_MARKER) })
 }

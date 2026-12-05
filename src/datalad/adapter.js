@@ -363,6 +363,8 @@ export class DataLadAdapter {
   // read, is left as it is.
   async ensureBidsMarker(projectPath, metadata = {}) {
     const markerPath = join(projectPath, BIDS_MARKER)
+    const onDisk = await lstat(markerPath).catch(() => null)
+    if (onDisk && !onDisk.isFile()) return { created: false, markerPath }
     const current = await readMarker(markerPath)
     const fields = current !== null && typeof current === 'object' && !Array.isArray(current) ? current : null
     if (current !== undefined && (!fields || isStudyDescription(fields))) {

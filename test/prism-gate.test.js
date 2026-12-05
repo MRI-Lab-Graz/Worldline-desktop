@@ -1,32 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkProject, gateSave, inspectProject, interpretReport, isBidsProject, isConversionSave, isPrismProject } from '../src/datalad/prism-gate.js'
-
-test('isPrismProject is true only when project.json is in the root', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'prism '))
-  assert.equal(await isPrismProject(dir), false)
-  await writeFile(join(dir, 'project.json'), '{}')
-  assert.equal(await isPrismProject(dir), true)
-})
-
-const gitRunner = (exitCode) => ({
-  calls: [],
-  async run(command, args) {
-    this.calls.push([command, ...args])
-    return { failed: exitCode !== 0, exitCode, stdout: '', stderr: '' }
-  }
-})
-
-test('isConversionSave: exit 128 (not in HEAD / no HEAD) is a conversion, exit 0 is not, anything else throws', async () => {
-  const gone = gitRunner(128)
-  assert.equal(await isConversionSave({ runner: gone, projectPath: '/p q' }), true)
-  assert.deepEqual(gone.calls[0], ['git', '-C', '/p q', 'cat-file', '-e', 'HEAD:project.json'])
-  assert.equal(await isConversionSave({ runner: gitRunner(0), projectPath: '/p' }), false)
-  await assert.rejects(isConversionSave({ runner: gitRunner(127), projectPath: '/p' }), /git/i)
-})
+import { checkProject, gateSave, inspectProject, interpretReport } from '../src/datalad/prism-gate.js'
 
 // Real reports of prism-validator 1.20.0 (`--format json`), captured with test/fixtures/prism-validator/.
 const fixture = (name) => readFile(new URL(`./fixtures/prism-validator/${name}.json`, import.meta.url), 'utf8')
@@ -111,35 +88,39 @@ test('interpretReport: bad JSON, preamble before JSON, or no verdict are unknown
   assert.equal(interpretReport(JSON.stringify({ results: { valid: true } })).verdict, 'unknown')
 })
 
-// Fake runner: git cat-file → gitExit; validator → the given result.
+// Fake runner. gitExit: 0 = both marker files are saved, 128 = nothing is saved yet, anything else = git is broken.
+const BIDS = '{"BIDSVersion":"1.9.0"}'
+const PRISM = '{"TaskDefinitions":{}}'
 function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator } = {}) {
   const calls = []
+  const done = (exitCode, stdout = '', stderr = '') => ({ failed: exitCode !== 0, exitCode, stdout, stderr })
   return {
     calls,
     async run(command, args, options) {
       calls.push([command, ...args])
       if (command !== 'git') return validator(args, options)
-      if (args.includes('rev-parse')) {
-        return gitExit === 127
-          ? { failed: true, exitCode: 127, stdout: '', stderr: 'no git' }
-          : { failed: false, exitCode: 0, stdout: `${toplevel ?? args[1]}\n`, stderr: '' }
-      }
-      if (args.includes('check-ignore')) return { failed: !ignored, exitCode: ignored ? 0 : 1, stdout: '', stderr: '' }
-      return { failed: gitExit !== 0, exitCode: gitExit, stdout: '', stderr: '' }
+      if (gitExit !== 0 && gitExit !== 128) return done(gitExit, '', 'no git')
+      if (args.includes('--show-toplevel')) return done(0, `${toplevel ?? args[1]}\n`)
+      if (args.includes('--verify')) return done(gitExit === 128 ? 1 : 0)
+      if (args.includes('ls-tree')) return done(0, '100644 blob aaa 9\tdataset_description.json\x00100644 blob bbb 9\tproject.json\x00')
+      if (args.includes('cat-file')) return done(0, args.at(-1) === 'aaa' ? BIDS : PRISM)
+      if (args.includes('ls-files')) return done(0, ignored ? 'project.json\x00' : '')
+      return done(0)
     }
   }
 }
 const ok = (report) => ({ failed: false, exitCode: 0, stdout: JSON.stringify(report), stderr: '' })
 const prismDir = async () => {
   const dir = await mkdtemp(join(tmpdir(), 'prism gate '))
-  await writeFile(join(dir, 'project.json'), '{}')
+  await writeFile(join(dir, 'dataset_description.json'), BIDS)
+  await writeFile(join(dir, 'project.json'), PRISM)
   return dir
 }
 const gate = (runner, projectPath, extra = {}) =>
   gateSave({ runner, projectPath, validatorBin: '/env/bin/prism-validator', checkValidator: async () => true, ...extra })
 
 test('non-PRISM projects pass straight through, ungated, without running the validator', async () => {
-  const runner = fakeRunner()
+  const runner = fakeRunner({ gitExit: 128 })
   const dir = await mkdtemp(join(tmpdir(), 'plain '))
   assert.deepEqual(await gate(runner, dir), { allow: true, saveAll: false })
   assert.ok(runner.calls.every(([command]) => command === 'git'))
@@ -228,29 +209,16 @@ test('a git that cannot find the repo root blocks the save (fail closed)', async
   assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
 })
 
-test('a dangling project.json link (annexed, content not fetched) still marks a PRISM project', { skip: process.platform === 'win32' }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'prism annex '))
-  await symlink('.git/annex/objects/missing', join(dir, 'project.json'))
-  assert.equal(await isPrismProject(dir), true)
-})
-
 // ---- BIDS projects (dataset_description.json, no project.json) are gated too ----
 const bidsDir = async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bids gate '))
-  await writeFile(join(dir, 'dataset_description.json'), '{}')
+  await writeFile(join(dir, 'dataset_description.json'), BIDS)
   return dir
 }
 
-test('isBidsProject is true when dataset_description.json is in the root (also as a dangling annex link)', { skip: process.platform === 'win32' }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bids '))
-  assert.equal(await isBidsProject(dir), false)
-  await symlink('.git/annex/objects/missing', join(dir, 'dataset_description.json'))
-  assert.equal(await isBidsProject(dir), true)
-})
-
 test('a BIDS-only project is validated with --no-prism --bids, and a valid report allows saving everything', async () => {
   const dir = await bidsDir()
-  const runner = fakeRunner({ validator: () => ok(validReport) })
+  const runner = fakeRunner({ gitExit: 128, validator: () => ok(validReport) })
   assert.deepEqual(await gate(runner, dir), { allow: true, saveAll: true })
   assert.deepEqual(runner.calls.at(-1), ['/env/bin/prism-validator', dir, '--no-prism', '--bids', '--format', 'json'])
 })
@@ -264,14 +232,13 @@ test('a BIDS-only project has no conversion exemption: it is validated even when
 
 test('a project with both markers is a PRISM project: PRISM and BIDS are both checked', async () => {
   const dir = await prismDir()
-  await writeFile(join(dir, 'dataset_description.json'), '{}')
   const runner = fakeRunner({ validator: () => ok(validReport) })
   await gate(runner, dir)
   assert.deepEqual(runner.calls.at(-1), ['/env/bin/prism-validator', dir, '--bids', '--format', 'json'])
 })
 
 test('an invalid BIDS project is blocked with a BIDS-specific message and its problems', async () => {
-  const runner = fakeRunner({ validator: async () => ({ ...ok(JSON.parse(await fixture('bids-invalid'))), failed: true, exitCode: 1 }) })
+  const runner = fakeRunner({ gitExit: 128, validator: async () => ({ ...ok(JSON.parse(await fixture('bids-invalid'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await bidsDir())
   assert.equal(out.allow, false)
   assert.equal(out.result.userError.code, 'PRISM_INVALID')
@@ -287,7 +254,7 @@ test('a PRISM project failure still says PRISM', async () => {
 })
 
 test('a BIDS check that could not run (PRISM902) blocks as unchecked, not as invalid', async () => {
-  const runner = fakeRunner({ validator: async () => ({ ...ok(JSON.parse(await fixture('bids-unavailable'))), failed: true, exitCode: 1 }) })
+  const runner = fakeRunner({ gitExit: 128, validator: async () => ({ ...ok(JSON.parse(await fixture('bids-unavailable'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await bidsDir())
   assert.equal(out.allow, false)
   assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
@@ -338,6 +305,7 @@ const checker = (stdout, extra = {}) => ({
     return { failed: false, exitCode: 1, stdout, stderr: '', ...extra }
   }
 })
+const validations = (runner) => runner.calls.filter(([command]) => command !== 'git')
 const check = (runner, projectPath, extra = {}) =>
   checkProject({ runner, projectPath, validatorBin: '/env/bin/prism-validator', checkValidator: async () => true, ...extra })
 
@@ -345,21 +313,21 @@ test('checkProject: a folder that is neither PRISM nor BIDS is not run at all', 
   const runner = checker('')
   const plain = await mkdtemp(join(tmpdir(), 'plain '))
   assert.deepEqual(await check(runner, plain), { kind: null, verdict: 'none' })
-  assert.deepEqual(runner.calls, [])
+  assert.deepEqual(validations(runner), [])
 })
 
 test('checkProject: PRISM runs both checks, BIDS only the BIDS check, and says what the report said', async () => {
   const valid = checker(JSON.stringify(validReport))
   const prism = await prismDir()
   assert.deepEqual(await check(valid, prism), { kind: 'prism', verdict: 'valid' })
-  assert.deepEqual(valid.calls, [['/env/bin/prism-validator', prism, '--bids', '--format', 'json']])
+  assert.deepEqual(validations(valid), [['/env/bin/prism-validator', prism, '--bids', '--format', 'json']])
   const bad = checker(await fixture('bids-invalid'))
   const bids = await bidsDir()
   const out = await check(bad, bids)
   assert.equal(out.kind, 'bids')
   assert.equal(out.verdict, 'invalid')
   assert.equal(out.errorCount, 1)
-  assert.deepEqual(bad.calls, [['/env/bin/prism-validator', bids, '--no-prism', '--bids', '--format', 'json']])
+  assert.deepEqual(validations(bad), [['/env/bin/prism-validator', bids, '--no-prism', '--bids', '--format', 'json']])
 })
 
 test('checkProject: never claims valid when it could not check (missing validator, unreadable report, cancelled, crash)', async () => {
@@ -389,7 +357,7 @@ test('interpretReport: a hostile non-string code cannot throw', () => {
 
 test('gateSave says when the validator is about to run, and only then', async () => {
   const root = await mkdtemp(join(tmpdir(), 'prism steps '))
-  await writeFile(join(root, 'project.json'), '{}')
+  await writeFile(join(root, 'dataset_description.json'), BIDS)
   const order = []
   const runner = {
     async run(command, args) {

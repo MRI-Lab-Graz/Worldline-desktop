@@ -11,7 +11,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
-import { PRISM_MARKER } from './prism-gate.js'
+import { BIDS_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
 import { foldersToSend } from './send-plan.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
@@ -184,7 +184,6 @@ async function hasConflictMarkers(file) {
   return /^<{7}( |$)/m.test(content) && /^>{7}( |$)/m.test(content)
 }
 
-const BIDS_MARKER_FILE = 'dataset_description.json'
 // Detection probes must answer promptly; a hung one falls back to the
 // .datalad/config marker instead of stalling project open. Kept below the e2e
 // driver's 60s openProject wait.
@@ -305,7 +304,11 @@ export class DataLadAdapter {
     // Decided from two files, no DataLad process: `datalad status`/`subdatasets` cost 0.2-0.4 s of Python start
     // on every project open (more on Windows) and the app already fell back to these files anyway.
     const isDataset = await fileExists(join(projectPath, '.datalad', 'config'))
-    const { isBids, bidsReason } = await this.#probeBidsMarker(projectPath)
+    // BIDS or PRISM by what the files say. Display and nesting only: if git cannot say what was saved, the folder is
+    // judged alone (the Save check decides for itself and refuses then).
+    const study = await studyOf({ runner: this.runner, projectPath }).catch(() => folderStudy(projectPath))
+    const isBids = study.kind !== null
+    const bidsReason = isBids ? `Checked as BIDS because of ${BIDS_MARKER} at the project root.` : null
 
     if (!isDataset) {
       return {
@@ -330,16 +333,6 @@ export class DataLadAdapter {
     }
   }
 
-  // The BIDS spec's own root marker file — used as-is rather than inventing
-  // app-specific config, since it's already what publishers/tools rely on.
-  async #probeBidsMarker(projectPath) {
-    const isBids = await fileExists(join(projectPath, BIDS_MARKER_FILE))
-    return {
-      isBids,
-      bidsReason: isBids ? `Found ${BIDS_MARKER_FILE} at the project root (BIDS root marker).` : null
-    }
-  }
-
   // Lightweight, git-agnostic probe for the Create Project flow: the target
   // folder isn't a repo yet at this point, so detectProject (which requires
   // one) doesn't apply. Never throws — an unreadable/nonexistent folder is
@@ -358,28 +351,27 @@ export class DataLadAdapter {
     const subjectDirs = entries
       .filter((entry) => entry.isDirectory() && BIDS_SUBJECT_DIR_PATTERN.test(entry.name))
       .map((entry) => entry.name)
-    // What the page says it found. BIDS only with its marker file or subject folders: a "derivatives" folder alone is not.
-    const study = names.has(PRISM_MARKER) ? 'prism' : names.has(BIDS_MARKER_FILE) || subjectDirs.length > 0 ? 'bids' : 'plain'
+    // What the page says it found. By what the files say; folder names alone make nothing a study.
+    const study = (await folderStudy(folderPath)).kind ?? 'plain'
     const isRepository = names.has('.git') || names.has('.datalad')
 
     return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length }
   }
 
-  // Writes the BIDS root marker file if one isn't already present — needed
-  // so a freshly-scaffolded (not adopted) BIDS project is actually
-  // recognizable as BIDS afterward, since detectProject's isBids check has
-  // nothing else to go on for a project that never had this file to begin
-  // with. Idempotent: never overwrites an existing marker (e.g. one already
-  // brought in by an adopted folder).
+  // Makes a folder BIDS when the person says it is one: a new BIDS project, or the tick for a study folder. Writes
+  // dataset_description.json, or adds the missing BIDSVersion to it. A file that already names a version, or cannot be
+  // read, is left as it is.
   async ensureBidsMarker(projectPath, metadata = {}) {
-    const markerPath = join(projectPath, BIDS_MARKER_FILE)
-    if (await fileExists(markerPath)) {
+    const markerPath = join(projectPath, BIDS_MARKER)
+    const current = await readMarker(markerPath)
+    const fields = current !== null && typeof current === 'object' && !Array.isArray(current) ? current : null
+    if (current !== undefined && (!fields || isStudyDescription(fields))) {
       return { created: false, markerPath }
     }
 
     const name = metadata.name?.trim() || basename(projectPath)
-    const content = `${JSON.stringify({ Name: name, BIDSVersion: '1.8.0' }, null, 2)}\n`
-    await writeFile(markerPath, content, 'utf8')
+    const content = `${JSON.stringify({ ...(fields ?? { Name: name }), BIDSVersion: '1.8.0' }, null, 2)}\n`
+    await writeFile(markerPath, content, { encoding: 'utf8', flag: current === undefined ? 'wx' : 'w' })
     return { created: true, markerPath }
   }
 

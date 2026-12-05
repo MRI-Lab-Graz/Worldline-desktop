@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
-import { isBidsProject, isPrismProject } from './prism-gate.js'
+import { studyOf } from './prism-gate.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
 export const LABEL_MAX_BYTES = 4096
@@ -402,7 +402,8 @@ async function waitingOnAdjusted(runner, repo) {
 
 const DERIVATIVES = { code: 'DERIVATIVES_IN_RAW', message: 'derivatives/ does not belong in the raw data. Make results in an analysis.' }
 const MAX_NESTED_DEPTH = 8
-const isDatasetProject = async (repo) => (await isBidsProject(repo)) || isPrismProject(repo)
+// Throws when git cannot say: every caller refuses then.
+const isDatasetProject = async (runner, repo) => (await studyOf({ runner, projectPath: repo })).kind !== null
 // How Windows reads a path: any case, and without the dots and spaces that end a name ('.' and '..' stay).
 const fold = (path) => path.split('/').map((name) => name.replace(/(?<=[^. ])[. ]+$/, '')).join('/').toLowerCase()
 export const inDerivatives = (path) => fold(path).split('/')[0] === 'derivatives'
@@ -410,7 +411,7 @@ const slashed = (path) => path.replaceAll('\\', '/')
 
 // Is derivatives/ to be left out when this project is prepared or nested?
 export async function keepsDerivativesOut(runner, repo) {
-  if (!(await isDatasetProject(repo))) {
+  if (!(await isDatasetProject(runner, repo))) {
     return false
   }
   const info = await analysisInfo(runner, repo)
@@ -576,7 +577,11 @@ async function derivativesRefusal(runner, commandName, request) {
   const selected = given.length > 0 ? place(prefix, given) : null
 
   for (const { root, inner } of levels) {
-    if (!(await isDatasetProject(root))) {
+    const dataset = await isDatasetProject(runner, root).catch(() => null)
+    if (dataset === null) {
+      return cannotTell('It could not be read whether this is a BIDS or PRISM project.')
+    }
+    if (!dataset) {
       continue
     }
     // In the folder's own repository only derivatives/ matters; in one lying under derivatives/, everything does.
@@ -1617,7 +1622,7 @@ async function rawSendRefusal(runner, commandName, request, { root, info }) {
   if (own) {
     ranges.push({ tip: 'HEAD', from: own })
   }
-  const dataset = await isDatasetProject(root)
+  const dataset = await isDatasetProject(runner, root)
   for (const { tip, from } of ranges) {
     if (tags && (await must(runner, root, 'rev-list', '-1', ...exclude, '--end-of-options', tip)).trim() === '') {
       continue
@@ -1685,7 +1690,7 @@ export async function checkSend(runner, commandName, request) {
         if (!refusal) {
           await resultFolders(runner, root, info)
         }
-      } else if (inDerivatives(inner) && await isDatasetProject(root)) {
+      } else if (inDerivatives(inner) && await isDatasetProject(runner, root)) {
         refusal = SEND_DERIVATIVES
       }
       if (refusal) {

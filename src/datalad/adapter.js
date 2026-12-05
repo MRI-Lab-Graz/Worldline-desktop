@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
 import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
@@ -971,11 +972,13 @@ export class DataLadAdapter {
       if (tracked.failed || addable.failed) return { failed: tracked.failed ? tracked : addable }
       if (!tracked.stdout && addable.stdout) paths.push(prefix + path)
     }
-    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+    const inners = await mapAtOnce(await this.#readSubdatasetPathsFromGitModules(root), async (name) => {
       const folder = join(root, name)
       // A symbolic link could point at another repository: only a real folder counts as installed.
-      if (!(await lstat(folder).catch(() => null))?.isDirectory()) continue
-      const inner = await this.#removedFoldersStillHere(folder, runOptions, `${prefix}${name}/`)
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return { paths: [] }
+      return this.#removedFoldersStillHere(folder, runOptions, `${prefix}${name}/`)
+    })
+    for (const inner of inners) {
       if (inner.failed) return inner
       paths.push(...inner.paths)
     }

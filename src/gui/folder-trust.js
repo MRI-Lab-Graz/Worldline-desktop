@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { ProcessRunner } from '../datalad/process-runner.js'
 import { isAnalysisBranchName } from '../datalad/analysis.js'
+import { mapAtOnce } from '../datalad/at-once.js'
 
 // A repo copied from a zip, USB stick or shared folder brings its own .git/config, and git runs
 // programs named there (filters, ssh commands, ...). Hooks are not part of this: every command the app
@@ -229,14 +230,12 @@ export async function localRemotePaths(runner, repo, depth = 0) {
   if (linksFailed || (links.length > 0 && depth >= MAX_NESTED_DEPTH)) {
     throw new Error('Not pushed: the nested datasets of this project could not be checked.')
   }
-  for (const link of links) {
-    if (!(await exists(join(link, '.git')))) {
-      continue // not installed here, so nothing is pushed from it
-    }
-    for (const remote of await localRemotePaths(runner, link, depth + 1)) {
-      if (!present.some((known) => known.path === remote.path)) {
-        present.push(remote)
-      }
+  const nested = await mapAtOnce(links, async (link) =>
+    // not installed here: nothing is pushed from it
+    (await exists(join(link, '.git'))) ? localRemotePaths(runner, link, depth + 1) : [])
+  for (const remote of nested.flat()) {
+    if (!present.some((known) => known.path === remote.path)) {
+      present.push(remote)
     }
   }
   return present
@@ -472,22 +471,30 @@ export async function findExecVectors(projectPath, { runner = new ProcessRunner(
     limit = `more than ${maxEntries} files and folders`
   }
 
-  while (queue.length > 0) {
-    const repo = queue.shift()
+  // Several repositories at once; what they find is taken in the order they were queued.
+  const look = async (repo) => {
     const rel = relative(root, repo)
     const prefix = rel && !rel.startsWith('..') ? `${rel}: ` : ''
-    found.push(...(await scanRepo(runner, repo, prefix)))
+    const vectors = await scanRepo(runner, repo, prefix)
     const { links, failed } = await gitlinks(runner, repo)
     if (failed) {
-      found.push(`${NOT_FULLY_SCANNED} (cannot list the nested repositories of ${prefix || 'the folder'})`)
+      vectors.push(`${NOT_FULLY_SCANNED} (cannot list the nested repositories of ${prefix || 'the folder'})`)
     }
+    const nested = []
     for (const link of links) {
       const info = await lstat(link).catch(() => null)
       if (info?.isSymbolicLink()) {
-        found.push(`${prefix}${relative(repo, link)}: path is a symlink`)
+        vectors.push(`${prefix}${relative(repo, link)}: path is a symlink`)
       } else if (info?.isDirectory() && (await lstat(join(link, '.git')).catch(() => null))) {
-        enqueue(link)
+        nested.push(link)
       }
+    }
+    return { vectors, nested }
+  }
+  while (queue.length > 0) {
+    for (const { vectors, nested } of await mapAtOnce(queue.splice(0), look)) {
+      found.push(...vectors)
+      nested.forEach(enqueue)
     }
   }
 

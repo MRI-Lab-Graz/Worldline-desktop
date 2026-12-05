@@ -7,9 +7,9 @@ import { joinProjectPath, existingFolderProblem, describeFoundStudy } from '../s
 const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('joins location and name with the separator the location uses', () => {
-  assert.deepEqual(joinProjectPath('/Users/karl/work', 'my-study'), { path: '/Users/karl/work/my-study' })
-  assert.deepEqual(joinProjectPath('/Users/karl/work/', ' my study '), { path: '/Users/karl/work/my study' })
-  assert.deepEqual(joinProjectPath('C:\\Users\\karl', 'study'), { path: 'C:\\Users\\karl\\study' })
+  assert.deepEqual(joinProjectPath('/Users/ana/work', 'my-study'), { path: '/Users/ana/work/my-study' })
+  assert.deepEqual(joinProjectPath('/Users/ana/work/', ' my study '), { path: '/Users/ana/work/my study' })
+  assert.deepEqual(joinProjectPath('C:\\Users\\ana', 'study'), { path: 'C:\\Users\\ana\\study' })
   assert.deepEqual(joinProjectPath('/', 'study'), { path: '/study' })
 })
 

@@ -15,6 +15,8 @@ Easier to find your way: choosing data, Sync, Setup and Run & record.
 - **Save and Send are faster** on projects with many nested folders, and the data check badge is remembered after a restart.
 - **Fixed:** a branch switched outside the app while Save was looking for changes no longer receives that save.
 - **Fixed:** the Windows installer installs DataLad 1.8.0, as the macOS one does. Linux shows the app icon on Fedora.
+- **Lab server helper:** `worldline-ensure-subjects` no longer has a default folder. When you reinstall it, set your projects folder (see Server setup).
+- **Citing the software:** the repository now carries citation details for GitHub and Zenodo.
 
 ## 0.7.0
 

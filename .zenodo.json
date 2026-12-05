@@ -1,0 +1,13 @@
+{
+  "title": "Worldline Desktop",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "MIT",
+  "description": "<p>Stable, secure, cross-platform version control for research data.</p><p>Documentation: <a href=\"https://worldline-desktop.readthedocs.io/\">worldline-desktop.readthedocs.io</a></p>",
+  "creators": [
+    { "name": "Koschutnig, Karl", "orcid": "0000-0001-6234-0498", "affiliation": "University of Graz" }
+  ],
+  "related_identifiers": [
+    { "identifier": "https://worldline-desktop.readthedocs.io/", "relation": "isDocumentedBy", "scheme": "url", "resource_type": "publication-softwaredocumentation" }
+  ]
+}

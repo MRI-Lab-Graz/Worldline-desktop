@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Security first, fail closed. Additive only: the script and the app never delete, replace, reconfigure, force-push or pass `--existing`.
-- The server script is the authority. Its root is `/datalad/mri/MRI-Lab_Repository` (override with `WORLDLINE_ROOT` for tests and other labs). A project is a direct child of the root; a subject is a direct child of a project.
+- The server script is the authority. Its root is `/data/lab-repository` (override with `WORLDLINE_ROOT` for tests and other labs). A project is a direct child of the root; a subject is a direct child of a project.
 - Client side: the project's `origin` must be `ssh://<host>/<root>/<project>` and lie under a saved Connection Favorite, else the step does nothing and Send behaves as today.
 - No confirmation dialog (user decision). The result is reported afterwards in plain words.
 - No passwords and no relaxed host-key checking: `ssh -o BatchMode=yes -o ConnectTimeout=30 -- <host> <one command string>`.

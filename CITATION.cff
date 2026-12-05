@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: Worldline Desktop
+abstract: "Stable, secure, cross-platform version control for research data."
+type: software
+authors:
+  - family-names: Koschutnig
+    given-names: Karl
+    orcid: "https://orcid.org/0000-0001-6234-0498"
+    affiliation: "University of Graz"
+license: MIT
+version: 0.8.0
+date-released: "2026-12-05"
+repository-code: "https://github.com/MRI-Lab-Graz/Worldline-desktop"
+url: "https://worldline-desktop.readthedocs.io/"

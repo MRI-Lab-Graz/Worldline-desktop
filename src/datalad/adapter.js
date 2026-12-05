@@ -1418,18 +1418,7 @@ export class DataLadAdapter {
       const kept = await keptBesides(annexed.map((file) => file.path))
       return [...annexed.map((file) => ({ ...file, path: prefix + file.path })), ...kept]
     }
-    // At most 8 repos at a time (Windows spawns are slow); results stay in listDatasets order.
-    const results = new Array(datasets.length)
-    let next = 0
-    await Promise.all(
-      Array.from({ length: Math.min(8, datasets.length) }, async () => {
-        while (next < datasets.length) {
-          const index = next++
-          results[index] = await listOne(datasets[index])
-        }
-      })
-    )
-    return results.flat()
+    return (await mapAtOnce(datasets, listOne)).flat()
   }
 
   async #collectSubdatasets(rootPath, currentPath, relativePrefix, datasets) {

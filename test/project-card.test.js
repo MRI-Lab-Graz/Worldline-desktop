@@ -118,7 +118,7 @@ test('"Work on this project" comes first, directly under the header, above the p
 test('the project block is compact: facts share lines, no "Right now" heading, "Current project" only read aloud', () => {
   assert.match(html, /<p id="current-project-title" class="sr-only">Current Project<\/p>/)
   assert.doesNotMatch(html, />Right now</i)
-  assert.match(html, /<div class="strip-facts">\s*<p id="current-project-path"[^>]*>[^<]*<\/p>\s*<p id="current-project-nested-info"[^>]*><\/p>\s*<\/div>/)
+  assert.match(html, /<div class="strip-facts">\s*<p id="current-project-path"[^>]*>[^<]*<\/p>\s*<p id="current-project-nested-info"[^>]*><\/p>\s*<p id="current-project-check-note"[^>]*><\/p>\s*<\/div>/)
   assert.match(html, /<div class="strip-saved">\s*<p id="project-status-line"[^>]*>[^<]*<\/p>\s*<p id="last-commit-meta"[^>]*>[^<]*<\/p>\s*<\/div>/)
   const css = readFileSync(new URL('../src/gui/renderer/styles.css', import.meta.url), 'utf8')
   for (const selector of ['.strip-facts', '.strip-saved', '.work-bar']) {

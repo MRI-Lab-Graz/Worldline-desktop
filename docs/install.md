@@ -34,10 +34,12 @@ checks it against a checksum written into the script itself, and sets everything
 > distribution (it never runs `sudo` itself). See [datalad.org](https://www.datalad.org/) for more. The app's
 > diagnostics screen tells you what's missing.
 
-**PRISM projects** (a `project.json` in the project folder) get a PRISM badge. The project card shows **✓ valid** or the number of problems, and in the Save area the **Is it valid?** box shows the result with a **Check again** button. Save only goes through when
+**Any research folder works.** A project that is neither BIDS nor PRISM is saved as it is: you pick the files, nothing is checked and no folder is turned into a sub-dataset. The app tells the kinds apart by what two files in the project folder say.
+
+**PRISM projects** (a BIDS project whose `project.json` names `PRISM.Version`; older PRISM projects are recognised by `TaskDefinitions` or `Metadata.SchemaVersion`) get a PRISM badge. The project card shows **✓ valid** or the number of problems, and in the Save area the **Is it valid?** box shows the result with a **Check again** button. Save only goes through when
 the PRISM validator (which includes the BIDS check) reports the whole project valid; the save that adds
-`project.json` is the exception. **BIDS projects** (a `dataset_description.json` and no `project.json`) are checked
-the same way before every save, with the BIDS validator. Both come with the one validator install, so there is no extra install. Files that are annexed but not downloaded do not count as errors. The
+`project.json` is the exception. **BIDS projects** (a `dataset_description.json` that names a `BIDSVersion`) are checked
+the same way before every save, with the BIDS validator. A marker file the app cannot read (damaged, or not downloaded yet) counts, and a project once saved as BIDS or PRISM stays one. Both come with the one validator install, so there is no extra install. Files that are annexed but not downloaded do not count as errors. The
 validator installs privately from **Setup → Tools on this computer → PRISM Validator** (needs internet once). To remove it on macOS/Linux, delete `~/Library/Application Support/Worldline Desktop/env` (macOS) or `~/.config/Worldline Desktop/env` (Linux); Windows uninstall removes it automatically. Once installed, the validator updates itself in the background a few seconds after the app starts (only to releases at least 3 days old, and only if the new one passes a self-check; otherwise the old one stays). The app also shows a notice when DataLad or git-annex have a newer version, with a **Skip this version** button; it never installs those. Administrators can turn all update checks off (`WORLDLINE_DESKTOP_DISABLE_UPDATE_CHECK=1`, see SECURITY.md).
 
 ## First launch: your name and email
@@ -176,7 +178,8 @@ No SSH or server setup is involved.
 ## A study folder you already have
 
 **Create Project → Use a study folder I already have**, pick the folder, and press **Set Up This Folder**. The app
-says what it found (a BIDS study, a PRISM study or an ordinary folder) and asks whether you trust the folder. Your
+says what it found (a BIDS study, a PRISM study or an ordinary folder) and asks whether you trust the folder. For an
+ordinary folder with `sub-…` folders you can tick **This is a BIDS study**; only then is it treated as one. Your
 files stay where they are, and nothing of yours is saved until you press **Save**. A folder that already uses Git or
 DataLad is not converted: open it under **Open Project**. Keep a backup of a study that exists only once.
 

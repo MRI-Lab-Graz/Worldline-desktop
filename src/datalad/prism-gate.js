@@ -66,7 +66,7 @@ async function savedStudy({ runner, projectPath }) {
     if (result.exitCode !== 0) throw new Error(`git could not read what was saved: ${result.stderr || `exit ${result.exitCode}`}`)
     return result.stdout
   }
-  const head = await git('rev-parse', '-q', '--verify', 'HEAD')
+  const head = await git('rev-parse', '-q', '--verify', '--end-of-options', 'HEAD')
   if (head.exitCode === 1) return judge({}) // nothing saved yet
   if (head.exitCode !== 0) throw new Error(`git could not read what was saved: ${head.stderr || `exit ${head.exitCode}`}`)
   const listed = await must('ls-tree', '-z', '-l', 'HEAD', '--', BIDS_MARKER, PRISM_MARKER)

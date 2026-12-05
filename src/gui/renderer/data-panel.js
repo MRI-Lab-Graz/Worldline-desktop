@@ -21,32 +21,58 @@ function summaryText({ count, bytes, unknownSize }, allHere) {
   return unknownSize > 0 ? `${text}, size unknown for ${unknownSize} ${unknownSize === 1 ? 'file' : 'files'}` : text
 }
 
-// Every list folds and starts folded; its heading says what is ticked. The list a ticked modality opens is shown.
-function renderGroup(group, selected, opened) {
+const own = (obj, key) => (Object.hasOwn(obj, key) ? obj[key] : undefined)
+
+function renderBox(group, i, checked) {
   const key = esc(group.key)
-  // exclude: a list inside a modality, ticked unless the box was unticked.
-  const isTicked = (value) => (group.exclude ? !selected?.has(value) : Boolean(selected?.has(value)))
+  const id = `data-${key}-${i}`
+  const value = group.values[i]
+  return `<label for="${id}"><input type="checkbox" id="${id}" data-group="${key}" data-value="${esc(value)}"${checked ? ' checked' : ''}> ${esc(group.labels?.[i] ?? value)}</label>`
+}
+
+// What a folded list holds, said in its heading.
+const ABOUT = {
+  sub: (values) => `${values.length} ${values.length === 1 ? 'subject' : 'subjects'}`,
+  ses: (values) => values.join(', '),
+  modality: (values) => values.join(', ')
+}
+
+// Every list folds and starts folded; its heading says what it holds and what is ticked. What is inside a ticked modality is shown.
+function renderGroup(group, selection, open, within) {
+  const key = esc(group.key)
+  const selected = own(selection, group.key)
+  // exclude: a list inside a modality; in a ticked one everything is ticked unless the box was unticked.
+  const isTicked = (value) => (group.exclude ? within && !selected?.has(value) : Boolean(selected?.has(value)))
   const count = group.values.filter(isTicked).length
   const boxes = group.values
     .map((value, i) => {
-      const id = `data-${key}-${i}`
-      const checked = isTicked(value)
-      return `<label for="${id}"><input type="checkbox" id="${id}" data-group="${key}" data-value="${esc(value)}"${checked ? ' checked' : ''}> ${esc(group.labels?.[i] ?? value)}</label>`
+      const box = renderBox(group, i, isTicked(value))
+      const inside = group.inside?.[i]
+      return group.inside ? `<div class="data-modality">${box}${inside ? renderGroup(inside, selection, open, isTicked(value)) : ''}</div>` : box
     })
     .join('')
-  const open = opened ?? Boolean(group.exclude)
+  const shown = own(open, group.key) ?? Boolean(group.exclude && within)
   const kept = (group.kept ?? []).map((label) => `<p class="data-kept">${esc(label)} · already on your computer</p>`).join('')
-  const state = !group.values.length ? 'already on your computer' : count ? `${count} of ${group.values.length} ticked` : 'none ticked'
+  const state = !group.values.length
+    ? ''
+    : `<span class="data-state${count ? ' data-state-on' : ''}">${count ? `${count} of ${group.values.length}` : 'none'} ticked</span>`
+  // A list inside a modality names its recordings; "(physio folder)" stays on the box only.
+  const names = group.exclude
+    ? [...(group.labels ?? group.values), ...(group.kept ?? [])].map((label) => label.replace(' (physio folder)', '')).join(', ')
+    : own(ABOUT, group.key)?.(group.values)
+  const about = names ? `<span class="data-count">${esc(names)}</span> ` : ''
   const buttons = group.values.length
     ? `<button type="button" data-group-all="${key}">All</button> <button type="button" data-group-none="${key}">None</button>`
     : ''
+  const heading = group.exclude
+    ? `<span class="sr-only">Inside ${esc(group.title)}: </span>`
+    : `${esc(group.title)}${group.hint ? ` (${esc(group.hint)})` : ''} `
   return (
-    `<details class="data-group${group.exclude ? ' data-kinds' : ''}" data-fold="${key}"${open ? ' open' : ''}>` +
-    `<summary id="data-fold-${key}">${esc(group.title)}${group.hint ? ` (${esc(group.hint)})` : ''} ` +
-    `<span class="data-count">${state}</span></summary>` +
+    `<details class="data-group${group.exclude ? ' data-kinds' : ''}" data-fold="${key}"${shown ? ' open' : ''}>` +
+    `<summary id="data-fold-${key}">${heading}${about}${state}</summary>` +
     `<fieldset><legend class="sr-only">${esc(group.title)}</legend>` +
     buttons +
-    `<div>${boxes}${kept}</div></fieldset></details>`
+    `<div${group.inside ? ' class="data-modalities"' : ''}>${boxes}${kept}</div></fieldset></details>`
   )
 }
 
@@ -56,14 +82,13 @@ const EMPTY = 'No downloadable files were found. If this project was copied with
 // fitCount: how many files fit the ticks, downloaded or not (0 with a tick = say so; undefined = unknown, say nothing).
 // open: which lists the user opened or folded, by group key.
 export function renderDataPanel({ groups, selection, summary, fileCount, fitCount, open = {} }) {
-  const own = (obj, key) => (Object.hasOwn(obj, key) ? obj[key] : undefined)
   const anyTick = Object.values(selection).some((set) => set?.size > 0)
   const noFit = fileCount !== 0 && anyTick && fitCount === 0 && summary.count === 0
   const off = summary.count === 0 ? ' disabled' : ''
   return (
     (fileCount === 0
       ? `<p role="status">${esc(EMPTY)}</p>`
-      : groups.filter((g) => g.values.length || g.kept?.length).map((g) => renderGroup(g, own(selection, g.key), own(open, g.key))).join('')) +
+      : groups.filter((g) => g.values.length || g.kept?.length).map((g) => renderGroup(g, selection, open)).join('')) +
     (noFit ? '<p role="status">No file fits these choices. Untick something to see more.</p>' : '') +
     `<p id="data-panel-summary" aria-live="polite">${esc(summaryText(summary, anyTick && fitCount > 0))}</p>` +
     `<button type="button" id="data-panel-download"${off} title="Copy the chosen files onto this computer so you can open them">Download selected</button> ` +

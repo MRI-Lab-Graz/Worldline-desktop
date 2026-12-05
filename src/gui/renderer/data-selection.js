@@ -46,17 +46,16 @@ function passes(d, key, set, selection, others) {
 }
 
 /**
- * Subjects, Sessions, Modalities, then one list per ticked modality ("In func", exclude: its ticks are what is NOT
- * unticked), then Run. A value is offered only if some file fits the ticks in all other groups; ticked values always
+ * Subjects, Sessions, Modalities, Run. Modalities has `inside`, one list per value of what that modality holds
+ * (exclude: in a ticked modality the ticks are what is NOT unticked). A value is offered only if some file fits the ticks in all other groups; ticked values always
  * stay visible so they can be unticked.
  * Kinds made only of files stored in git have nothing to tick: they are in the list's `kept` labels.
- * @returns {Array<{ key: string, title: string, hint: string, values: string[], labels?: string[], exclude?: boolean, kept?: string[] }>}
+ * @returns {Array<{ key: string, title: string, hint: string, values: string[], labels?: string[], exclude?: boolean, kept?: string[], inside?: object[] }>}
  */
 export function buildFilterGroups(files, selection = {}) {
   const touched = ticked(selection)
-  const chosen = own(selection, 'modality') ?? new Set()
   const seen = { sub: new Set(), ses: new Set(), modality: new Set(), run: new Set() }
-  const kinds = new Map([...chosen].map((m) => [m, new Map()]))
+  const kinds = new Map()
   const described = describeAll(files)
   const downloadable = new Set(described.filter((d) => !d.kept).map((d) => d.modality))
   for (const d of described) {
@@ -67,7 +66,8 @@ export function buildFilterGroups(files, selection = {}) {
       if (d[key] != null && (!missed.length || (missed.length === 1 && missed[0] === key))) seen[key].add(d[key])
     }
     // A modality's own list shows all it holds for the chosen subjects and sessions, ticked or not.
-    if (kinds.has(d.modality) && touched.every(([key, set]) => key === 'modality' || key === 'run' || passes(d, key, set, selection, true))) {
+    if (d.modality != null && touched.every(([key, set]) => key === 'modality' || key === 'run' || passes(d, key, set, selection, true))) {
+      if (!kinds.has(d.modality)) kinds.set(d.modality, new Map())
       kinds.get(d.modality).set(d.kind, { label: d.label, kept: d.kept && kinds.get(d.modality).get(d.kind)?.kept !== false })
     }
   }
@@ -76,19 +76,22 @@ export function buildFilterGroups(files, selection = {}) {
     if (seen[key].size < least && !own(selection, key)?.size) return []
     const values = [...seen[key]].sort(natural.compare)
     const group = { key, title: TITLES[key], hint: HINTS[key], values }
-    if (key === 'modality') group.labels = values.map((m) => (downloadable.has(m) ? m : `${m} (already on your computer)`))
+    if (key === 'modality') {
+      group.labels = values.map((m) => (downloadable.has(m) ? m : `${m} (already on your computer)`))
+      group.inside = values.map((m) => (kinds.has(m) ? list(m) : null))
+    }
     return [group]
   }
-  const lists = [...kinds.keys()].sort(natural.compare).filter((m) => kinds.get(m).size).map((m) => {
+  const list = (m) => {
     const entries = [...kinds.get(m)].sort((a, b) => natural.compare(a[1].label, b[1].label))
     const boxes = entries.filter(([, kind]) => !kind.kept)
     return {
-      key: WITHOUT + m, title: `In ${m}`, hint: '', exclude: true,
+      key: WITHOUT + m, title: m, hint: '', exclude: true,
       values: boxes.map(([value]) => value), labels: boxes.map(([, kind]) => kind.label),
       kept: entries.filter(([, kind]) => kind.kept).map(([, kind]) => kind.label)
     }
-  })
-  return [...plain('sub', 2), ...plain('ses', 2), ...plain('modality', 1), ...lists, ...plain('run', 1)]
+  }
+  return [...plain('sub', 2), ...plain('ses', 2), ...plain('modality', 1), ...plain('run', 1)]
 }
 
 /**
@@ -140,26 +143,40 @@ export function withCompanions(selected, all, mode) {
   return [...out.values()]
 }
 
-// A modality that is no longer ticked forgets what was unticked in it: ticking it again takes everything.
+// What was unticked inside a modality only counts while it is ticked: ticking or unticking it starts afresh.
 function forget(selection, modalities) {
   const gone = new Set(modalities.map((m) => WITHOUT + m))
   return Object.fromEntries(Object.entries(selection).filter(([key]) => !gone.has(key)))
 }
 
-/** A new selection with one box ticked or unticked. Group keys come from file names, so no plain lookup by key. */
-export function toggleValue(selection, group, value, checked) {
+// Ticking inside a modality that is not ticked yet: take the modality, and leave out all but `wanted`.
+function takeFrom(selection, group, values, wanted) {
+  const modality = group.slice(WITHOUT.length)
+  return {
+    ...selection,
+    modality: new Set(own(selection, 'modality') ?? []).add(modality),
+    [group]: new Set(values.filter((v) => !wanted.includes(v)))
+  }
+}
+
+const unticked = (selection, group) => group.startsWith(WITHOUT) && !own(selection, 'modality')?.has(group.slice(WITHOUT.length))
+
+/** A new selection with one box ticked or unticked; values are the boxes of its group. Group keys come from file names, so no plain lookup by key. */
+export function toggleValue(selection, group, value, checked, values = []) {
+  if (unticked(selection, group)) return checked ? takeFrom(selection, group, values, [value]) : selection
   const set = new Set(own(selection, group) ?? [])
   if (checked !== group.startsWith(WITHOUT)) set.add(value)
   else set.delete(value)
   const next = { ...selection, [group]: set }
-  return group === 'modality' && !checked ? forget(next, [value]) : next
+  return group === 'modality' ? forget(next, [value]) : next
 }
 
 /** A new selection after All (all: true) or None for one group; values are the boxes it shows. */
 export function setGroup(selection, group, values, all) {
+  if (unticked(selection, group)) return all ? takeFrom(selection, group, values, values) : selection
   const set = new Set(all !== group.startsWith(WITHOUT) ? values : [])
   const next = { ...selection, [group]: set }
-  return group === 'modality' && !all ? forget(next, [...(own(selection, group) ?? [])]) : next
+  return group === 'modality' ? forget(next, [...(own(selection, group) ?? []), ...values]) : next
 }
 
 export function summarize(files) {

@@ -2463,12 +2463,44 @@ select:disabled {
 
 .data-panel .data-count {
   margin-left: 8px;
+  overflow-wrap: anywhere;
   font-weight: 400;
   font-size: 0.85rem;
   color: var(--ink-soft);
 }
 
-.data-panel .data-kinds {
+.data-panel .data-modalities {
+  flex-direction: column;
+}
+.data-panel .data-modality {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.data-panel .data-modality > .data-kinds {
+  margin: 0;
+}
+.data-panel .data-kinds[open] {
+  flex: 1 1 20rem;
+}
+.data-panel .data-state {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-accent);
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.data-panel .data-state-on {
+  border-color: var(--teal);
+  background: var(--yellow);
+  color: var(--ink);
+}
+.data-panel .data-kinds > fieldset {
   margin-left: 1.25rem;
   padding-left: 10px;
   border-left: 3px solid var(--line, #d0d7de);

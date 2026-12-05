@@ -2707,11 +2707,13 @@ elements.dataPanelSection.addEventListener('toggle', () => {
   if (elements.dataPanelSection.open) void loadDataPanel()
 })
 
-function setAllInGroup(group, all) {
-  const values = [...elements.dataPanelBody.querySelectorAll('input[data-group]')]
+const boxValues = (group) =>
+  [...elements.dataPanelBody.querySelectorAll('input[data-group]')]
     .filter((box) => box.getAttribute('data-group') === group)
     .map((box) => box.getAttribute('data-value'))
-  state.dataPanel.selection = setGroup(state.dataPanel.selection, group, values, all)
+
+function setAllInGroup(group, all) {
+  state.dataPanel.selection = setGroup(state.dataPanel.selection, group, boxValues(group), all)
   renderDataPanelNow()
 }
 
@@ -2729,7 +2731,7 @@ elements.dataPanelBody.addEventListener('change', (event) => {
   const box = event.target.closest('input[data-group]')
   if (!box) return
   const group = box.getAttribute('data-group')
-  state.dataPanel.selection = toggleValue(state.dataPanel.selection, group, box.getAttribute('data-value'), box.checked)
+  state.dataPanel.selection = toggleValue(state.dataPanel.selection, group, box.getAttribute('data-value'), box.checked, boxValues(group))
   renderDataPanelNow()
 })
 

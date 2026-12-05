@@ -177,8 +177,9 @@ test('toggleValue adds and removes a tick without touching other groups, and sur
 
 
 
-// Choose data: subjects, sessions and modalities; a ticked modality opens the list of what it holds.
-const group = (groups, key) => groups.find((g) => g.key === key)
+// Choose data: subjects, sessions and modalities; each modality holds the list of what is in it.
+const group = (groups, key) =>
+  groups.find((g) => g.key === key) ?? groups.flatMap((g) => g.inside ?? []).find((g) => g?.key === key)
 const tick = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, new Set(v)]))
 const study = [
   f('sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_T1w.nii.gz'),
@@ -194,7 +195,13 @@ const study = [
 ]
 const selected = (selection, files = study) => selectFiles(files, selection, 'get').map((x) => x.path.split('/').at(-1))
 
-test('only subjects, sessions, modalities and run are offered until a modality is ticked', () => {
+test('every modality holds what is in it, ticked or not; there are no further lists', () => {
+  const g = buildFilterGroups(study, tick({ ses: ['3'] }))
+  assert.deepEqual(group(g, 'modality').inside.map((list) => list.key), ['without:func'])
+  assert.deepEqual(group(g, 'modality').inside[0].labels, ['rs · physio'])
+})
+
+test('subjects, sessions, modalities and run are offered', () => {
   const g = buildFilterGroups(study)
   assert.deepEqual(keys(g), ['sub', 'ses', 'modality', 'run'])
   assert.deepEqual(group(g, 'modality').values, ['anat', 'fmap', 'func'])
@@ -204,11 +211,11 @@ test('only subjects, sessions, modalities and run are offered until a modality i
 test('a physio folder is listed under func, with every session that has physio', () => {
   const g = buildFilterGroups(study, tick({ modality: ['func'] }))
   const kinds = group(g, 'without:func')
-  assert.equal(kinds.title, 'In func')
+  assert.equal(kinds.title, 'func')
   assert.equal(kinds.exclude, true)
   assert.deepEqual(kinds.labels, ['ecg · physio (physio folder)', 'nback · bold', 'rs · bold', 'rs · physio', 'rs · sbref'])
   assert.deepEqual(group(g, 'ses').values, ['1', '2', '3'])
-  assert.deepEqual(keys(g), ['sub', 'ses', 'modality', 'without:func', 'run'])
+  assert.deepEqual(keys(g), ['sub', 'ses', 'modality', 'run'])
 })
 
 test('without any func data, physio stays a modality of its own', () => {
@@ -224,7 +231,7 @@ test('PRISM modalities open the same kind of list', () => {
   const g = buildFilterGroups(prism, tick({ modality: ['survey', 'biometrics'] }))
   assert.deepEqual(group(g, 'without:survey').labels, ['ads · survey', 'maia · survey'])
   assert.deepEqual(group(g, 'without:biometrics').labels, ['hgs · biometrics'])
-  assert.deepEqual(keys(g), ['modality', 'without:biometrics', 'without:survey'])
+  assert.deepEqual(group(g, 'modality').inside.map((list) => list.key), ['without:biometrics', 'without:survey'])
 })
 
 test('a ticked modality takes everything in it; unticking a kind leaves just that out', () => {
@@ -248,6 +255,29 @@ test('None leaves the whole list out, All brings it back, and unticking the moda
   assert.equal(selected(again).length, 7)
   assert.equal(selected(setGroup(setGroup(none, 'modality', ['func'], false), 'modality', ['func'], true)).length, 7)
   assert.deepEqual([...setGroup({}, 'sub', ['01', '02'], true).sub], ['01', '02'])
+})
+
+test('ticking a kind in an unticked modality takes only that kind', () => {
+  const values = group(buildFilterGroups(study), 'without:func').values
+  const rsBold = values.find((v) => v === 'task-rs_bold')
+  const sel = toggleValue({}, 'without:func', rsBold, true, values)
+  assert.deepEqual([...sel.modality], ['func'])
+  assert.deepEqual(selected(sel), ['sub-01_ses-1_task-rs_bold.nii.gz'])
+  // unticking it again must not turn into "no modality filter", which would take everything
+  assert.deepEqual(selected(toggleValue(sel, 'without:func', rsBold, false, values)), [])
+})
+
+test('All inside an unticked modality ticks it with everything; None there changes nothing', () => {
+  const values = group(buildFilterGroups(study), 'without:func').values
+  assert.equal(selected(setGroup({}, 'without:func', values, true)).length, 7)
+  const none = setGroup({}, 'without:func', values, false)
+  assert.deepEqual(selected(none), [])
+  assert.equal(selected(toggleValue(none, 'modality', 'func', true)).length, 7)
+})
+
+test('a folder whose name starts with a dot is not a modality', () => {
+  const g = buildFilterGroups([f('sub-01/anat/sub-01_T1w.nii.gz'), f('sub-01/.datalad/config')])
+  assert.deepEqual(group(g, 'modality').values, ['anat'])
 })
 
 test('Run narrows only files that have a run', () => {
@@ -296,7 +326,7 @@ const stored = [
 
 test('files stored in git are listed with their modality, as already here and without a box', () => {
   const groups = buildFilterGroups(listable(stored), { modality: new Set(['func', 'survey']) })
-  const byKey = (key) => groups.find((g) => g.key === key)
+  const byKey = (key) => group(groups, key)
   assert.deepEqual(byKey('modality').values, ['func', 'survey'])
   assert.deepEqual(byKey('modality').labels, ['func', 'survey (already on your computer)'])
   assert.deepEqual(byKey('without:func').labels, ['rest · bold'])

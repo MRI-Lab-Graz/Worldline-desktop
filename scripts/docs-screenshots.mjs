@@ -211,7 +211,7 @@ try {
   }
   await tick('sub', '01')
   await tick('sub', '02')
-  await tick('modality', 'anat') // opens the list "In anat", all ticked
+  await tick('modality', 'anat') // unfolds what anat holds, all ticked
   await shot('13-choose-data')
 
   // Delete dialog: only ever opened and cancelled. The name is never typed, so nothing can be deleted.

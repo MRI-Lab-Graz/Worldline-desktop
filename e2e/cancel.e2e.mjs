@@ -107,13 +107,12 @@ test('output of a running command is streamed as activity events for its runId',
   await running
 })
 
-test('the dialog starts a run, the running strip shows live output and Cancel stops the command', async () => {
+test('the panel starts a run, the running strip shows live output and Cancel stops the command', async () => {
   const pidFile = join(root, 'ui-pid.txt')
   await app.page.evaluate(() => {
     if (document.getElementById('project-tools').hidden) document.getElementById('open-tools').click()
-    document.querySelector('[data-nav-target="time-machine-zone"]').click()
+    document.querySelector('[data-nav-target="run-record-section"]').click()
   })
-  await app.page.click('#open-run')
   await app.page.fill('#run-command', slowCommand(pidFile))
   await app.page.click('#run-submit')
 
@@ -125,7 +124,9 @@ test('the dialog starts a run, the running strip shows live output and Cancel st
     { timeout: 15_000 }
   )
   assert.equal(await app.page.evaluate(() => document.getElementById('running-commands').hidden), false)
-  assert.equal(await app.page.evaluate(() => document.getElementById('run-overlay').hidden), true, 'the form is closed, so Cancel is reachable')
+  // A second run cannot be started from the form while this one goes, whatever is typed.
+  await app.page.fill('#run-inputs', 'x')
+  assert.equal(await app.page.evaluate(() => document.getElementById('run-submit').disabled), true)
 
   await app.page.evaluate(() => document.querySelector('#running-commands [data-cancel-run]').click())
 
@@ -135,4 +136,5 @@ test('the dialog starts a run, the running strip shows live output and Cancel st
   await waitFor(() => !isAlive(pid))
   const output = await app.page.evaluate(() => document.getElementById('command-output').textContent)
   assert.match(output, /Stopped by you/)
+  assert.notEqual(await app.page.inputValue('#run-command'), '', 'a stopped run keeps what was typed')
 })

@@ -395,7 +395,7 @@
             <span class="work-bar-open">Work on this project <span aria-hidden="true">▸</span></span>
             <span class="work-bar-close">Hide tools <span aria-hidden="true">▾</span></span>
           </span>
-          <span class="work-bar-hint">Files, Sync, History, Health, Branches &amp; Ignore</span>
+          <span class="work-bar-hint">Files, Sync, History, Run &amp; record, Health, Branches &amp; Ignore</span>
         </button>
         <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
           <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
@@ -554,6 +554,10 @@
             <button type="button" class="onboarding-tile" data-nav-target="time-machine-zone" role="tab" aria-selected="false" aria-controls="time-machine-zone">
               <span class="onboarding-tile-icon" aria-hidden="true">⏳</span>
               <span class="onboarding-tile-label">History</span>
+            </button>
+            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
+              <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
+              <span class="onboarding-tile-label">Run &amp; record</span>
             </button>
             <button type="button" class="onboarding-tile" data-nav-target="project-health-panel" role="tab" aria-selected="false" aria-controls="project-health-panel">
               <span class="onboarding-tile-icon" aria-hidden="true">🩺</span>
@@ -769,6 +773,37 @@
 
         </section>
 
+        <section id="run-record-section" class="card reveal" aria-labelledby="run-title" role="tabpanel" hidden>
+          <div class="section-head">
+            <h2 id="run-title">Run &amp; record</h2>
+          </div>
+          <p class="lede-small">Runs in the project folder through your system shell, like a terminal; pipes and redirects work. DataLad records the command, so the result can be repeated.</p>
+          <form id="run-form">
+            <label class="field">
+              <span>Command</span>
+              <textarea id="run-command" rows="3" spellcheck="false" placeholder="python summarize.py"></textarea>
+            </label>
+            <label class="field">
+              <span>Inputs (optional, one per line)</span>
+              <textarea id="run-inputs" rows="2" spellcheck="false" placeholder="data.csv"></textarea>
+              <p class="hint-inline">Files the command reads. They are downloaded first if they are not on this computer.</p>
+            </label>
+            <label class="field">
+              <span>Outputs (optional, one per line)</span>
+              <textarea id="run-outputs" rows="2" spellcheck="false" placeholder="summary.txt"></textarea>
+              <p class="hint-inline">Files the command writes. Existing ones are made writable first.</p>
+            </label>
+            <label class="field">
+              <span>Message</span>
+              <input id="run-message" type="text" placeholder="What does this run produce?" />
+            </label>
+            <p id="run-hint" class="hint-inline hint-inline-warning" role="status"></p>
+            <div class="row-actions">
+              <button id="run-submit" class="button button-primary button-inline" type="submit">Run &amp; record</button>
+            </div>
+          </form>
+        </section>
+
         <section id="time-machine-zone" class="card reveal" aria-labelledby="time-machine-title" role="tabpanel" hidden>
           <div class="section-head">
             <h2 id="time-machine-title">History — Browse &amp; Restore Past Saves</h2>
@@ -777,10 +812,6 @@
             Browse the full history of this project, restore individual files from any past save point,
             or branch from one — nothing changes unless you explicitly restore a file.
           </p>
-          <div class="row-actions">
-            <button id="open-run" class="button button-ghost button-inline" type="button">Run &amp; record…</button>
-          </div>
-
           <section class="status-box" aria-labelledby="tm-history-title">
             <div class="section-head branch-head">
               <h3 id="tm-history-title">Save History</h3>
@@ -845,36 +876,6 @@
         <summary>Command log</summary>
         <pre id="command-log-output" tabindex="0" aria-label="Commands and their output"></pre>
       </details>
-    </div>
-
-    <div id="run-overlay" class="global-busy-overlay" hidden>
-      <form id="run-form" class="global-busy-card identity-card" role="dialog" aria-modal="true" aria-labelledby="run-title">
-        <h2 id="run-title">Run &amp; record</h2>
-        <p class="lede-small">Runs in the project folder through your system shell, like a terminal; pipes and redirects work. DataLad records the command, so the result can be repeated.</p>
-        <label class="field">
-          <span>Command</span>
-          <textarea id="run-command" rows="3" spellcheck="false" placeholder="python summarize.py"></textarea>
-        </label>
-        <label class="field">
-          <span>Inputs (optional, one per line)</span>
-          <textarea id="run-inputs" rows="2" spellcheck="false" placeholder="data.csv"></textarea>
-          <p class="hint-inline">Files the command reads. They are downloaded first if they are not on this computer.</p>
-        </label>
-        <label class="field">
-          <span>Outputs (optional, one per line)</span>
-          <textarea id="run-outputs" rows="2" spellcheck="false" placeholder="summary.txt"></textarea>
-          <p class="hint-inline">Files the command writes. Existing ones are made writable first.</p>
-        </label>
-        <label class="field">
-          <span>Message</span>
-          <input id="run-message" type="text" placeholder="What does this run produce?" />
-        </label>
-        <p id="run-hint" class="hint-inline hint-inline-warning" role="status"></p>
-        <div class="row-actions">
-          <button id="run-cancel" class="button button-ghost button-inline" type="button">Cancel</button>
-          <button id="run-submit" class="button button-inline" type="submit">Run &amp; record</button>
-        </div>
-      </form>
     </div>
 
     <div id="identity-overlay" class="global-busy-overlay" hidden>

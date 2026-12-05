@@ -140,14 +140,12 @@ try {
   await shot('08-branches-merge')
 
   // Tutorial 06: Run & record, and the Sync tool.
-  await tab('time-machine-zone')
-  await page.click('#open-run')
+  await tab('run-record-section')
   await page.fill('#run-command', 'python summarize.py')
   await page.fill('#run-inputs', 'data/participants.tsv')
   await page.fill('#run-outputs', 'summary.txt')
   await page.fill('#run-message', 'Summary table for the paper')
-  await shot('10-run-and-record', false) // a dialog covers only the window
-  await page.click('#run-cancel')
+  await shot('10-run-and-record')
   await tab('sync-data-section')
   await shot('11-sync')
 

@@ -16,7 +16,7 @@ test('Home holds Save; Tools holds every other panel', () => {
   const tools = at('id="project-tools"')
   assert.ok(at('id="project-home"') < at('id="save-checkpoint-panel"'))
   assert.ok(at('id="save-checkpoint-panel"') < tools, 'Save is on Home, before the Tools view')
-  for (const id of ['sync-data-section', 'files-panel', 'project-health-panel', 'project-setup-zone', 'time-machine-zone']) {
+  for (const id of ['sync-data-section', 'files-panel', 'project-health-panel', 'project-setup-zone', 'time-machine-zone', 'run-record-section']) {
     assert.ok(at(`id="${id}"`) > tools, `${id} is inside Tools`)
   }
 })
@@ -30,7 +30,7 @@ test('Tools is hidden by default and has open and back buttons', () => {
 test('the Save tile is gone and the list items are renamed', () => {
   assert.doesNotMatch(html, /data-nav-target="save-checkpoint-panel"/)
   assert.doesNotMatch(html, /id="save-checkpoint-panel"[^>]*role="tabpanel"/)
-  for (const label of ['Files', 'Sync', 'History', 'Health', 'Branches &amp; Ignore']) {
+  for (const label of ['Files', 'Sync', 'History', 'Run &amp; record', 'Health', 'Branches &amp; Ignore']) {
     assert.match(html, new RegExp(`<span class="onboarding-tile-label">${label}</span>`), label)
   }
 })
@@ -150,4 +150,11 @@ test('no dead Sync hint, and attention rows use one delegated click listener', (
   assert.doesNotMatch(app, /syncDataSummaryHint/)
   assert.match(app, /elements\.attentionRows\.addEventListener\('click'/)
   assert.doesNotMatch(fnBody('function renderAttentionRows'), /addEventListener/)
+})
+
+test('the button that opens the tools names every tool, in the order of the tiles', () => {
+  const html = read('../src/gui/renderer/index.html')
+  const labels = [...html.matchAll(/<span class="onboarding-tile-label">([^<]+)<\/span>/g)].map((match) => match[1])
+  const tools = labels.slice(labels.indexOf('Files'), labels.indexOf('Branches &amp; Ignore') + 1)
+  assert.ok(html.includes(`<span class="work-bar-hint">${tools.join(', ')}</span>`), tools.join(', '))
 })

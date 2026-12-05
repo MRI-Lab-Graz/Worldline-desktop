@@ -21,9 +21,13 @@ export function defaultRunMessage(command) {
 
 /**
  * @param {{ command: string, message: string, clean: boolean | undefined }} input clean: no unsaved changes
- *   (undefined until the status was read; DataLad refuses a dirty project anyway)
+ *   (undefined until the status was read; DataLad refuses a dirty project anyway). busy: a run is going, or the
+ *   window is changing folder
  */
-export function computeRunGating({ command, message, clean }) {
+export function computeRunGating({ command, message, clean, busy }) {
+  if (busy) {
+    return { disabled: true, hint: '' }
+  }
   if (clean === false) {
     return { disabled: true, hint: 'Save your changes first, so the result contains only what this command made.' }
   }

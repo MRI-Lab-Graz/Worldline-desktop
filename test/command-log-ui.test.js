@@ -24,7 +24,7 @@ test('the log is off by default, read-only and written as text', () => {
 
 test('the log sits at the very bottom of the page, under raw data and analyses alike', () => {
   const html = read('renderer/index.html').replace(/\r\n/g, '\n')
-  assert.match(html, /<pre id="command-log-output"[^>]*><\/pre>\n\s*<\/details>\n\s*<\/div>\n\n\s*<div id="run-overlay"/)
+  assert.match(html, /<pre id="command-log-output"[^>]*><\/pre>\n\s*<\/details>\n\s*<\/div>\n\n\s*<div id="identity-overlay"/)
 })
 
 test('actions collect the log and send it to the page', () => {

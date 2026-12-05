@@ -77,9 +77,15 @@ test('Accessibility · the brand colour reaches 4.5:1 for small text and primary
     const ratios = await app.page.evaluate(() => {
       const channel = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
       const lum = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-      const rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number)
       const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
-      const amber = rgb(getComputedStyle(document.documentElement).getPropertyValue('--teal').trim().replace(/^#(..)(..)(..)$/, (_, r, g, b) => `rgb(${parseInt(r, 16)},${parseInt(g, 16)},${parseInt(b, 16)})`))
+      // The browser paints the colour, so any CSS notation is read right: a button's colour is reported as oklch().
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')
+      const rgb = (css) => {
+        canvas.fillStyle = css
+        canvas.fillRect(0, 0, 1, 1)
+        return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      }
+      const amber = rgb(getComputedStyle(document.documentElement).getPropertyValue('--teal').trim())
       const button = document.querySelector('.button-primary')
       return {
         amberOnWhite: ratio(amber, [255, 255, 255]),

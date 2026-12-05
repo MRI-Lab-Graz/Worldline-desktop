@@ -212,6 +212,8 @@ try {
   await tick('sub', '01')
   await tick('sub', '02')
   await tick('modality', 'anat') // unfolds what anat holds, all ticked
+  await page.evaluate(() => { document.querySelector('[data-fold="modality"]').open = true }) // show anat and what it holds
+  await settle()
   await shot('13-choose-data')
 
   // Delete dialog: only ever opened and cancelled. The name is never typed, so nothing can be deleted.

@@ -26,18 +26,6 @@ function describeLocation(url) {
   return `a folder at ${shown}`
 }
 
-function sendPart(ahead) {
-  if (!known(ahead)) return 'your saves: not checked yet'
-  if (ahead === 0) return 'All your saves are there'
-  return `${plural(ahead, 'save', 'saves')} of yours ${ahead === 1 ? 'is' : 'are'} not there yet`
-}
-
-function getPart(behind) {
-  if (!known(behind)) return 'saves from others: not checked yet'
-  if (behind === 0) return 'nothing new from others'
-  return `${plural(behind, 'new save', 'new saves')} from others ${behind === 1 ? 'is' : 'are'} waiting`
-}
-
 function count(n, none) {
   return !known(n) ? 'not checked yet' : n === 0 ? none : `${n} waiting`
 }
@@ -47,27 +35,51 @@ function count(n, none) {
  */
 export function describeSync(health) {
   const update = { label: 'Get updates', help: '', countText: '' }
-  const publish = { label: 'Send my saves', help: '', countText: '' }
-  if (!health?.hasUpstream) return { remoteLine: '', statusLine: '', update, publish }
+  const publish = { label: 'Send my saves', help: '', countText: '', warn: false }
+  if (!health?.hasUpstream) return { remoteLine: '', update, publish }
 
   const name = health.upstream?.split('/')[0] || 'the remote'
   const remoteLine = health.remoteUrl ? `${name} — ${describeLocation(health.remoteUrl)}` : name
   const { ahead, behind } = health
-  const statusLine =
-    ahead === 0 && behind === 0
-      ? 'Everything is in sync.'
-      : !known(ahead) && !known(behind)
-        ? 'Not checked yet.'
-        : `${sendPart(ahead)} · ${getPart(behind)}`
-
   update.help = 'Bring in saves that others (or another computer) added there. Nothing of yours is changed. (called Update)'
   update.countText = count(behind, 'none waiting')
   publish.help =
     health.sourceAccepts === 'no'
       ? `${name} does not accept changes from you, so sending will most likely be turned down. Your saves stay safe on this computer; add your own remote below to share them. You can still try. (called Publish)`
       : `Copy the saves you made here to ${name}, so others can get them. (called Publish)`
+  publish.warn = health.sourceAccepts === 'no' // then the explanation is shown, not only a tooltip
   publish.countText = count(ahead, 'nothing to send')
-  return { remoteLine, statusLine, update, publish }
+  return { remoteLine, update, publish }
+}
+
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/**
+ * Where the person stands, from the last check of the server. Green ('good') only after a successful check with
+ * nothing waiting, nothing unsent and nothing unsaved; whatever could not be told is never green.
+ * check: { running, ok, reason, at, lastOkAt } or null. unsaved: changed files, null = not known.
+ * @returns {{ tone: 'good'|'waiting'|'unknown'|'busy', text: string, trusted: boolean }} trusted: the counts come from a successful check
+ */
+export function describeCheck({ health, check, unsaved, time = clock }) {
+  const { ahead, behind } = health ?? {}
+  const mine = ahead > 0 ? `${plural(ahead, 'save', 'saves')} of yours ${ahead === 1 ? 'is' : 'are'} not there yet` : ''
+  const theirs = behind > 0 ? `${plural(behind, 'new save', 'new saves')} from others` : ''
+  const local = unsaved > 0 ? `${plural(unsaved, 'change', 'changes')} not saved yet` : ''
+  const list = (...parts) => parts.filter(Boolean).join(' · ')
+  const said = (tone, text, trusted = false) => ({ tone, text, trusted })
+  if (check?.running) return said('busy', 'Asking the server what is new…')
+  if (!check?.ok) {
+    const here = list(mine, local)
+    const first = !check
+      ? 'Not checked with the server yet.'
+      : `Could not check the server: ${check.reason}${check.lastOkAt ? ` Last successful check: ${time(check.lastOkAt)}.` : ''}`
+    return said('unknown', here ? `${first} ${here}.` : first)
+  }
+  const checked = `Checked at ${time(check.at)}.`
+  const waiting = list(mine, theirs, local)
+  if (waiting) return said('waiting', `Waiting: ${waiting}. ${checked}`, true)
+  if (![ahead, behind, unsaved].every(known)) return said('unknown', `Could not compare everything. ${checked}`, true)
+  return said('good', `✓ Everything is synced. ${checked}`, true)
 }
 
 /**

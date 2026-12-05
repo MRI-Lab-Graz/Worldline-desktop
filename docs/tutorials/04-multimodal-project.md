@@ -54,12 +54,13 @@ and then integrated for a unified analysis save.
    ![Sync: Get updates and Send my saves, with where your saves are shared above](../_static/screenshots/11-sync.png)
 
 8. Download only what you need. Imaging projects can hold large files. If this is a BIDS project, open **Work on this project → Files** and expand **Choose data**. Files that are not yet on this computer show as "Not downloaded".
-   - Tick the subjects you need and, for example, the type **T1w**. The lists narrow as you tick, and the line under them says how many files and how much space your choice takes, for example "6 files, about 12.3 KB".
+   - Open **Subjects** and tick the ones you need, then open **Modalities** and tick one, for example **anat**. What it holds unfolds under it with everything ticked; untick what you do not need. To take only some recordings, unfold a modality without ticking it and tick just those. The line under the lists says how many files and how much space your choice takes, for example "6 files, about 12.3 KB".
+   - A line ending in "already on your computer" is data you have anyway; there is nothing to tick for it.
    - Matching small files come along: the .json next to an image, and participants.tsv and dataset_description.json. That is why the count is higher than the number of images.
    - Click **Download selected**. **Free up space** removes your local copy of the chosen files again; it only does so when another copy is confirmed.
    - Nothing ticked means nothing is downloaded. If a download fails, a short note under the buttons says why in plain words (for example that you do not have access).
 
-   ![Files, Choose data: two subjects and the type T1w ticked, with the number of files and the size](../_static/screenshots/13-choose-data.png)
+   ![Files, Choose data: two subjects and the modality anat ticked, with the number of files and the size](../_static/screenshots/13-choose-data.png)
 
 ## Failure injection
 

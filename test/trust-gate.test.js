@@ -155,3 +155,12 @@ test('folderState reports a folder it may not read as unreadable, not as having 
     await chmod(locked, 0o700)
   }
 })
+
+test('holds answers whether a folder is still trusted, and never asks or opens anything', async () => {
+  for (const [store, expected] of [[fakeStore({ covers: true }), true], [fakeStore({ trusted: true }), true], [fakeStore(), false]]) {
+    const { gate, log } = harness(store)
+    assert.equal(await gate.holds('/p'), expected)
+    assert.deepEqual([log.ask, log.authorize], [[], []])
+    assert.ok(!store.calls.some(([name]) => name === 'trust'))
+  }
+})

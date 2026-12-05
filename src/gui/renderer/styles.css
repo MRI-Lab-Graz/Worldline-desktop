@@ -2453,11 +2453,57 @@ select:disabled {
   padding: 0;
 }
 
-.data-panel legend {
-  float: left;
-  margin-right: 10px;
-  padding: 0;
+.data-panel .data-group {
+  margin: 8px 0;
+}
+
+.data-panel .data-group > fieldset {
+  margin: 6px 0 0;
+}
+
+.data-panel .data-count {
+  margin-left: 8px;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.data-panel .data-modalities {
+  flex-direction: column;
+}
+.data-panel .data-modality {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.data-panel .data-modality > .data-kinds {
+  margin: 0;
+}
+.data-panel .data-kinds[open] {
+  flex: 1 1 20rem;
+}
+.data-panel .data-state {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-accent);
+  color: var(--ink-soft);
+  font-size: 0.78rem;
   font-weight: 600;
+}
+.data-panel .data-state-on {
+  border-color: var(--teal);
+  background: var(--yellow);
+  color: var(--ink);
+}
+.data-panel .data-kinds > fieldset {
+  margin-left: 1.25rem;
+  padding-left: 10px;
+  border-left: 3px solid var(--line, #d0d7de);
 }
 
 .data-panel fieldset button {
@@ -2477,21 +2523,77 @@ select:disabled {
   margin-right: 0;
 }
 
+.data-panel .data-kept {
+  margin: 0;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
 #reckless-paths {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 /* Sync tab: stacked blocks. #remote-info stays in the page for its id but the remote line above says the same. */
-.sync-cards {
-  flex-direction: column;
-  align-items: stretch;
+.sync-compact {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sync-compact p {
+  margin: 0;
+}
+
+.sync-state-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Colour is never the only sign: the text starts with a tick, "Waiting" or "Could not". */
+.sync-state-row .sync-state {
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.sync-state-good {
+  background: #e3f3e6;
+  color: #1f6b34;
+}
+
+.sync-state-waiting {
+  background: #fdf0d2;
+  color: #6b4a05;
+}
+
+.sync-state-unknown,
+.sync-state-busy {
+  background: #eeeeee;
+  color: #3d3a36;
+}
+
+/* Side by side; one under the other when the window is narrow. */
+.sync-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 10px;
 }
 
-.sync-heading {
-  margin: 0;
-  font-size: 1rem;
+.sync-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sync-card .button {
+  flex: 1 1 auto;
 }
 
 .sync-remote-line {

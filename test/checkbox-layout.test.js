@@ -15,7 +15,7 @@ test('radio buttons and checkboxes size to themselves instead of taking the full
 test('a label that holds a radio or checkbox is one compact row', () => {
   assert.match(rule('label:has(> input[type=\'radio\'], > input[type=\'checkbox\'])'), /display:\s*inline-flex/)
   assert.match(rule('.data-panel fieldset > div'), /flex-wrap:\s*wrap/)
-  assert.match(rule('.data-panel legend'), /font-weight/)
+  assert.match(rule('.data-panel summary'), /font-weight/)
 })
 
 test('the Add a Remote radios sit in the compact radio row, not the two-column input row', () => {

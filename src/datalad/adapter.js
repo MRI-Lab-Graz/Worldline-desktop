@@ -163,6 +163,10 @@ export const SAFE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 function isSafeName(name) {
   return SAFE_NAME_PATTERN.test(name) && !name.includes('..') && !name.endsWith('.lock') && !name.endsWith('.')
 }
+// A check of the server runs by itself: it must never wait for someone to type, nor long.
+const CHECK_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never' }
+const CHECK_TIMEOUT_MS = 20_000
+
 function assertSafeRemoteName(name) {
   if (!isSafeName(name)) {
     throw new Error(`Invalid remote name: ${name}. Use letters, digits, dot, dash or underscore.`)
@@ -1366,7 +1370,8 @@ export class DataLadAdapter {
     return datasets
   }
 
-  // Annexed files of the project and its installed subdatasets, with whether the content is on this computer.
+  // Files of the project and its installed subdatasets: annexed ones with whether the content is on this computer, and
+  // ones stored in git itself (kept: true), which are always here.
   // Read-only: only a repo whose annex.uuid is set is asked (`git annex find` would otherwise initialise annex there).
   async listDataFiles(projectPath) {
     const format = '--format=${file}\\t${bytesize}\\n'
@@ -1377,9 +1382,24 @@ export class DataLadAdapter {
     const listOne = async (dataset) => {
       const repo = dataset.path
       const prefix = dataset.relativePath === '.' ? '' : `${dataset.relativePath}/`
+      const git = async (...args) => {
+        const result = await this.runner.run('git', ['-C', repo, ...args])
+        return result.failed ? fail(dataset) : (result.stdout ?? '').split('\0').filter(Boolean)
+      }
+      const keptBesides = async (others) => {
+        const [staged, deleted] = await Promise.all([git('ls-files', '-z', '--stage'), git('ls-files', '-z', '--deleted')])
+        const skip = new Set([...others, ...deleted])
+        // Mode 100…: an ordinary file. Links (annexed files among them) and sub-datasets are left out.
+        const paths = new Set(staged.filter((entry) => entry.startsWith('100')).map((entry) => entry.slice(entry.indexOf('\t') + 1)))
+        return [...paths].filter((path) => !skip.has(path)).map((path) => ({ path: prefix + path, present: true, bytes: null, kept: true }))
+      }
       const uuid = await this.runner.run('git', ['-C', repo, 'config', '--get', 'annex.uuid'])
       if (uuid.failed) {
-        return uuid.exitCode === 1 ? [] : fail(dataset) // exit 1 = key not set = no annex here
+        if (uuid.exitCode !== 1) fail(dataset) // exit 1 = key not set = no annex here
+        // git-annex was never set up here: a pointer file is not the data it stands for.
+        const grep = await this.runner.run('git', ['-C', repo, 'grep', '--cached', '-I', '-z', '-l', '-e', '^/annex/objects/'])
+        if (grep.failed && grep.exitCode !== 1) fail(dataset)
+        return keptBesides((grep.stdout ?? '').split('\0').filter(Boolean))
       }
       const found = await Promise.all([
         this.runner.run('git', ['-C', repo, 'annex', 'find', '--in=here', format]),
@@ -1388,26 +1408,17 @@ export class DataLadAdapter {
       if (found.some((result) => result.failed)) {
         fail(dataset)
       }
-      return found.flatMap((result, index) =>
+      const annexed = found.flatMap((result, index) =>
         (result.stdout ?? '').split(/\r?\n/).filter(Boolean).map((line) => {
           const tab = line.lastIndexOf('\t') // a file name may hold a tab; the size is the last field
           const size = line.slice(tab + 1)
-          return { path: prefix + line.slice(0, tab), present: index === 0, bytes: /^\d+$/.test(size) ? Number(size) : null }
+          return { path: line.slice(0, tab), present: index === 0, bytes: /^\d+$/.test(size) ? Number(size) : null }
         })
       )
+      const kept = await keptBesides(annexed.map((file) => file.path))
+      return [...annexed.map((file) => ({ ...file, path: prefix + file.path })), ...kept]
     }
-    // At most 8 repos at a time (Windows spawns are slow); results stay in listDatasets order.
-    const results = new Array(datasets.length)
-    let next = 0
-    await Promise.all(
-      Array.from({ length: Math.min(8, datasets.length) }, async () => {
-        while (next < datasets.length) {
-          const index = next++
-          results[index] = await listOne(datasets[index])
-        }
-      })
-    )
-    return results.flat()
+    return (await mapAtOnce(datasets, listOne)).flat()
   }
 
   async #collectSubdatasets(rootPath, currentPath, relativePrefix, datasets) {
@@ -1988,6 +1999,45 @@ export class DataLadAdapter {
       stat: statLines.join('\n'),
       changedFiles
     }
+  }
+
+  /** The server branch this folder follows: { remote, branch, url }, or null. On an adjusted branch: the one underneath. */
+  async upstreamOf(projectPath) {
+    const read = async (...args) => {
+      const result = await this.runner.run('git', ['-C', projectPath, ...args])
+      return result.failed ? '' : (result.stdout ?? '').trim()
+    }
+    const current = await read('branch', '--show-current')
+    const local = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
+    if (!local) return null
+    const remote = await read('config', '--get', `branch.${local}.remote`)
+    const merge = await read('config', '--get', `branch.${local}.merge`)
+    const branch = /^refs\/heads\/([^:*^\s]+)$/.exec(merge)?.[1]
+    if (!branch || !remote || remote === '.' || remote.startsWith('-')) return null
+    const url = await read('remote', 'get-url', remote)
+    return url ? { remote, branch, url } : null
+  }
+
+  // Asks the server what is new on the followed branch, and nothing else: only the remote-tracking branch moves. No
+  // file, local branch or tag changes, nothing is merged, nobody is asked for a password, and the folder's hooks stay
+  // off. The raw error is never returned: it can hold credentials.
+  async checkRemote(projectPath, { signal } = {}) {
+    const upstream = await this.upstreamOf(projectPath)
+    if (!upstream) return { ok: false, reason: 'No server is connected.' }
+    const { remote, branch } = upstream
+    const settings = ['core.hooksPath=/dev/null', 'protocol.ext.allow=never', 'gc.auto=0', 'maintenance.auto=false', 'core.askPass=', 'credential.interactive=false']
+    const result = await this.runner.run('git', [
+      '-C', projectPath, ...settings.flatMap((setting) => ['-c', setting]),
+      'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`
+    ], { signal, timeoutMs: CHECK_TIMEOUT_MS, env: CHECK_ENV })
+    if (!result.failed) return { ok: true }
+    const said = result.stderr ?? ''
+    if (result.cancelled) return { ok: false, reason: 'The check was stopped.' }
+    if (/timed out after \d+ms/.test(said)) return { ok: false, reason: 'The server did not answer in time.' }
+    if (/permission denied|authentication failed|could not read (username|password)|terminal prompts disabled/i.test(said)) {
+      return { ok: false, reason: 'The server asked for a password, and a check never asks for one.' }
+    }
+    return { ok: false, reason: 'The server could not be reached.' }
   }
 
   async getProjectHealth(projectPath) {

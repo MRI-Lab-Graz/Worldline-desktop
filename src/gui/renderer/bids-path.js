@@ -16,7 +16,8 @@ export function parseBidsPath(path) {
   const datasetLevel = subIdx < 0 || subIdx === parts.length - 1
   const folders = parts.slice(subIdx + 1, -1)
   const sesFolder = folders[0]?.startsWith('ses-') ? folders[0] : null
-  const modality = subIdx >= 0 && folders.length === (sesFolder ? 2 : 1) ? folders[folders.length - 1] : null
+  const folder = subIdx >= 0 && folders.length === (sesFolder ? 2 : 1) ? folders[folders.length - 1] : null
+  const modality = folder?.startsWith('.') ? null : folder // .datalad and the like are not data
   return {
     path,
     sub: datasetLevel ? null : (entities.sub ?? parts[subIdx].slice(4)),

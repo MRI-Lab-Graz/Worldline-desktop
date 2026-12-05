@@ -570,26 +570,27 @@
           <div class="section-head">
             <h2 id="sync-data-title">Sync</h2>
           </div>
-          <div id="sync-actions-strip" class="action-strip sync-cards">
-            <h3 class="sync-heading">Where your saves are shared</h3>
+          <div id="sync-actions-strip" class="sync-compact">
+            <h3 class="sr-only">Where your saves are shared</h3>
             <p id="sync-remote-line" class="sync-remote-line"></p>
-            <p id="sync-status-line" class="lede-small" role="status"></p>
-            <div class="panel panel-muted panel-compact sync-card">
-              <h3 class="sync-heading">Get updates</h3>
-              <p id="sync-update-help" class="lede-small"></p>
-              <div class="field-row">
-                <button id="update-project" class="button button-ghost" type="button">Get updates</button>
+            <div class="sync-state-row">
+              <p id="sync-status-line" class="sync-state sync-state-unknown" role="status"></p>
+              <button id="sync-check-now" class="button button-ghost button-inline" type="button">Check now</button>
+            </div>
+            <div class="sync-row">
+              <div class="sync-card">
+                <h3 class="sr-only">Get updates</h3>
+                <button id="update-project" class="button button-ghost" type="button" aria-describedby="sync-update-help">Get updates</button>
                 <span id="sync-update-count" class="hint-inline"></span>
               </div>
-            </div>
-            <div class="panel panel-muted panel-compact sync-card">
-              <h3 class="sync-heading">Send my saves</h3>
-              <p id="sync-publish-help" class="lede-small"></p>
-              <div class="field-row">
-                <button id="publish-project" class="button button-ghost" type="button">Send my saves</button>
+              <div class="sync-card">
+                <h3 class="sr-only">Send my saves</h3>
+                <button id="publish-project" class="button button-ghost" type="button" aria-describedby="sync-publish-help">Send my saves</button>
                 <span id="sync-publish-count" class="hint-inline"></span>
               </div>
             </div>
+            <p id="sync-update-help" class="sr-only"></p>
+            <p id="sync-publish-help" class="sr-only"></p>
           </div>
           <p id="sync-actions-quiet" class="lede-small" hidden></p>
           <p id="remote-info" class="lede-small" hidden></p>

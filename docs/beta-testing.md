@@ -34,7 +34,7 @@ Do this on each system you have. Note what surprises you, even small things.
 3. **Branch and merge:** make a branch, change the file, save, switch back, then **Merge** the branch.
 4. **Add a remote:** make an empty folder on your computer and add it as a Remote in **Setup**. Answer the question about whether the source accepts changes.
 5. **Sync:** on the **Sync** tab try **Send my saves**, then **Get updates**.
-6. **BIDS project** (a small one, ideally a copy): open it, go to **Choose data**, tick one subject and `T1w`, download, then **Free up space** on the copy.
+6. **BIDS project** (a small one, ideally a copy): open it, go to **Choose data**, tick one subject and `anat`, download, then **Free up space** on the copy.
 7. On macOS or Linux you can also make a ready-made sample project (needs DataLad on the command line): `sh scripts/make-sample-project.sh` from a checkout of the repository. On Windows just use step 1.
 
 ## If something breaks

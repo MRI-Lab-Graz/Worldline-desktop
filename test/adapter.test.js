@@ -2654,6 +2654,15 @@ test('isInsideFolder is true below the folder, false beside or above it, and wor
   assert.equal(isInsideFolder(join(root, 'a'), join(root, 'a')), false)
 })
 
+// A repository with nothing stored in git itself, for the tests that look at annexed files.
+function noGitFiles(runner, ...repos) {
+  for (const repo of repos) {
+    runner.set('git', ['-C', repo, 'ls-files', '-z', '--stage'], {})
+    runner.set('git', ['-C', repo, 'ls-files', '-z', '--deleted'], {})
+    runner.set('git', ['-C', repo, 'grep', '--cached', '-I', '-z', '-l', '-e', '^/annex/objects/'], { exitCode: 1, failed: true })
+  }
+}
+
 test('listDataFiles lists annexed files of the root and each subdataset with presence and size, and skips repos without annex', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dlad-data-files-'))
   await writeFile(
@@ -2673,6 +2682,7 @@ test('listDataFiles lists annexed files of the root and each subdataset with pre
   runner.set('git', ['-C', sub, 'annex', 'find', '--not', '--in=here', fmt], ok('func/run1.nii\t\n'))
   runner.set('git', ['-C', join(root, 'sub-02'), 'config', '--get', 'annex.uuid'], { exitCode: 1, failed: true }) // unset -> skipped
 
+  noGitFiles(runner, root, sub, join(root, 'sub-02'))
   const files = await new DataLadAdapter({ runner }).listDataFiles(root)
 
   assert.deepEqual(files, [
@@ -2729,6 +2739,7 @@ test('listDataFiles keeps a tab inside a file name', async () => {
   runner.set('git', ['-C', root, 'config', '--get', 'annex.uuid'], { stdout: 'u\n' })
   runner.set('git', ['-C', root, 'annex', 'find', '--in=here', fmt], { stdout: 'a\tb.dat\t7\n' })
   runner.set('git', ['-C', root, 'annex', 'find', '--not', '--in=here', fmt], { stdout: '' })
+  noGitFiles(runner, root)
   assert.deepEqual(await new DataLadAdapter({ runner }).listDataFiles(root), [{ path: 'a\tb.dat', present: true, bytes: 7 }])
 })
 
@@ -2740,11 +2751,13 @@ test('listDataFiles throws a plain error when git annex find fails, but skips a 
   runner.set('git', ['-C', root, 'config', '--get', 'annex.uuid'], { stdout: 'u\n' })
   runner.set('git', ['-C', root, 'annex', 'find', '--in=here', fmt], { stdout: 'a.dat\t1\n' })
   runner.set('git', ['-C', root, 'annex', 'find', '--not', '--in=here', fmt], { exitCode: 1, failed: true })
+  noGitFiles(runner, root)
   await assert.rejects(new DataLadAdapter({ runner }).listDataFiles(root), /could not list the data files/i)
 
   const unset = new FakeRunner()
   unset.set('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdout: 'true\n' })
   unset.set('git', ['-C', root, 'config', '--get', 'annex.uuid'], { exitCode: 1, failed: true })
+  noGitFiles(unset, root)
   assert.deepEqual(await new DataLadAdapter({ runner: unset }).listDataFiles(root), [])
 
   const broken = new FakeRunner() // uuid check fails for another reason (exit 128)

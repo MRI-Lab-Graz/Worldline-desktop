@@ -2,7 +2,7 @@
 import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
@@ -10,7 +10,7 @@ import { ProcessRunner } from '../src/datalad/process-runner.js'
 
 const hasAnnex = (() => { try { execFileSync('git', ['annex', 'version'], { stdio: 'ignore' }); return true } catch { return false } })()
 
-test('listDataFiles reports a present and a dropped annexed file, and omits plain git files', { skip: !hasAnnex && 'git-annex is not installed' }, async () => {
+test('listDataFiles reports a present and a dropped annexed file, and marks plain git files as kept', { skip: !hasAnnex && 'git-annex is not installed' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dlad-list-annex-'))
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' })
   git('init', '-q', '-b', 'main')
@@ -22,8 +22,15 @@ test('listDataFiles reports a present and a dropped annexed file, and omits plai
   await writeFile(join(dir, 'ünï.dat'), 'will be dropped')
   git('annex', 'add', 'keep.dat', 'ünï.dat')
   await writeFile(join(dir, 'plain.txt'), 'x')
-  git('add', 'plain.txt')
+  await mkdir(join(dir, 'func'))
+  await writeFile(join(dir, 'func', 'sub-1 ü_physio.tsv'), 'x')
+  await writeFile(join(dir, 'gone.txt'), 'x')
+  git('add', 'plain.txt', 'func', 'gone.txt')
   git('commit', '-qm', 'files')
+  await rm(join(dir, 'gone.txt')) // deleted here: not on this computer, so not claimed
+  git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD').trim()},not-installed`)
+  await mkdir(join(dir, 'not-installed'))
+  await writeFile(join(dir, '.gitmodules'), '[submodule "n"]\n\tpath = not-installed\n\turl = ../n\n')
   git('annex', 'drop', '--force', 'ünï.dat')
 
   const files = await new DataLadAdapter({ runner: new ProcessRunner() }).listDataFiles(dir)
@@ -31,13 +38,15 @@ test('listDataFiles reports a present and a dropped annexed file, and omits plai
   assert.deepEqual(
     files.sort((a, b) => a.path.localeCompare(b.path)),
     [
+      { path: 'func/sub-1 ü_physio.tsv', present: true, bytes: null, kept: true },
       { path: 'keep.dat', present: true, bytes: 12 },
+      { path: 'plain.txt', present: true, bytes: null, kept: true },
       { path: 'ünï.dat', present: false, bytes: 15 }
     ]
   )
 })
 
-test('listDataFiles prefixes subdataset paths and skips a subdataset without annex', { skip: !hasAnnex && 'git-annex is not installed' }, async () => {
+test('listDataFiles prefixes subdataset paths and lists the git files of one without annex', { skip: !hasAnnex && 'git-annex is not installed' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dlad-list-annex-sub-'))
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' })
   const setup = (cwd) => {
@@ -63,5 +72,26 @@ test('listDataFiles prefixes subdataset paths and skips a subdataset without ann
 
   const files = await new DataLadAdapter({ runner: new ProcessRunner() }).listDataFiles(dir)
 
-  assert.deepEqual(files, [{ path: 'sub-01/scan.nii', present: true, bytes: 3 }])
+  assert.deepEqual(files.filter((file) => file.path !== '.gitmodules'), [
+    { path: 'sub-01/scan.nii', present: true, bytes: 3 },
+    { path: 'plain/a.txt', present: true, bytes: null, kept: true }
+  ])
+})
+
+// A clone that git-annex was never set up in holds pointer files: small text, not the data.
+test('listDataFiles never calls an annex pointer file kept, and lists the git files of a repository without annex', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dlad-list-plain-'))
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' })
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.email', 'ana@example.org')
+  git('config', 'user.name', 'Ana')
+  git('config', 'commit.gpgsign', 'false')
+  await writeFile(join(dir, 'scan.nii'), '/annex/objects/SHA256E-s3--abc.nii\n')
+  await writeFile(join(dir, 'notes.tsv'), 'a\tb\n')
+  git('add', '.')
+  git('commit', '-qm', 'files')
+
+  const files = await new DataLadAdapter({ runner: new ProcessRunner() }).listDataFiles(dir)
+
+  assert.deepEqual(files, [{ path: 'notes.tsv', present: true, bytes: null, kept: true }])
 })

@@ -11,7 +11,7 @@ import {
   computeDataPanelGating
 } from './button-gating.js'
 import { formatBytes, renderDataPanel } from './data-panel.js'
-import { buildFilterGroups, summarize, toggleValue } from './data-selection.js'
+import { buildFilterGroups, listable, selectFiles, setGroup, summarize, toggleValue } from './data-selection.js'
 import {
   describeActionNote, describeGetAll, canRunReckless, describeRecklessDialog, isDeleteWord, needsRecklessOffer, panelMatchesProject, planGetAll, planPaths,
   runSelectedBatches, runStillCurrent, startSequence
@@ -64,7 +64,7 @@ import {
 } from './project-health-chips.js'
 import { withSessionAnswer, isSourceRefusal, settingState, settingAction, REFUSED_PUBLISH_MESSAGE } from './source-accepts.js'
 import { formatAge } from './relative-age.js'
-import { describeSync, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
+import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
 import { nextTabIndex } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
 import { suggestMessage, vagueMessageNudge } from './message-suggestion.js'
@@ -100,6 +100,7 @@ const state = {
   recentProjects: [],
   recentProjectEmojiByPath: {},
   recentProjectTitleByPath: {},
+  serverCheck: null,
   workingTreeSnapshot: null,
   selectedChangedPaths: new Set(),
   hasExplicitChangedSelection: false,
@@ -283,6 +284,7 @@ const elements = {
   syncActionsQuiet: document.getElementById('sync-actions-quiet'),
   syncRemoteLine: document.getElementById('sync-remote-line'),
   syncStatusLine: document.getElementById('sync-status-line'),
+  syncCheckNow: document.getElementById('sync-check-now'),
   syncUpdateHelp: document.getElementById('sync-update-help'),
   syncUpdateCount: document.getElementById('sync-update-count'),
   syncPublishHelp: document.getElementById('sync-publish-help'),
@@ -790,6 +792,7 @@ function showTools(target = DEFAULT_TOOL) {
   elements.openToolsButton.setAttribute('aria-expanded', 'true')
   selectProjectTile(target)
   elements.projectNavTiles.find((tile) => tile.dataset.navTarget === target)?.focus()
+  if (target === 'sync-data-section') void checkServer()
   if (target === 'time-machine-zone') {
     // Always refresh: a save on Home since the last visit must show up in the full history.
     refreshTimeMachineHistory(readProjectPath())
@@ -2649,9 +2652,10 @@ function renderDataPanelNow() {
   elements.dataPanelBody.innerHTML = renderDataPanel({
     groups: buildFilterGroups(files, selection),
     selection,
+    open: state.dataPanel.open,
     summary: summarize(getFiles.map((p) => byPath.get(p))),
     fileCount: files.length,
-    fitCount: getFiles.length + dropFiles.length
+    fitCount: getFiles.length + dropFiles.length + selectFiles(files, selection, 'kept').length
   })
   document.getElementById('data-panel-download').title =
     `Download ${describeCount(getFiles.map((p) => byPath.get(p)))} to this computer`
@@ -2691,7 +2695,7 @@ async function loadDataPanel({ keepNote = false } = {}) {
   try {
     const files = await api.listDataFiles(projectPath)
     if (state.dataPanel.project !== projectPath) return
-    state.dataPanel.files = files
+    state.dataPanel.files = listable(files)
     if (!keepNote) elements.dataPanelNote.textContent = '' // an empty list is explained by the panel itself
   } catch (error) {
     if (state.dataPanel.project !== projectPath || state.rootProjectPath !== projectPath) return
@@ -2706,16 +2710,31 @@ elements.dataPanelSection.addEventListener('toggle', () => {
   if (elements.dataPanelSection.open) void loadDataPanel()
 })
 
-function setGroup(group, values) {
-  state.dataPanel.selection = { ...state.dataPanel.selection, [group]: new Set(values) }
+const boxValues = (group) =>
+  [...elements.dataPanelBody.querySelectorAll('input[data-group]')]
+    .filter((box) => box.getAttribute('data-group') === group)
+    .map((box) => box.getAttribute('data-value'))
+
+function setAllInGroup(group, all) {
+  state.dataPanel.selection = setGroup(state.dataPanel.selection, group, boxValues(group), all)
   renderDataPanelNow()
 }
+
+// Which lists are open is kept for the redraw after every tick. toggle does not bubble, so listen on the way down.
+elements.dataPanelBody.addEventListener(
+  'toggle',
+  (event) => {
+    const key = event.target.getAttribute?.('data-fold')
+    if (key != null) state.dataPanel.open = { ...state.dataPanel.open, [key]: event.target.open }
+  },
+  true
+)
 
 elements.dataPanelBody.addEventListener('change', (event) => {
   const box = event.target.closest('input[data-group]')
   if (!box) return
   const group = box.getAttribute('data-group')
-  state.dataPanel.selection = toggleValue(state.dataPanel.selection, group, box.getAttribute('data-value'), box.checked)
+  state.dataPanel.selection = toggleValue(state.dataPanel.selection, group, box.getAttribute('data-value'), box.checked, boxValues(group))
   renderDataPanelNow()
 })
 
@@ -2725,12 +2744,9 @@ elements.dataPanelBody.addEventListener('click', (event) => {
   const all = button.getAttribute('data-group-all')
   const none = button.getAttribute('data-group-none')
   if (all != null) {
-    const values = [...elements.dataPanelBody.querySelectorAll('input[data-group]')]
-      .filter((box) => box.getAttribute('data-group') === all)
-      .map((box) => box.getAttribute('data-value'))
-    setGroup(all, values)
+    setAllInGroup(all, true)
   } else if (none != null) {
-    setGroup(none, [])
+    setAllInGroup(none, false)
   } else if (button.id === 'data-panel-download') {
     void runDataPanelAction('get', button)
   } else if (button.id === 'data-panel-free') {
@@ -3353,6 +3369,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     syncAttentionRowGating()
     syncDisconnectGating()
     updateSaveButtonState()
+    if (['update', 'push'].includes(commandName) && syncShown()) void checkServer()
 
     if (state.pendingCommands.size === 0 && state.watchRefreshPending) {
       state.watchRefreshPending = false
@@ -3842,6 +3859,7 @@ async function loadWorkingTreeStatus(
     }
 
     state.workingTreeSnapshot = snapshot
+    renderServerState(state.projectHealthSnapshot)
     renderMergeBanner()
     syncSelectedChangedPaths(snapshot.files ?? [], preserveSelection)
     renderWorkingTreeSummary()
@@ -5116,12 +5134,59 @@ async function refreshProjectHealth(projectPath, { fresh = false } = {}) {
 function renderSyncCards(health) {
   const view = describeSync(health)
   elements.syncRemoteLine.textContent = view.remoteLine
-  elements.syncStatusLine.textContent = view.statusLine
   elements.syncUpdateHelp.textContent = view.update.help
   elements.syncUpdateCount.textContent = view.update.countText
   elements.syncPublishHelp.textContent = view.publish.help
   elements.syncPublishCount.textContent = view.publish.countText
+  elements.syncPublishHelp.classList.toggle('sr-only', !view.publish.warn)
+  renderServerState(health)
+  return view
 }
+
+// The last check of the server belongs to one project and the place it was connected to then.
+const checkKey = (health) => (health?.hasUpstream ? `${health.projectPath}\n${health.upstream}\n${health.remoteUrl}` : '')
+const syncShown = () => !elements.projectTools.hidden && !document.getElementById('sync-data-section').hidden
+
+function renderServerState(health) {
+  const key = checkKey(health)
+  const check = key && state.serverCheck?.key === key ? state.serverCheck : null
+  const tree = state.workingTreeSnapshot
+  const view = describeCheck({ health, check, unsaved: tree ? (tree.totalChanged ?? tree.files?.length ?? null) : null })
+  elements.syncStatusLine.textContent = view.text
+  elements.syncStatusLine.className = `sync-state sync-state-${view.tone}`
+  if (!view.trusted && health?.behind === 0) elements.syncUpdateCount.textContent = 'not checked'
+  elements.syncCheckNow.disabled = view.tone === 'busy'
+  // Sync was opened before the project had been read: ask now.
+  if (key && !check && syncShown()) void checkServer()
+}
+
+// ask: the person pressed Check now, so the trust question may be shown.
+async function checkServer({ ask = false } = {}) {
+  const projectPath = state.rootProjectPath
+  const health = state.projectHealthSnapshot
+  const key = checkKey(health)
+  if (!key || health.projectPath !== projectPath || state.pendingCommands.size > 0) return
+  const before = state.serverCheck?.key === key ? state.serverCheck : null
+  if (before?.running) return
+  const entry = { key, running: true, ok: false, reason: '', at: null, lastOkAt: before?.lastOkAt ?? null }
+  state.serverCheck = entry
+  renderServerState(health)
+  let result
+  try {
+    result = await api.checkRemote(projectPath, ask)
+  } catch {
+    result = { ok: false, reason: 'The check did not run.' }
+  }
+  // Count again with what was learnt, while the line still says it is asking.
+  if (result.ok && state.rootProjectPath === projectPath) await refreshProjectHealth(projectPath, { fresh: true })
+  if (state.serverCheck !== entry) return
+  const now = Date.now()
+  state.serverCheck = { ...entry, running: false, ok: result.ok, reason: result.reason ?? '', at: now, lastOkAt: result.ok ? now : entry.lastOkAt }
+  if (checkKey(state.projectHealthSnapshot) === key) applyRemoteGatedButtons(state.projectHealthSnapshot)
+}
+
+elements.syncCheckNow.addEventListener('click', () => void checkServer({ ask: true }))
+document.getElementById('project-nav-tile-sync').addEventListener('click', () => void checkServer())
 
 // Disconnect needs a remote and must not run next to another command.
 function syncDisconnectGating(health = state.projectHealthSnapshot) {
@@ -5144,7 +5209,9 @@ function applyRemoteGatedButtons(health) {
 
   // Wording only: it must never be able to skip the gating above.
   try {
-    renderSyncCards(withSessionAnswer(health, state.sourceNotSure))
+    const view = renderSyncCards(withSessionAnswer(health, state.sourceNotSure))
+    elements.updateProjectButton.title = gating.update.title || view.update.help
+    elements.publishProjectButton.title = gating.publish.title || view.publish.help
   } catch {
     // keep the old text
   }

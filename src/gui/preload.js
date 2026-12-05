@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
       runId
     }),
   cancelCommand: (runId) => ipcRenderer.invoke('adapter:cancelCommand', runId),
+  checkRemote: (projectPath, ask) => ipcRenderer.invoke('adapter:checkRemote', projectPath, ask),
   onCommandActivity: (callback) => {
     const listener = (_event, payload) => callback(payload)
     ipcRenderer.on('command:activity', listener)

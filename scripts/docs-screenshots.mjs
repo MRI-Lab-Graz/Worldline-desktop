@@ -67,6 +67,8 @@ try {
   const { page } = app
   const settle = () => page.waitForTimeout(900) // reveal animations
   const shot = async (name, fullPage = true) => {
+    // From the top: after a scroll, the sticky top line would be drawn across the middle of a full-page picture.
+    await page.evaluate(() => window.scrollTo(0, 0))
     await settle()
     await page.screenshot({ path: out + name + '.png', fullPage })
   }
@@ -202,15 +204,16 @@ try {
   await tab('files-panel')
   await page.waitForFunction(() => !document.getElementById('data-panel-section').hidden, null, { timeout: 30000 })
   await page.evaluate(() => { document.getElementById('data-panel-section').open = true })
-  await page.waitForSelector('input[data-group="sub"]')
+  await page.waitForSelector('input[data-group="sub"]', { state: 'attached' }) // the subject list starts folded
   const tick = async (group, value) => {
     await page.evaluate(([g, v]) => document.querySelector(`input[data-group="${g}"][data-value="${v}"]`).click(), [group, value])
     await settle()
   }
   await tick('sub', '01')
   await tick('sub', '02')
-  await tick('suffix', 'T1w')
-  await page.evaluate(() => document.getElementById('data-panel-section').scrollIntoView())
+  await tick('modality', 'anat') // unfolds what anat holds, all ticked
+  await page.evaluate(() => { document.querySelector('[data-fold="modality"]').open = true }) // show anat and what it holds
+  await settle()
   await shot('13-choose-data')
 
   // Delete dialog: only ever opened and cancelled. The name is never typed, so nothing can be deleted.

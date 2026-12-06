@@ -4,6 +4,9 @@ import { mergeChoiceLabels } from './plain-words.js'
 // git-annex's own "adjusted/<branch>(unlocked)" branches (Windows) are internal; merging one is never what is meant.
 const ADJUSTED = /^adjusted\/(.+)\(\w+\)$/
 
+// The name the researcher knows: adjusted/main(unlocked) is just main.
+const plainBranch = (name) => (name ? (ADJUSTED.exec(name)?.[1] ?? name) : name)
+
 // On an adjusted branch the branch underneath is the same work: merging it in would do nothing.
 export function mergeCandidates(branches, currentBranch) {
   const base = ADJUSTED.exec(currentBranch ?? '')?.[1]
@@ -37,7 +40,7 @@ export function mergeBannerModel(snapshot, currentBranch) {
   if (!snapshot?.mergeInProgress) {
     return { visible: false }
   }
-  const { keepOurs, keepTheirs } = mergeChoiceLabels({ ours: currentBranch, theirs: snapshot.mergeBranch })
+  const { keepOurs, keepTheirs } = mergeChoiceLabels({ ours: plainBranch(currentBranch), theirs: plainBranch(snapshot.mergeBranch) })
   const conflicted = snapshot.conflicts ?? []
   return {
     visible: true,

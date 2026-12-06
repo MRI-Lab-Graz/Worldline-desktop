@@ -91,3 +91,9 @@ test('friendlyIpcError strips the Electron prefix and accepts non-Errors', () =>
   assert.equal(friendlyIpcError('oops'), 'oops')
   assert.equal(friendlyIpcError(null), 'Could not resolve that file.')
 })
+
+test('the keep buttons name the branch, not the adjusted wrapper', () => {
+  const model = mergeBannerModel({ mergeInProgress: true, mergeBranch: 'adjusted/feature(unlocked)', conflicts: [{ path: 'a', sides: { ours: true, theirs: true } }] }, 'adjusted/main(unlocked)')
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature')
+})

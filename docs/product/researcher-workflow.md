@@ -19,7 +19,7 @@ A researcher opens Worldline Desktop and selects one of their projects. They rev
 
 The project card says in plain words what the project check found. DataLad is the normal case and gets no badge; only a plain **Git** folder (no data on demand) or an unknown one does.
 
-A BIDS dataset also gets a **BIDS** badge, and a PRISM project (`project.json` in its root) a **PRISM** badge, each showing **✓ valid** or the number of problems; Save in a PRISM project only goes through when the PRISM validator reports the whole project valid.
+A project is one of three kinds and shows only one: an ordinary (flat) project has no extra badge, a BIDS dataset gets a **BIDS** badge, and a PRISM project (a BIDS dataset with a `project.json` in its root) gets only a **PRISM** badge, never both. The badge shows **✓ valid** or the number of problems; Save in a PRISM project only goes through when the PRISM validator reports the whole project valid.
 
 ## Download only what you need
 

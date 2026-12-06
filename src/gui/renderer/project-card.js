@@ -28,6 +28,17 @@ export function describeFolders(datasets, { bidsLike }) {
   return `${head}. Also on their own: ${shown}${more}`
 }
 
+// A project shows ONE kind: flat, BIDS or PRISM. PRISM is a BIDS dataset with extras, so it shows only the PRISM badge.
+// Display only: whether the project counts as BIDS elsewhere (Choose data, Raw data, Save) is decided by the callers.
+export function projectKind({ isBids, prism } = {}) {
+  if (prism?.kind === 'prism') return 'prism'
+  return isBids ? 'bids' : 'flat'
+}
+
+export function badgeVisibility(kind) {
+  return { bids: kind === 'bids', prism: kind === 'prism' }
+}
+
 // Only a plain Git folder (no data on demand) or an unknown one needs a badge; a DataLad project is the normal case.
 export function describeTypeBadge(classification) {
   if (classification === 'git') {
@@ -38,7 +49,7 @@ export function describeTypeBadge(classification) {
   return { text: 'Unknown', hidden: false, className: 'badge-unknown' }
 }
 
-// One badge per name (PRISM / BIDS). A PRISM project is checked for both at once, so both show the same result.
+// One badge per name (PRISM / BIDS). A PRISM project is checked as a whole; the one visible badge shows that result.
 // Anything that is not an exact, known verdict reads as "not checked", never as valid.
 export function describeValidity({ label, check }) {
   const verdict = check && typeof check === 'object' ? check.verdict : undefined

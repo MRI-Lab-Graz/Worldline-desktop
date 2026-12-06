@@ -136,3 +136,36 @@ test('moreProblemsLine: says how many problems are not listed, singular for one,
   assert.equal(moreProblemsLine(113, 10), '... and 103 more problems not shown here')
   for (const [c, l] of [[10, 10], [3, 10], [12.5, 10], [Infinity, 10], [NaN, 10], [undefined, 10], ['13', 10]]) assert.equal(moreProblemsLine(c, l), null)
 })
+
+test('projectKind: a project is flat, BIDS or PRISM, and PRISM implies BIDS', async () => {
+  const { projectKind } = await import('../src/gui/renderer/project-card.js')
+  assert.equal(projectKind({ isBids: false, prism: null }), 'flat')
+  assert.equal(projectKind({ isBids: false }), 'flat')
+  assert.equal(projectKind({}), 'flat')
+  assert.equal(projectKind(), 'flat')
+  assert.equal(projectKind({ isBids: true, prism: null }), 'bids')
+  assert.equal(projectKind({ isBids: true, prism: { kind: 'bids' } }), 'bids')
+  assert.equal(projectKind({ isBids: true, prism: { kind: 'prism' } }), 'prism')
+  assert.equal(projectKind({ isBids: false, prism: { kind: 'prism' } }), 'prism')
+  assert.equal(projectKind({ isBids: undefined, prism: { kind: 'prism' } }), 'prism')
+})
+
+test('badgeVisibility: never both badges, a flat project has none', async () => {
+  const { badgeVisibility } = await import('../src/gui/renderer/project-card.js')
+  assert.deepEqual(badgeVisibility('flat'), { bids: false, prism: false })
+  assert.deepEqual(badgeVisibility('bids'), { bids: true, prism: false })
+  assert.deepEqual(badgeVisibility('prism'), { bids: false, prism: true })
+  assert.deepEqual(badgeVisibility('nonsense'), { bids: false, prism: false })
+})
+
+test('app.js decides badge visibility in one place', () => {
+  assert.equal((app.match(/currentProjectBidsBadge\.hidden\s*=/g) ?? []).length, 1)
+  assert.equal((app.match(/currentProjectPrismBadge\.hidden\s*=/g) ?? []).length, 1)
+  assert.match(app, /function renderKindBadges\(/)
+  assert.match(app, /badgeVisibility\(projectKind\(/)
+})
+
+test('the PRISM badge keeps saying it is a BIDS dataset with PRISM extras, also after a check result', () => {
+  assert.match(html, /id="current-project-prism-badge"[^>]*title="PRISM project \(a BIDS dataset/)
+  assert.match(app, /PRISM_BADGE_TITLE/)
+})

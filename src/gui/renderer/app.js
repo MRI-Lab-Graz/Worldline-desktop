@@ -24,7 +24,7 @@ import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
 import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
-import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
+import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy } from './project-path.js'
@@ -5015,9 +5015,16 @@ function setCurrentProjectHeader(projectPath, classification) {
   setBidsBadge(projectPath)
 }
 
-function setBidsBadge(projectPath) {
-  elements.currentProjectBidsBadge.hidden = !projectPath || !state.rootProjectIsBids
+function setBidsBadge() {
+  renderKindBadges()
   renderStartNotice()
+}
+
+// The one place that decides which kind badge shows: BIDS or PRISM, never both (PRISM is a BIDS dataset with extras).
+function renderKindBadges() {
+  const shown = badgeVisibility(projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }))
+  elements.currentProjectBidsBadge.hidden = !shown.bids
+  elements.currentProjectPrismBadge.hidden = !shown.prism
 }
 
 // Display-only: the Save gate itself runs in the main process and never trusts this.
@@ -5029,7 +5036,7 @@ async function refreshPrismInspect(projectPath) {
   } catch {
     state.rootProjectPrism = null
   }
-  elements.currentProjectPrismBadge.hidden = state.rootProjectPrism?.kind !== 'prism'
+  renderKindBadges()
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
@@ -5065,12 +5072,14 @@ async function refreshValidity(projectPath, { fresh = false } = {}) {
   renderStartNotice()
 }
 
+const PRISM_BADGE_TITLE = 'PRISM project (a BIDS dataset with a PRISM project.json).'
+
 function renderValidity() {
   const check = state.rootProjectCheck
   for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, 'PRISM']]) {
     const out = describeValidity({ label, check })
     badge.textContent = out.text
-    badge.title = out.title
+    badge.title = label === 'PRISM' ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title
     badge.classList.toggle('badge-ok', out.tone === 'ok')
     badge.classList.toggle('badge-bad', out.tone === 'bad')
     badge.classList.toggle('badge-wait', out.tone === 'wait')

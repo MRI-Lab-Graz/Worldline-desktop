@@ -62,3 +62,19 @@ test('the notice is a polite status line with a real button, and the install onl
   assert.equal(app.split('prismEnvInstall.click()').length - 1, 1, 'the install is started in exactly one place')
   assert.match(app, /startNoticeButton\.addEventListener\('click'[\s\S]{0,400}prismEnvInstall\.click\(\)/)
 })
+
+const body = (name) => app.slice(app.indexOf(name), app.indexOf('\n}\n', app.indexOf(name)))
+
+test('a second click while the data checker installs is ignored, and the notice says it is installing', () => {
+  const handler = app.slice(app.indexOf("elements.prismEnvInstall.addEventListener('click'"), app.indexOf("elements.environmentOutput.addEventListener('click'"))
+  assert.match(handler, /if \(state\.installingValidator\) return/)
+  assert.match(handler, /state\.installingValidator = true/)
+  assert.match(handler, /finally \{[\s\S]*state\.installingValidator = false[\s\S]*renderStartNotice\(\)/)
+  assert.match(body('function renderStartNotice'), /installingValidator[\s\S]*disabled/)
+})
+
+test('the notice is cleared when the open project is deleted and after the PRISM inspection', () => {
+  const del = app.slice(app.indexOf('if (state.rootProjectPath === target.projectPath) {'))
+  assert.match(del.slice(0, del.indexOf('deleteProjectNote.textContent = \'\'')), /renderStartNotice\(\)/)
+  assert.match(body('async function refreshPrismInspect'), /renderStartNotice\(\)/)
+})

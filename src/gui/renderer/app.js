@@ -683,7 +683,9 @@ function renderStartNotice() {
   elements.startNotice.hidden = !notice
   if (!notice) return
   elements.startNoticeText.textContent = notice.text
-  elements.startNoticeButton.textContent = notice.button
+  const busy = notice.action === 'install-validator' && state.installingValidator
+  elements.startNoticeButton.disabled = busy
+  elements.startNoticeButton.textContent = busy ? 'Installing…' : notice.button
 }
 
 elements.startNoticeButton.addEventListener('click', () => {
@@ -715,6 +717,9 @@ async function refreshPrismEnvStatus() {
 }
 
 elements.prismEnvInstall.addEventListener('click', async () => {
+  if (state.installingValidator) return // one install at a time, whichever button was pressed
+  state.installingValidator = true
+  renderStartNotice()
   const runId = `prism-env-${Date.now()}`
   elements.prismEnvInstall.hidden = true
   elements.prismEnvCancel.hidden = false
@@ -736,6 +741,8 @@ elements.prismEnvInstall.addEventListener('click', async () => {
   } finally {
     elements.prismEnvCancel.hidden = true
     elements.prismEnvInstall.hidden = installed
+    state.installingValidator = false
+    renderStartNotice()
   }
 })
 
@@ -2910,6 +2917,7 @@ elements.deleteProjectForm.addEventListener('submit', async (event) => {
       renderView(null)
       setProjectDependentSectionsVisible(false)
       setOnboardingExpanded(true)
+      renderStartNotice()
     }
     elements.deleteProjectNote.textContent = ''
     setLastActionState(`Deleted "${target.name}" from this computer.`, 'success')
@@ -4935,6 +4943,7 @@ async function refreshPrismInspect(projectPath) {
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
+  renderStartNotice()
 }
 
 // The "valid / not valid" badges. Display only: Save runs its own check. Runs on open and after each Save; a newer

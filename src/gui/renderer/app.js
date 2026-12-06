@@ -26,7 +26,7 @@ import { setupBadge, setupGroups } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
-import { joinProjectPath, existingFolderProblem, describeFoundStudy } from './project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy, asksIfBids } from './project-path.js'
 import { summarizeFsck } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
@@ -133,7 +133,8 @@ const state = {
   rootProjectPrism: null,
   rootProjectCheck: null,
   rootProjectCheckedSignature: null,
-  createProjectBidsCandidate: null
+  createProjectBidsCandidate: null,
+  bidsChoicePath: null // the folder "This is a BIDS study" was offered for: a tick never carries over to another
 }
 
 const BIDS_PROCEDURE = 'text2git'
@@ -158,6 +159,8 @@ const elements = {
   createProjectPathLabel: document.getElementById('create-project-path-label'),
   createProjectBids: document.getElementById('create-project-bids'),
   createProjectBidsRow: document.getElementById('create-project-bids-row'),
+  createProjectFoundBids: document.getElementById('create-project-found-bids'),
+  createProjectFoundBidsRow: document.getElementById('create-project-found-bids-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
   createProjectPathHint: document.getElementById('create-project-path-hint'),
   getRemoteModeUrlRadio: document.getElementById('get-remote-mode-url'),
@@ -188,6 +191,7 @@ const elements = {
   currentProjectIcon: document.getElementById('current-project-icon'),
   currentProjectTitleInput: document.getElementById('current-project-title-input'),
   currentProjectNestedInfo: document.getElementById('current-project-nested-info'),
+  currentProjectCheckNote: document.getElementById('current-project-check-note'),
   currentProjectBadge: document.getElementById('current-project-badge'),
   currentProjectBidsBadge: document.getElementById('current-project-bids-badge'),
   savePanel: document.getElementById('save-checkpoint-panel'),
@@ -454,6 +458,7 @@ function createTargetPath() {
 function updateCreateProjectTarget() {
   const { path } = createTargetPath()
   state.createProjectBidsCandidate = null
+  elements.createProjectFoundBidsRow.hidden = true
   elements.createProjectTarget.textContent = path && createMode() !== 'existing' ? `Will be created at: ${path}` : ''
   return path
 }
@@ -468,6 +473,16 @@ async function onCreateProjectTargetChanged() {
   const problem = existingFolderProblem(state.createProjectBidsCandidate, { mode })
   if (mode === 'existing') elements.createProjectTarget.textContent = problem || describeFoundStudy(state.createProjectBidsCandidate)
   else if (problem) elements.createProjectTarget.textContent = `Will be created at: ${path} — ${problem}`
+  offerBidsChoice(path, mode)
+}
+
+function offerBidsChoice(path, mode) {
+  const asks = mode === 'existing' && asksIfBids(state.createProjectBidsCandidate)
+  if (asks && state.bidsChoicePath !== path) {
+    state.bidsChoicePath = path
+    elements.createProjectFoundBids.checked = false
+  }
+  elements.createProjectFoundBidsRow.hidden = !asks
 }
 
 wireFolderPicker(elements.pickCreateProjectPathButton, elements.createProjectPath, {
@@ -1110,13 +1125,14 @@ async function runCreateNewProject(targetPath) {
 
 // The study folder the person already has becomes a project where it is. Nothing of theirs is saved: they press Save.
 async function runUseExistingFolder(targetPath) {
-  const study = state.createProjectBidsCandidate?.study
+  // Read before anything runs: only a tick offered for this very folder makes it BIDS.
+  const saysBids = asksIfBids(state.createProjectBidsCandidate) && state.bidsChoicePath === targetPath && elements.createProjectFoundBids.checked
   if (!(await runCreateCommand({ targetPath, procedure: BIDS_PROCEDURE, force: true }))) return
-  // Never overwrites a marker; a study recognised by its subject folders gets one. Ordinary and PRISM folders do not.
-  if (study === 'bids') await api.ensureBidsMarker(targetPath).catch(() => {})
+  let unmarked = ''
+  if (saysBids) await api.ensureBidsMarker(targetPath).catch(() => { unmarked = ' It could not be marked as a BIDS study: add dataset_description.json yourself.' })
   await openCreated(targetPath)
   if (state.rootProjectPath === targetPath) {
-    elements.createProjectOutput.insertAdjacentText('beforeend', ' This folder is now a project. Nothing of yours is saved yet: look over the list of changes, then press Save.')
+    elements.createProjectOutput.insertAdjacentText('beforeend', ` This folder is now a project. Nothing of yours is saved yet: look over the list of changes, then press Save.${unmarked}`)
     setLastActionState('Project set up. Press Save when you are ready.', 'success')
   }
 }
@@ -3100,6 +3116,7 @@ async function detectProjectType(projectPath) {
     updateDataPanelVisibility()
     state.rootProjectPrism = null
     state.rootProjectCheck = null
+    showCheckNote('')
     setCurrentProjectHeader(projectPath, result.classification)
     void refreshPrismInspect(projectPath)
     void refreshValidity(projectPath)
@@ -4890,16 +4907,24 @@ function setBidsBadge(projectPath) {
   elements.currentProjectBidsBadge.hidden = !projectPath || !state.rootProjectIsBids
 }
 
+// Why a project that looks like BIDS is not checked. Holds only the app's own words.
+function showCheckNote(text) {
+  elements.currentProjectCheckNote.textContent = text
+  elements.currentProjectCheckNote.hidden = text === ''
+}
+
 // Display-only: the Save gate itself runs in the main process and never trusts this.
 async function refreshPrismInspect(projectPath) {
   try {
     const info = await api.inspectPrism(projectPath)
     if (projectPath !== state.rootProjectPath) return
     state.rootProjectPrism = info.kind ? info : null
+    showCheckNote(info.note ?? '')
   } catch {
     state.rootProjectPrism = null
   }
   elements.currentProjectPrismBadge.hidden = state.rootProjectPrism?.kind !== 'prism'
+  renderValidity() // the PRISM version is part of the badge
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
@@ -4935,7 +4960,8 @@ async function refreshValidity(projectPath, { fresh = false } = {}) {
 
 function renderValidity() {
   const check = state.rootProjectCheck
-  for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, 'PRISM']]) {
+  const version = state.rootProjectPrism?.version
+  for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, version ? `PRISM ${version}` : 'PRISM']]) {
     const out = describeValidity({ label, check })
     badge.textContent = out.text
     badge.title = out.title

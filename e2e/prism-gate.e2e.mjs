@@ -29,7 +29,8 @@ test.before(async () => {
   projectPath = join(root, 'dataset')
   const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x.io', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x.io' }
   execFileSync('datalad', ['create', projectPath], { stdio: 'ignore', env })
-  await writeFile(join(projectPath, 'project.json'), '{}')
+  await writeFile(join(projectPath, 'dataset_description.json'), '{"Name":"x","BIDSVersion":"1.9.0"}')
+  await writeFile(join(projectPath, 'project.json'), '{"PRISM":{"Version":"1.2.0"}}')
   execFileSync('datalad', ['-C', projectPath, 'save', '-m', 'add project.json'], { stdio: 'ignore', env })
   app = await launchApp()
   const bin = join(app.userDataDir, 'env', 'bin')
@@ -56,6 +57,7 @@ const save = async (message) => {
 
 test('shows the PRISM badge for a project with project.json', { skip }, async () => {
   await app.page.waitForSelector('#current-project-prism-badge:not([hidden])', { timeout: 15_000 })
+  await app.page.waitForFunction(() => document.getElementById('current-project-prism-badge').textContent.startsWith('PRISM 1.2.0'), undefined, { timeout: 15_000 })
 })
 
 test('a valid project saves, and everything is committed even when the UI deselected a file', { skip }, async () => {
@@ -82,6 +84,10 @@ test('a valid project saves, and everything is committed even when the UI desele
 })
 
 test('an invalid project is blocked: nothing is committed and the problem is shown', { skip }, async () => {
+  // The check that follows the last Save must be over first: running on, it would see the new file, call the project
+  // invalid and grey out Save before the click below (the Save check itself is what is tested here).
+  await app.page.waitForFunction(() => document.getElementById('save-validity-busy').hidden &&
+    document.getElementById('current-project-prism-badge').textContent.endsWith('✓ valid'), undefined, { timeout: 60_000 })
   await writeFile(join(projectPath, 'INVALID'), 'x')
   const before = commitCount()
   await save('e2e: invalid')

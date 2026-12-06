@@ -371,6 +371,11 @@
 
             <p class="hint-inline" id="create-project-target" aria-live="polite"></p>
 
+            <label class="power-toggle-wrap" id="create-project-found-bids-row" for="create-project-found-bids" hidden>
+              <input type="checkbox" id="create-project-found-bids" />
+              This is a BIDS study
+            </label>
+
             <label class="power-toggle-wrap" id="create-project-bids-row" for="create-project-bids">
               <input type="checkbox" id="create-project-bids" />
               This will be a BIDS study
@@ -416,6 +421,7 @@
               <div class="strip-facts">
                 <p id="current-project-path" class="strip-path">No project selected</p>
                 <p id="current-project-nested-info" class="strip-nested-info" hidden></p>
+                <p id="current-project-check-note" class="strip-nested-info" hidden></p>
               </div>
             </div>
           </div>

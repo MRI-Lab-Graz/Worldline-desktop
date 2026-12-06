@@ -111,7 +111,6 @@ test('Tutorial 01 · step 8: status is clean for the saved files', () =>
 
 test('Tutorial 01 · History shows the new save', () =>
   step('Tutorial 01 history', async () => {
-    await app.page.click('#open-tools')
     await app.page.click('[data-nav-target="time-machine-zone"]')
     await app.page.waitForFunction((m) => [...document.querySelectorAll('.tm-commit-item')].some((n) => n.textContent.includes(m)), MESSAGE, { timeout: SLOW })
   }))
@@ -119,7 +118,7 @@ test('Tutorial 01 · History shows the new save', () =>
 test('Tutorial 01 · failure injection: ticking the scratch file saves it', () =>
   step('Tutorial 01 failure injection', async () => {
     const box = '#changed-files-output input[data-changed-path="notes/todo.txt"]'
-    await app.page.click('#close-tools') // History is a tools view; a student goes back to the project to save again
+    await app.page.click('[data-nav-target="project-home"]') // a student goes back to the Save tab to save again
     await app.page.waitForSelector(box, { timeout: SLOW })
     if (!(await app.page.isChecked(box))) await app.page.click(box)
     const before = Number(git('rev-list', '--count', 'HEAD'))
@@ -132,11 +131,10 @@ test('Tutorial 01 · failure injection: ticking the scratch file saves it', () =
     assert.equal(git('status', '--porcelain'), '')
   }))
 
-// Tutorial: "Open Tools → History and select that save to see which files it contains."
+// Tutorial: "Open the History tab and select that save to see which files it contains."
 test('Tutorial 01 · failure injection: History lists the scratch file in the new save', () =>
   step('Tutorial 01 failure injection history', async () => {
-    // Tools -> History: select that save and see which files it contains.
-    await app.page.click('#open-tools')
+    // History tab: select that save and see which files it contains.
     await app.page.click('[data-nav-target="time-machine-zone"]')
     await app.page.waitForSelector('.tm-commit-item:has-text("notes: add scratch todo by mistake")', { timeout: 15_000 })
     await app.page.click(`.tm-commit-item:has-text("notes: add scratch todo by mistake")`)

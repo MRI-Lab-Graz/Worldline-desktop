@@ -35,7 +35,7 @@ test.before(async () => {
   }
   app = await launchApp()
   await app.openProject(projectPath)
-  await app.page.click('#open-tools')
+  await app.page.click('[data-nav-target="files-panel"]')
 })
 
 test.after(async () => {

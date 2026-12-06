@@ -223,9 +223,6 @@ const elements = {
   continueProjectError: document.getElementById('continue-project-error'),
   useSuggestionButton: document.getElementById('use-suggestion'),
   projectHome: document.getElementById('project-home'),
-  projectTools: document.getElementById('project-tools'),
-  openToolsButton: document.getElementById('open-tools'),
-  closeToolsButton: document.getElementById('close-tools'),
   attentionRows: document.getElementById('attention-rows'),
   lastActionDetails: document.getElementById('last-action-details'),
   projectNavTiles: Array.from(document.querySelectorAll('#project-nav-group .onboarding-tile')),
@@ -254,6 +251,7 @@ const elements = {
   createBranchButton: document.getElementById('create-branch'),
   newBranchNameInput: document.getElementById('new-branch-name'),
   branchStatus: document.getElementById('branch-status'),
+  parallelWork: document.getElementById('parallel-work'),
   newAnalysisName: document.getElementById('new-analysis-name'),
   startAnalysisButton: document.getElementById('start-analysis'),
   analysisList: document.getElementById('analysis-list'),
@@ -420,6 +418,11 @@ await seedWorkspacePath()
 // Project" should be visible until the user explicitly opens, clones, or
 // picks a recent one — every other card stays hidden until then.
 elements.commandProjectPath.value = ''
+// Wired before the first header render below: it selects the Save tab.
+const selectOnboardingTile = wireTileGroup(elements.onboardingTiles, 'onboardingTarget')
+const selectProjectTile = wireTileGroup(elements.projectNavTiles, 'navTarget', { required: true })
+const DEFAULT_TOOL = 'project-home'
+
 setCurrentProjectHeader('', 'unknown')
 updateSaveButtonState()
 api.getAppVersion().then((version) => {
@@ -778,23 +781,16 @@ function wireTileGroup(tiles, datasetKey, { required = false } = {}) {
   return select
 }
 
-const selectOnboardingTile = wireTileGroup(elements.onboardingTiles, 'onboardingTarget')
-const selectProjectTile = wireTileGroup(elements.projectNavTiles, 'navTarget', { required: true })
-const DEFAULT_TOOL = 'files-panel'
 
+// The Save tab: merge banner, unsent saves, Save card.
 function showHome({ focus = false } = {}) {
-  elements.projectTools.hidden = true
-  elements.projectHome.hidden = false
-  elements.openToolsButton.setAttribute('aria-expanded', 'false')
+  selectProjectTile(DEFAULT_TOOL)
   if (focus) {
-    elements.openToolsButton.focus()
+    elements.projectNavTiles[0].focus()
   }
 }
 
-function showTools(target = DEFAULT_TOOL) {
-  elements.projectHome.hidden = true
-  elements.projectTools.hidden = false
-  elements.openToolsButton.setAttribute('aria-expanded', 'true')
+function showTab(target) {
   selectProjectTile(target)
   elements.projectNavTiles.find((tile) => tile.dataset.navTarget === target)?.focus()
   if (target === 'sync-data-section') void checkServer()
@@ -804,8 +800,6 @@ function showTools(target = DEFAULT_TOOL) {
   }
 }
 
-elements.openToolsButton.addEventListener('click', () => (elements.projectTools.hidden ? showTools() : showHome({ focus: true })))
-elements.closeToolsButton.addEventListener('click', () => showHome({ focus: true }))
 
 // Validation messages go to #command-output too, so a collapsed details must open when anything is written.
 new MutationObserver(() => {
@@ -1915,7 +1909,7 @@ elements.viewRaw.addEventListener('click', () => changeView(async () => {
 }))
 
 const nameNewAnalysis = () => {
-  showTools('project-setup-zone')
+  showTab('project-setup-zone')
   elements.newAnalysisName.focus()
 }
 elements.viewOfferStart.addEventListener('click', nameNewAnalysis)
@@ -2113,7 +2107,7 @@ elements.getRawDataButton.addEventListener('click', async () => {
     void refreshLastCommitMeta(projectPath)
     void refreshProjectHealth(projectPath, { fresh: true })
     if (result.conflicts) {
-      showHome({ focus: true }) // the banner lives on the project page, not in Tools
+      showHome({ focus: true }) // the banner lives on the Save tab
     }
   } catch (error) {
     reportAnalysis('New raw data was not brought in.', [friendlyIpcError(error)], 'error')
@@ -2147,7 +2141,7 @@ elements.mergeBranchButton.addEventListener('click', async () => {
   if (result.conflicts) {
     setBranchStatus('Merge stopped: some files changed on both branches. Decide each one in the list above Files To Save.', 'error')
     setLastActionState('Merge stopped: decide each file in the Merge banner.', 'warning')
-    showHome({ focus: true }) // the banner lives on the project page, not in Tools
+    showHome({ focus: true }) // the banner lives on the Save tab
   } else if (/already up to date/i.test(result.stdout ?? '')) {
     setBranchStatus(`Nothing to merge: this branch already has everything from ${branchName}.`, 'idle')
   } else {
@@ -4867,7 +4861,7 @@ function setCurrentProjectHeader(projectPath, classification) {
   void refreshLastCommitMeta(projectPath)
   setOnboardingExpanded(!projectPath)
   setProjectDependentSectionsVisible(Boolean(projectPath))
-  // Only a different project sends us Home; re-rendering the same one (e.g. Convert to subdataset) must not close Tools.
+  // Only a different project goes back to the Save tab; re-rendering the same one (e.g. Convert to subdataset) keeps the tab.
   if (projectPath !== state.headerProjectPath) {
     state.headerProjectPath = projectPath
     // The colour and the claim belong to the project that was open; a late answer about it is dropped.
@@ -4992,7 +4986,7 @@ function renderSaveValidity() {
 for (const badge of [elements.currentProjectBidsBadge, elements.currentProjectPrismBadge]) {
   badge.addEventListener('click', () => {
     if (elements.saveStepValid.hidden) return
-    if (!elements.projectTools.hidden) showHome()
+    showHome()
     elements.saveStepValid.scrollIntoView({ block: 'center' })
     elements.saveValidityRecheck.focus()
   })
@@ -5055,9 +5049,8 @@ function setOnboardingExpanded(expanded) {
 // Until a project is actually opened, only "Latest Projects" / "Open Project"
 // (the onboarding group) should be visible — every other card reads as
 // confusing noise for a project nobody has chosen yet. Once a project opens,
-// the Home view (Save, status, recent history) shows, and every other section
-// lives behind the Tools button (see showTools); each time a project is opened
-// or switched we land back on Home.
+// the project tabs show (Save first); each time a project is opened or
+// switched we land back on the Save tab.
 function setProjectDependentSectionsVisible(visible) {
   elements.projectStrip.hidden = !visible
   updateContinueButton()
@@ -5140,7 +5133,7 @@ function renderSyncCards(health) {
 
 // The last check of the server belongs to one project and the place it was connected to then.
 const checkKey = (health) => (health?.hasUpstream ? `${health.projectPath}\n${health.upstream}\n${health.remoteUrl}` : '')
-const syncShown = () => !elements.projectTools.hidden && !document.getElementById('sync-data-section').hidden
+const syncShown = () => !elements.projectNavGroup.hidden && !document.getElementById('sync-data-section').hidden
 
 function renderServerState(health) {
   const key = checkKey(health)
@@ -5475,6 +5468,8 @@ function setBranchStatus(text, tone) {
   }
 
   elements.branchStatus.textContent = text
+  // The status sits inside the folded "work in parallel" box; an error must not stay hidden there.
+  if (tone === 'error') elements.parallelWork.open = true
 }
 
 

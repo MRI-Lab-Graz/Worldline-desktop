@@ -41,7 +41,6 @@ test('the last-action heading and pill sit side by side, like the project badges
   const groups = [...html.matchAll(/<div class="(strip-state-group[^"]*)">([\s\S]*?)<\/div>/g)]
   const last = groups.find((g) => g[2].includes('id="last-action-state"'))
   assert.ok(last)
-  assert.ok(!groups.some((g) => g[2].includes('id="open-tools"')), 'the Tools bar is its own row, not a badge')
 })
 
 test('the wait notice reads "your project is still opening" and is cleared when opening ends', () => {

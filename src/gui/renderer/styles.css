@@ -384,37 +384,6 @@ body {
   color: var(--ink-soft);
 }
 
-.work-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  column-gap: 14px;
-  row-gap: 2px;
-  width: 100%;
-  min-height: 3.25rem;
-  font-size: 1.15rem;
-  font-weight: 700;
-}
-
-.work-bar-hint {
-  font-size: 0.85rem;
-  font-weight: 400;
-  opacity: 0.85;
-}
-
-.work-bar-close {
-  display: none;
-}
-
-.work-bar[aria-expanded="true"] .work-bar-open {
-  display: none;
-}
-
-.work-bar[aria-expanded="true"] .work-bar-close {
-  display: inline;
-}
-
 .strip-state-group {
   display: flex;
   align-items: center;
@@ -2233,9 +2202,14 @@ select:disabled {
   min-width: 0;
 }
 
-@media (max-width: 800px) {
+/* Narrow window: the tab column becomes a row above the panel, so it never widens the page. */
+@media (max-width: 980px) {
   .tools-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .onboarding-picker.project-nav-picker.tools-nav {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   }
 }
 
@@ -2733,7 +2707,7 @@ select:disabled {
   color: var(--muted, inherit);
 }
 
-/* Raw data or analysis: the line at the top, the switch, "Work on this project", the tool navigation and a warning
+/* Raw data or analysis: the line at the top, the switch, the project tabs and a warning
    in the Save area take a colour, and the top line says it in words (describeView in analysis-view.js). The rest of the page keeps
    its colours. Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
    oklch(from <brown> l var(--view-c, c) var(--view-h, h)): unset, they stay as written. Same lightness, so text
@@ -2742,7 +2716,7 @@ body[data-view='raw'] {
   --view-accent: #9f680a;
 }
 
-body[data-view='raw'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
+body[data-view='raw'] :is(.view-switch, .tools-nav, .save-view) {
   --teal: var(--view-accent);
   --teal-soft: #f7ecd9;
 }
@@ -2751,7 +2725,7 @@ body[data-view='analysis'] {
   --view-accent: #2f6f8f;
 }
 
-body[data-view='analysis'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
+body[data-view='analysis'] :is(.view-switch, .tools-nav, .save-view) {
   --view-h: 232;
   --teal: var(--view-accent);
   --teal-soft: #dcecf5;
@@ -2762,7 +2736,7 @@ body[data-view='unknown'] {
   --view-accent: #55524e;
 }
 
-body[data-view='unknown'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
+body[data-view='unknown'] :is(.view-switch, .tools-nav, .save-view) {
   --view-c: 0;
   --teal: var(--view-accent);
   --teal-soft: #e6e6e6;

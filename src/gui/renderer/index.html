@@ -390,13 +390,6 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
-        <button id="open-tools" class="button button-primary work-bar" type="button" aria-controls="project-tools" aria-expanded="false">
-          <span class="work-bar-main">
-            <span class="work-bar-open">Work on this project <span aria-hidden="true">▸</span></span>
-            <span class="work-bar-close">Hide tools <span aria-hidden="true">▾</span></span>
-          </span>
-          <span class="work-bar-hint">Files, Sync, History, Run &amp; record, Health, Branches &amp; Ignore</span>
-        </button>
         <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
           <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">
@@ -444,7 +437,39 @@
       <section id="running-commands" class="card running-commands" role="status" aria-label="Running commands" hidden></section>
 
       <section id="project-nav-group" class="onboarding-group" hidden>
-        <div id="project-home">
+          <div class="tools-layout">
+          <div class="onboarding-picker project-nav-picker tools-nav" role="tablist" aria-orientation="vertical" aria-label="Project">
+            <button type="button" class="onboarding-tile" id="project-nav-tile-save" data-nav-target="project-home" role="tab" aria-selected="true" aria-controls="project-home">
+              <span class="onboarding-tile-icon" aria-hidden="true">💾</span>
+              <span class="onboarding-tile-label">Save</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="files-panel" role="tab" aria-selected="false" aria-controls="files-panel">
+              <span class="onboarding-tile-icon" aria-hidden="true">🗂️</span>
+              <span class="onboarding-tile-label">Files</span>
+            </button>
+            <button type="button" class="onboarding-tile" id="project-nav-tile-sync" data-nav-target="sync-data-section" role="tab" aria-selected="false" aria-controls="sync-data-section" hidden>
+              <span class="onboarding-tile-icon" aria-hidden="true">🔄</span>
+              <span class="onboarding-tile-label">Sync</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="time-machine-zone" role="tab" aria-selected="false" aria-controls="time-machine-zone">
+              <span class="onboarding-tile-icon" aria-hidden="true">⏳</span>
+              <span class="onboarding-tile-label">History</span>
+            </button>
+            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
+              <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
+              <span class="onboarding-tile-label">Run &amp; record</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="project-health-panel" role="tab" aria-selected="false" aria-controls="project-health-panel">
+              <span class="onboarding-tile-icon" aria-hidden="true">🩺</span>
+              <span class="onboarding-tile-label">Health</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
+              <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
+              <span class="onboarding-tile-label">Branches &amp; Ignore</span>
+            </button>
+          </div>
+            <div class="tools-panels">
+        <div id="project-home" role="tabpanel" aria-labelledby="project-nav-tile-save">
           <section id="merge-banner" class="card status-box" aria-labelledby="merge-banner-title" hidden>
             <div class="section-head branch-head">
               <h3 id="merge-banner-title">Merge in progress</h3>
@@ -539,36 +564,6 @@
           </details>
         </section>
         </div>
-        <div id="project-tools" hidden>
-          <button id="close-tools" class="button button-ghost button-inline" type="button"><span aria-hidden="true">←</span> Back to project</button>
-          <div class="tools-layout">
-          <div class="onboarding-picker project-nav-picker tools-nav" role="tablist" aria-orientation="vertical" aria-label="Project tools">
-            <button type="button" class="onboarding-tile" data-nav-target="files-panel" role="tab" aria-selected="false" aria-controls="files-panel">
-              <span class="onboarding-tile-icon" aria-hidden="true">🗂️</span>
-              <span class="onboarding-tile-label">Files</span>
-            </button>
-            <button type="button" class="onboarding-tile" id="project-nav-tile-sync" data-nav-target="sync-data-section" role="tab" aria-selected="false" aria-controls="sync-data-section" hidden>
-              <span class="onboarding-tile-icon" aria-hidden="true">🔄</span>
-              <span class="onboarding-tile-label">Sync</span>
-            </button>
-            <button type="button" class="onboarding-tile" data-nav-target="time-machine-zone" role="tab" aria-selected="false" aria-controls="time-machine-zone">
-              <span class="onboarding-tile-icon" aria-hidden="true">⏳</span>
-              <span class="onboarding-tile-label">History</span>
-            </button>
-            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
-              <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
-              <span class="onboarding-tile-label">Run &amp; record</span>
-            </button>
-            <button type="button" class="onboarding-tile" data-nav-target="project-health-panel" role="tab" aria-selected="false" aria-controls="project-health-panel">
-              <span class="onboarding-tile-icon" aria-hidden="true">🩺</span>
-              <span class="onboarding-tile-label">Health</span>
-            </button>
-            <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
-              <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
-              <span class="onboarding-tile-label">Branches &amp; Ignore</span>
-            </button>
-          </div>
-            <div class="tools-panels">
 
         <section id="sync-data-section" class="card reveal" aria-labelledby="sync-data-title" role="tabpanel" hidden>
           <div class="section-head">
@@ -876,7 +871,6 @@
         </section>
             </div>
           </div>
-        </div>
       </section>
 
       <details id="command-log" class="card command-log" hidden>

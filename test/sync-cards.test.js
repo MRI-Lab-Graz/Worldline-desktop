@@ -180,7 +180,7 @@ test('wiring: the Sync link and the Home bar button open Setup at the Remote sub
   assert.match(app, /openRemoteSettingsButton\.addEventListener\('click', \(\) => openRemoteSettings\(\)\)/)
   const row = app.slice(app.indexOf("closest('button[data-add-remote]')"), app.indexOf("closest('button[data-add-remote]')") + 200)
   assert.match(row, /openRemoteSettings\(\{ openForm: true \}\)/)
-  assert.doesNotMatch(row, /showTools/)
+  assert.doesNotMatch(row, /showTab|showTools/)
 })
 
 test('noteIfCurrent: a result is shown only while the project it belongs to is still open', () => {

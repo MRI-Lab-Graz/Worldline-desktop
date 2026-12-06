@@ -72,15 +72,9 @@ try {
     await settle()
     await page.screenshot({ path: out + name + '.png', fullPage })
   }
-  // Save lives on Home; every other panel is a Tool. Switch views first, then (for tools) pick the tile.
+  // Every panel is a tab next to the project; Save is the first.
   const tab = async (target) => {
     await page.evaluate((t) => {
-      const toolsOpen = !document.getElementById('project-tools').hidden
-      if (t === 'save-checkpoint-panel') {
-        if (toolsOpen) document.getElementById('close-tools').click()
-        return
-      }
-      if (!toolsOpen) document.getElementById('open-tools').click()
       const tile = document.querySelector(`[data-nav-target="${t}"]`)
       if (tile.getAttribute('aria-selected') !== 'true') tile.click()
     }, target)
@@ -93,7 +87,7 @@ try {
   await shot('02-welcome')
   await app.openProject(project)
   await shot('03-project-open')
-  await tab('save-checkpoint-panel')
+  await tab('project-home')
   await page.fill('#message', 'pilot: add session notes')
   await shot('04-save-checkpoint')
   await tab('files-panel')
@@ -108,7 +102,7 @@ try {
   await writeFile(join(project, 'data', 'clean', 'participants_clean.tsv'), 'id\tage\nsub-01\t24\nsub-02\t31\n')
   await writeFile(join(project, 'metadata', 'data-dictionary.md'), '# Data dictionary\n- age: years\n')
   await writeFile(join(project, 'analysis', 'notebook.ipynb'), '{}\n')
-  await tab('save-checkpoint-panel')
+  await tab('project-home')
   await page.waitForFunction(() => document.querySelectorAll('.changed-file-toggle').length >= 4)
   await page.evaluate(() => {
     for (const box of document.querySelectorAll('.changed-file-toggle')) {
@@ -134,7 +128,7 @@ try {
   await writeFile(join(project, 'README.md'), '# Pilot study 001\nPurpose: pilot of the memory task, 24 people.\n')
   sh('git', ['commit', '-am', 'readme: add sample size'], project)
   await tab('project-setup-zone')
-  await page.click('#parallel-work > summary')
+  await page.evaluate(() => { document.getElementById('parallel-work').open = true }) // a click on the summary would close it when open
   await page.click('#refresh-branches')
   await page.waitForFunction(() => document.querySelectorAll('#merge-branch-select option').length >= 2)
   await page.selectOption('#merge-branch-select', 'feature/preprocessing')
@@ -190,7 +184,7 @@ try {
   await page.selectOption('#merge-branch-select', 'feature/figures')
   await page.click('#merge-branch')
   await page.waitForFunction(() => !document.getElementById('merge-banner').hidden, null, { timeout: 30000 })
-  await tab('save-checkpoint-panel')
+  await tab('project-home')
   await page.evaluate(() => document.getElementById('last-action-details').removeAttribute('open')) // a raw command is noise here
   await shot('09-merge-conflict')
 

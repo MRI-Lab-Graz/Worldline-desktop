@@ -138,7 +138,6 @@ test('the raw data folder offers Open for the analysis and leaves it out of Swit
 
   // Show the panel: only what is visible can hold the keyboard.
   await app.page.evaluate(() => {
-    document.getElementById('open-tools').click()
     document.querySelector('[data-nav-target="project-setup-zone"]').click()
     document.getElementById('parallel-work').open = true // the branch list is folded; a hidden box cannot take focus
   })
@@ -199,13 +198,13 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   })
   assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [47, 111, 143])
   assert.deepEqual(await pixel('#view-banner', 'color'), [255, 255, 255])
-  assert.deepEqual(await pixel('#open-tools', 'backgroundColor'), [47, 111, 143], '"Work on this project" is blue')
+  assert.deepEqual(await pixel('[data-nav-target="project-home"]', 'borderTopColor'), [47, 111, 143], 'the chosen tab is blue')
   const [r, , b] = await pixel('.project-strip-icon', 'borderTopColor')
   assert.ok(r > b, `the rest of the page changed colour: ${r} ${b}`)
-  // The banner stays while Tools is open.
-  await click('#open-tools')
+  // The banner stays on every tab.
+  await click('[data-nav-target="files-panel"]')
   assert.equal(await app.page.isVisible('#view-banner'), true)
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
 
   await writeFile(join(folder, 'result.tsv'), 'result\n')
   await click('#changed-files-refresh')
@@ -287,7 +286,7 @@ test('switched to an analysis outside the app, the raw data folder says so, and 
   assert.match(seen.banner, /^This is the raw data folder, but it is on an analysis: analysis\/first\./)
   assert.match(seen.save, /cannot tell/)
   assert.deepEqual(seen.buttons, ['false', 'false'])
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   await click('#view-raw')
   await until(() => document.getElementById('view-banner').textContent === 'You are working on raw data')
   assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
@@ -295,7 +294,6 @@ test('switched to an analysis outside the app, the raw data folder says so, and 
 
 test('Switch keeps the keyboard in the list, and the open branch cannot be marked', async () => {
   git(project, 'branch', 'side') // never marked: 'idea' was, so the raw data folder no longer switches to it
-  await click('#open-tools')
   await click('[data-nav-target="project-setup-zone"]')
   await click('#refresh-branches')
   await listed('side')
@@ -309,7 +307,7 @@ test('Switch keeps the keyboard in the list, and the open branch cannot be marke
   await until(() => /branch: side/.test(document.getElementById('view-banner').textContent))
   // On another branch Raw data is not "where you are": clicking it goes there.
   assert.equal((await view()).buttons[0], 'false')
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   await click('#view-raw')
   await until(() => document.getElementById('view-banner').textContent === 'You are working on raw data')
   assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
@@ -317,7 +315,7 @@ test('Switch keeps the keyboard in the list, and the open branch cannot be marke
 
 // Something to save, with the Save button ready.
 const readyToSave = async (name) => {
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   await writeFile(join(project, name), `${name}\n`)
   await click('#changed-files-refresh')
   await until((n) => document.getElementById('changed-files-output').textContent.includes(n), name)
@@ -374,7 +372,7 @@ test('a project without analyses keeps its look and is told about them; BIDS sho
   assert.match(await text('view-offer'), /keep results apart from your data/)
   await click('#view-offer-start')
   await until(() => document.activeElement?.id === 'new-analysis-name')
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   assert.equal(await app.page.inputValue('#new-analysis-name'), 'analysis/')
   // Today's browns, unchanged.
   const [r, g, b] = await pixel('.project-strip-icon', 'borderTopColor')

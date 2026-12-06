@@ -47,6 +47,11 @@ test('a conflicting merge stops, the researcher picks a version, Finish Merge sa
     document.getElementById('merge-branch').click()
   })
   await statusLine(/Merge stopped/)
+  // The branch message sits in the folded "work in parallel" box: an error opens it. The banner is on the Save tab.
+  assert.deepEqual(await app.page.evaluate(() => [
+    document.getElementById('parallel-work').open,
+    document.querySelector('[data-nav-target="project-home"]').getAttribute('aria-selected')
+  ]), [true, 'true'])
   await app.page.waitForFunction(() => !document.getElementById('merge-banner').hidden, null, { timeout: 60_000 })
   assert.match(await app.page.evaluate(() => document.getElementById('merge-summary').textContent), /1 file to decide/)
   assert.equal(await app.page.evaluate(() => document.getElementById('merge-finish').disabled), true)

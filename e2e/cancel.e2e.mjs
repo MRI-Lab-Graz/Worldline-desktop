@@ -110,7 +110,6 @@ test('output of a running command is streamed as activity events for its runId',
 test('the panel starts a run, the running strip shows live output and Cancel stops the command', async () => {
   const pidFile = join(root, 'ui-pid.txt')
   await app.page.evaluate(() => {
-    if (document.getElementById('project-tools').hidden) document.getElementById('open-tools').click()
     document.querySelector('[data-nav-target="run-record-section"]').click()
   })
   await app.page.fill('#run-command', slowCommand(pidFile))

@@ -1,4 +1,4 @@
-// The navigation and "Work on this project" take the colour of what is worked on; the rest of the page keeps its
+// The navigation and the project tabs take the colour of what is worked on; the rest of the page keeps its
 // colours. Text on those colours must stay readable (WCAG 4.5:1).
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,7 +22,7 @@ const contrast = (a, b) => {
 }
 
 const root = vars(':root')
-const parts = ':is(.view-switch, .work-bar, .tools-nav, .save-view)'
+const parts = ':is(.view-switch, .tools-nav, .save-view)'
 const names = ['raw', 'analysis', 'unknown']
 const body = Object.fromEntries(names.map((view) => [view, vars(`body[data-view='${view}']`)]))
 const views = Object.fromEntries(names.map((view) => [view, { ...body[view], ...vars(`body[data-view='${view}'] ${parts}`) }]))
@@ -35,7 +35,7 @@ test('each view has its own colour: warm brown, blue #2f6f8f, grey', () => {
   for (const view of Object.values(views)) assert.equal(view['--teal'], 'var(--view-accent)')
 })
 
-test('only the navigation and "Work on this project" change: the page keeps its colours', () => {
+test('only the navigation and the project tabs change: the page keeps its colours', () => {
   for (const name of names) assert.deepEqual(Object.keys(body[name]), ['--view-accent'], name)
   assert.doesNotMatch(css, /body\[data-view[^{]*::after/, 'no frame around the window')
   for (const [, selector] of css.matchAll(/\n(body\[data-view[^{\n]*) \{/g)) {

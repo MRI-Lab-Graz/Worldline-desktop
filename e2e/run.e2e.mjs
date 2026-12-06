@@ -17,7 +17,6 @@ const call = (request, runId) =>
   app.page.evaluate((args) => window.worldlineDesktop.runCommand('run', args.request, args.runId), { request, runId })
 const openTool = (target) =>
   app.page.evaluate((name) => {
-    if (document.getElementById('project-tools').hidden) document.getElementById('open-tools').click()
     document.querySelector(`[data-nav-target="${name}"]`).click()
   }, target)
 const openRun = async () => {

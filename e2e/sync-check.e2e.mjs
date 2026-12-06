@@ -42,7 +42,6 @@ test('opening Sync notices a save somebody else sent; Check now says when the se
   const server = git(mine, 'remote', 'get-url', 'origin')
   await app.openProject(mine)
 
-  await app.page.click('#open-tools')
   await app.page.click('#project-nav-tile-sync')
   assert.match(await waitForTone('good'), /Everything is synced\. Checked at /)
 

@@ -83,7 +83,7 @@ test('the Files tree uses the quiet markers and icon buttons, and keeps the full
   assert.match(tree, /renderChangeMarker\(node\)/)
   assert.match(tree, /renderActionButton\(/)
   assert.doesNotMatch(tree, /renderGitStatusBadge\(/)
-  assert.match(app, /\$\{renderGitStatusBadge\(entry\.status\)\}/) // the Changed-files list still says it in words
+  assert.match(app, /renderGitStatusBadge\(entry\.conflicted \? 'conflict' : entry\.status\)/) // the Changed-files list still says it in words
   assert.match(app, /renderFilesLegend\(\)/)
 })
 

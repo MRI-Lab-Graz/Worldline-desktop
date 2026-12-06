@@ -9,6 +9,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "test:fast": "node scripts/run-tests.mjs fast",
+    "test:annex": "node scripts/run-tests.mjs annex",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/datalad/**\" --test-coverage-lines=85 --test-coverage-functions=85 --test-coverage-branches=75",
     "test:coverage:lcov": "node -e \"require('node:fs').mkdirSync('coverage', { recursive: true })\" && node --test --experimental-test-coverage --test-coverage-include=\"src/datalad/**\" --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=spec --test-reporter-destination=stdout",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.mjs",

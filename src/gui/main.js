@@ -249,7 +249,7 @@ function createMainWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedExternalUrl(url)) {
-      void shell.openExternal(url)
+      void shell.openExternal(new URL(url).href)
     }
 
     return { action: 'deny' }
@@ -259,7 +259,7 @@ function createMainWindow() {
     if (url !== APP_RENDERER_URL) {
       event.preventDefault()
       if (isAllowedExternalUrl(url)) {
-        void shell.openExternal(url)
+        void shell.openExternal(new URL(url).href)
       }
     }
   })

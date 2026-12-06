@@ -21,10 +21,10 @@ test('readDatasetDescription returns only License and Authors', async () => {
 test('a file that is not valid JSON, too big, a folder or a link counts as present but empty or absent, never followed', async () => {
   const bad = await folder()
   await writeFile(join(bad, 'dataset_description.json'), '{nope')
-  assert.deepEqual(await adapter.readDatasetDescription(bad), {})
+  assert.deepEqual(await adapter.readDatasetDescription(bad), { unreadable: true })
   const big = await folder()
   await writeFile(join(big, 'dataset_description.json'), ' '.repeat(2 * 1024 * 1024))
-  assert.deepEqual(await adapter.readDatasetDescription(big), {})
+  assert.deepEqual(await adapter.readDatasetDescription(big), { unreadable: true })
   const dir = await folder()
   await mkdir(join(dir, 'dataset_description.json'))
   assert.equal(await adapter.readDatasetDescription(dir), null)
@@ -33,4 +33,10 @@ test('a file that is not valid JSON, too big, a folder or a link counts as prese
   await writeFile(outside, JSON.stringify({ License: 'CC0', Authors: ['A'] }))
   await symlink(outside, join(linked, 'dataset_description.json')).catch(() => {})
   assert.equal(await adapter.readDatasetDescription(linked), null)
+})
+
+test('a file saved with a UTF-8 BOM (Windows Notepad) is still read', async () => {
+  const dir = await folder()
+  await writeFile(join(dir, 'dataset_description.json'), '\ufeff' + JSON.stringify({ License: 'CC0', Authors: ['A'] }))
+  assert.deepEqual(await adapter.readDatasetDescription(dir), { License: 'CC0', Authors: ['A'] })
 })

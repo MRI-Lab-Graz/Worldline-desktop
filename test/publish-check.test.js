@@ -46,3 +46,10 @@ test('dataset_description without License makes "license" not ok; no file hides 
 test('nothing is ok when there is no snapshot', () => {
   assert.ok(publishChecklist(null).every((entry) => !entry.ok))
 })
+
+test('an unreadable dataset_description.json says so, not "no license"', () => {
+  const entry = item({ ...ready, description: { unreadable: true } }, 'license')
+  assert.equal(entry.ok, false)
+  assert.match(entry.text, /Could not read dataset_description\.json/)
+  assert.doesNotMatch(entry.text, /No license/)
+})

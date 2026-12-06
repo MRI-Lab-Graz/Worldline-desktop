@@ -35,7 +35,9 @@ export function publishChecklist(health) {
       ? item('version', true, 'A version is marked, so a paper can name this exact state.')
       : item('version', false, 'No version is marked yet. Mark one so a paper can name this exact state.')
   )
-  if (description && typeof description === 'object') {
+  if (description?.unreadable === true) {
+    list.push(item('license', false, 'Could not read dataset_description.json. Check that it is valid JSON.'))
+  } else if (description && typeof description === 'object') {
     const license = typeof description.License === 'string' && description.License.trim() !== ''
     const authors = Array.isArray(description.Authors) && description.Authors.some((a) => typeof a === 'string' && a.trim() !== '')
     list.push(

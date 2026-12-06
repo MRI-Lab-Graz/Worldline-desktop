@@ -24,3 +24,8 @@ test('main.js opens outside links only through that check', () => {
   assert.equal((main.match(/isAllowedExternalUrl\(url\)/g) ?? []).length, 2)
   assert.doesNotMatch(main, /startsWith\('https?:\/\//)
 })
+
+test('the OS is given the normalised address the check judged', () => {
+  const main = readFileSync(new URL('../src/gui/main.js', import.meta.url), 'utf8')
+  assert.equal((main.match(/shell\.openExternal\(new URL\(url\)\.href\)/g) ?? []).length, 2)
+})

@@ -83,7 +83,7 @@ Follow-up from this decision (tracked here, not left implicit):
 
 These non-goals are about the curated novice-facing action set (Get/Save/Update/Publish), not about
 power-user access in general. Power users have the terminal; whatever they record there, including
-`datalad run` commands, shows up in Work on this project → History. The command console was removed (it duplicated the
+`datalad run` commands, shows up in the History tab. The command console was removed (it duplicated the
 terminal and was the largest security surface). A small "Run & record" dialog (command, inputs, outputs,
-message; Work on this project → History) is the one power feature that fits the product: it runs through `datalad run`, shows
+message; History tab) is the one power feature that fits the product: it runs through `datalad run`, shows
 the exact command in a native confirmation first, and can be disabled by an administrator.

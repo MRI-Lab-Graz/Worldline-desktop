@@ -9,7 +9,7 @@ The team must avoid conflicts on main while integrating safely.
 
 ## Skills trained
 
-- Create and switch branches in Work on this project → Branches & Ignore
+- Create and switch branches in the Branches & Ignore tab
 - Isolate work in feature branches
 - Integrate feature branches in controlled order
 - Resolve simple branch-level conflicts
@@ -33,7 +33,7 @@ The team must avoid conflicts on main while integrating safely.
 2. Switch to `feature/statistics` and Save statistics edits.
 3. Switch to `feature/figures` and Save figure edits.
 4. Save all changes first; Merge refuses to start with unsaved changes.
-   - In **Work on this project → Branches & Ignore → Branch**, switch to `main`.
+   - In the **Branches & Ignore** tab → **Branch**, switch to `main`.
    - Choose `feature/preprocessing` under **Merge Into Current Branch** and click **Merge**.
 
    ![Branches & Ignore: switch branch, create branch, Merge Into Current Branch](../_static/screenshots/08-branches-merge.png)

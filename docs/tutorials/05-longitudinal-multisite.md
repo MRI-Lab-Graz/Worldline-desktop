@@ -32,11 +32,11 @@ must ingest new waves while preserving site-level traceability.
 1. Process wave 1 on site branches and Save per site.
 2. Save all changes first; Merge refuses to start with unsaved changes.
    - Switch to `integration/wave-01`.
-   - In **Work on this project → Branches & Ignore → Branch**, choose a site branch under **Merge Into Current Branch** and click **Merge**.
+   - In the **Branches & Ignore** tab → **Branch**, choose a site branch under **Merge Into Current Branch** and click **Merge**.
    - Repeat for the other site branch.
 3. Validate integration, switch to `main` and merge `integration/wave-01` the same way.
 4. Repeat for wave 2 with the same discipline.
-5. Use **Get updates** (Work on this project → Sync) before each integration merge to reduce divergence. (If no remote is connected yet, see Tutorial 4, step 7: Setup → This project → Remote.)
+5. Use **Get updates** (Sync tab) before each integration merge to reduce divergence. (If no remote is connected yet, see Tutorial 4, step 7: Setup → This project → Remote.)
    - If Get updates leaves conflicts, the merge banner (it reads "Merging … into …") appears above **What changed**.
    - For each file choose **Keep the version on `<this branch>`**, **Keep the version from `<other branch>`**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
 

@@ -31,7 +31,7 @@ clear provenance, and a controlled path for urgent corrections.
 2. Run final review of project status and changed files.
 3. Save final release metadata update with message:
    - `release: freeze paper-v1 with reproducibility runbook`
-4. Send `release/paper-v1` with **Send my saves** (Work on this project → Sync).
+4. Send `release/paper-v1` with **Send my saves** (Sync tab).
 5. Simulate discovery of a small numeric typo.
 6. Create `hotfix/paper-v1-erratum` from release branch.
 7. Apply typo fix and Save with message:
@@ -40,11 +40,11 @@ clear provenance, and a controlled path for urgent corrections.
    - Switch to the release branch and merge the hotfix with **Merge Into Current Branch** and **Merge**.
    - Then switch to `main` and merge the release branch the same way.
    - If the same file changed on both branches in either merge, the merge banner (it reads "Merging … into …") appears above **What changed**. For each file choose **Keep the version on `<this branch>`**, **Keep the version from `<other branch>`**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
-9. If the paper's numbers come from a script, record the final analysis with **Work on this project → Run & record** (Save your changes first): the result is saved together with the exact command, so the version you mark can be repeated.
+9. If the paper's numbers come from a script, record the final analysis with the **Run & record** tab (Save your changes first): the result is saved together with the exact command, so the version you mark can be repeated.
 
    ![Run & record: the command, its inputs and outputs, and a message](../_static/screenshots/10-run-and-record.png)
 
-   On the release branch, open **Work on this project → History** and use **Mark As Version** on the submitted state (for example `paper-v1`).
+   On the release branch, open the **History** tab and use **Mark As Version** on the submitted state (for example `paper-v1`).
 
    ![History: the save history, newest first](../_static/screenshots/06-time-machine.png)
 

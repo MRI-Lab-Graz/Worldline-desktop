@@ -13,7 +13,7 @@ A researcher opens Worldline Desktop and selects one of their projects. They rev
 5. Keep Git-only projects uncluttered by DataLad-specific UI.
 6. Keep language researcher-friendly; avoid annex/sibling internals unless required for recovery.
 7. Treat project status as live, not something the user must request: the working-tree view should reflect disk state automatically while a project is open, not only after an explicit refresh click.
-8. Do not build a terminal into the app: power users have the terminal. Saves they make there, including recorded `datalad run` commands, show up in Work on this project → History like any other save.
+8. Do not build a terminal into the app: power users have the terminal. Saves they make there, including recorded `datalad run` commands, show up in the History tab like any other save.
 
 ## Project classification in UI
 
@@ -41,12 +41,12 @@ Known limitation: subject folders that are not set up on this computer yet (a pr
 
 Keep what was measured apart from what you computed from it. This is optional. BIDS and PRISM projects always show the **Raw data** and **Analysis** buttons at the top, next to the version. Any other project shows one line on the project card with **New analysis…**, and otherwise looks as before until it has an analysis.
 
-- **Start an analysis** under **Tools > Branches**: type a name and press **Start analysis**. For BIDS and PRISM projects the name `derivatives` is proposed. The analysis opens in its own folder next to the project.
+- **Start an analysis** in the **Branches & Ignore** tab: type a name and press **Start analysis**. For BIDS and PRISM projects the name `derivatives` is proposed. The analysis opens in its own folder next to the project.
 - **Always know where you are.** A line at the top says "You are working on raw data" or "You are working on analysis: …", the window has a different colour for each, and the Save button area says where the save goes.
 - **Switch** with those two buttons. The colour changes as you click; Save and Send wait until the folder is open. With one analysis a click opens it; with several you choose from a list. Inside an analysis, **Analysis** also offers **New analysis…**.
 - **`derivatives` is never made into a nested dataset**, in any project.
 - **In an analysis the raw data is for reading.** Worldline does not save or send changes to it. Results never go into the raw data.
-- **New raw data** arrives in an analysis with **Get new raw data** (Tools > Branches). If a file changed on both sides, only the raw data's version can be kept.
+- **New raw data** arrives in an analysis with **Get new raw data** (Branches & Ignore tab). If a file changed on both sides, only the raw data's version can be kept.
 - **Send my saves** sends the branch that is open, so send each analysis from its own folder.
 - If a participant was removed from the raw data, move that folder out of the analysis folder; until then Save refuses.
 
@@ -89,7 +89,7 @@ The Sync tab shows both side by side, with the name and location of the shared p
 
 **A place that only lets you read.** A project downloaded from a public place such as OpenNeuro cannot send your saves back. When saves exist only on your computer and the app does not know yet whether the place accepts changes, the Home view asks once: "Can you send changes back to the place this project came from?" with **Yes**, **No, it is read-only** and **Not sure**. Your answer is kept in the project's own settings and only changes the wording and the buttons. **Not sure** keeps the normal Publish button for now and asks again next time. After **No**, the Home view calmly says the saves are only on your computer and offers **Add a Remote** (your own USB drive, network share or repository) instead of Publish; **My answer was wrong** brings the question back. If a Publish is refused for lack of permission, the app answers "No" for you, explains it in plain words and your saves stay safe on your computer. A network problem never changes the answer. You can also change this answer any time in **Setup**, under **This project**.
 
-Alongside these, Work on this project → Branches & Ignore offers **Merge Into Current Branch**; conflicts are resolved per file in the Merge banner. Work on this project → History offers **Mark As Version** and shows recorded `datalad run` commands, and Work on this project → Health offers **Check Data Integrity**. Deliberately not offered: generic command forms, `datalad rerun`, metadata and credential management, container runs. Someone who needs them has the terminal.
+Alongside these, the Branches & Ignore tab offers **Merge Into Current Branch**; conflicts are resolved per file in the Merge banner. The History tab offers **Mark As Version** and shows recorded `datalad run` commands, and the Health tab offers **Check Data Integrity**. Deliberately not offered: generic command forms, `datalad rerun`, metadata and credential management, container runs. Someone who needs them has the terminal.
 
 Clone/Install should live in onboarding and project-opening flow, not as a permanent toolbar action.
 

@@ -11,6 +11,7 @@
   --orange: #b06d2d;
   --yellow: #ffa200;
   --pink: #ff6584;
+  --pink-strong: #c42b52; /* --pink darkened to 3:1 on every tab background: the Save tab dot */
   --mono: 'SFMono-Regular', 'Cascadia Mono', 'Aptos Mono', 'Avenir Next Mono', ui-monospace, Menlo, monospace;
   --display: 'Avenir Next', 'Segoe UI Variable', 'Aptos', 'Helvetica Neue', sans-serif;
   --shadow: 0 10px 32px rgba(61, 42, 9, 0.14);
@@ -2218,7 +2219,7 @@ select:disabled {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--pink);
+  background: var(--pink-strong);
   border: 2px solid #fff;
   box-sizing: content-box;
 }

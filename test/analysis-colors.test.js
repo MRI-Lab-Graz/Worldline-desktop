@@ -83,3 +83,24 @@ test('browns follow the view inside those parts, and stay as written everywhere 
   assert.equal(views.analysis['--view-h'], '232')
   assert.equal(views.unknown['--view-c'], '0')
 })
+
+// WCAG 1.4.11: the dot on the Save tab must stand out 3:1 from every background a tab can have.
+test('the Save tab dot reaches 3:1 on the tab in every state and view', () => {
+  const rule = (selector) => {
+    const at = css.indexOf(`\n${selector} {`)
+    assert.ok(at !== -1, `${selector} is missing`)
+    return css.slice(at, css.indexOf('\n}', at))
+  }
+  const token = /background:\s*var\((--[\w-]+)\);/.exec(rule('.tab-marker-dot'))?.[1]
+  const dot = root[token]
+  assert.ok(dot, 'the dot takes its colour from a :root token')
+  const hex = (rgb) => '#' + rgb.map((n) => Number(n).toString(16).padStart(2, '0')).join('')
+  // A plain tab (hover changes only its border): its gradient stops, taken as fully opaque, the darker case.
+  const plain = [...rule('.onboarding-tile').matchAll(/rgba\((\d+), (\d+), (\d+), [\d.]+\)/g)].map((m) => hex(m.slice(1, 4)))
+  assert.doesNotMatch(rule('.onboarding-tile:hover'), /background/)
+  // The chosen tab starts at --teal-soft, which each view sets for the tabs.
+  const chosen = [root['--teal-soft'], ...names.map((name) => views[name]['--teal-soft'])]
+  for (const background of [...plain, ...chosen]) {
+    assert.ok(contrast(dot, background) >= 3, `the dot ${dot} on ${background} is only ${contrast(dot, background).toFixed(2)}:1`)
+  }
+})

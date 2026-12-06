@@ -17,6 +17,7 @@ import {
   runSelectedBatches, runStillCurrent, startSequence
 } from './data-actions.js'
 import { openNeuroRepoAddress } from './openneuro-url.js'
+import { placeAddress } from './known-places.js'
 import { deleteRefusedNote, describeDeletionRisk, describeFolderSize, projectNameMatches, withoutProject } from './delete-project-view.js'
 import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
@@ -82,6 +83,7 @@ const refreshLastCommitMeta = createLastSaveRefresher({
 const setupFacts = {}
 
 const state = {
+  addRemotePlace: null, // the quick choice picked in Add a Remote, or null for the ordinary form
   runFormProject: '', // the project the Run & record form was typed for
   currentBranch: null,
   detachedHead: false,
@@ -398,6 +400,12 @@ const elements = {
   remoteInfo: document.getElementById('remote-info'),
   addRemote: document.getElementById('add-remote'),
   addRemoteModeFolder: document.getElementById('add-remote-mode-folder'),
+  addRemoteModeUrl: document.getElementById('add-remote-mode-url'),
+  addRemotePlaceOpenNeuro: document.getElementById('add-remote-place-openneuro'),
+  addRemotePlaceFields: document.getElementById('add-remote-place-fields'),
+  addRemoteDatasetId: document.getElementById('add-remote-dataset-id'),
+  addRemoteDatasetMessage: document.getElementById('add-remote-dataset-message'),
+  addRemoteAccessWrite: document.getElementById('add-remote-access-write'),
   addRemoteLocation: document.getElementById('add-remote-location'),
   addRemoteBrowse: document.getElementById('add-remote-browse'),
   addRemoteName: document.getElementById('add-remote-name'),
@@ -1559,6 +1567,46 @@ elements.publishProjectButton.addEventListener('click', async () => {
   }
 })
 
+// Quick choice: the address is made from the dataset number only, and shown read-only so it cannot be changed.
+function syncAddRemotePlace() {
+  const place = state.addRemotePlace
+  const datasetId = elements.addRemoteDatasetId.value.trim()
+  const address = place ? placeAddress(place, datasetId) : null
+  elements.addRemoteLocation.readOnly = Boolean(place)
+  if (place) elements.addRemoteLocation.value = address ?? ''
+  elements.addRemoteDatasetMessage.textContent = place && datasetId && !address
+    ? 'A dataset number is "ds" and six digits, for example ds000001.'
+    : ''
+  elements.addRemoteConnect.textContent = place && !elements.addRemoteAccessWrite.checked ? 'Connect' : 'Connect and send my saves'
+}
+
+function setAddRemotePlace(place) {
+  state.addRemotePlace = place
+  elements.addRemotePlaceOpenNeuro.setAttribute('aria-pressed', String(place === 'openneuro'))
+  elements.addRemotePlaceFields.hidden = !place
+  elements.addRemoteBrowse.hidden = Boolean(place)
+  if (place) {
+    elements.addRemoteModeFolder.checked = false
+    elements.addRemoteModeUrl.checked = false
+    elements.addRemoteName.value = place
+  } else {
+    if (!elements.addRemoteModeUrl.checked) elements.addRemoteModeFolder.checked = true
+    elements.addRemoteLocation.value = ''
+    if (elements.addRemoteName.value === 'openneuro') elements.addRemoteName.value = 'backup'
+  }
+  syncAddRemotePlace()
+}
+
+elements.addRemotePlaceOpenNeuro.addEventListener('click', () => {
+  setAddRemotePlace(state.addRemotePlace === 'openneuro' ? null : 'openneuro')
+  if (state.addRemotePlace) elements.addRemoteDatasetId.focus()
+})
+elements.addRemoteDatasetId.addEventListener('input', syncAddRemotePlace)
+for (const radio of document.querySelectorAll('input[name="add-remote-access"]')) radio.addEventListener('change', syncAddRemotePlace)
+for (const radio of [elements.addRemoteModeFolder, elements.addRemoteModeUrl]) {
+  radio.addEventListener('change', () => { if (state.addRemotePlace) setAddRemotePlace(null) })
+}
+
 elements.addRemoteBrowse.addEventListener('click', async () => {
   const picked = await api.pickDirectory({ title: 'Choose an empty folder for the copy' })
   if (picked) {
@@ -1581,9 +1629,17 @@ async function undoAddedRemote(projectPath, remoteName) {
 
 elements.addRemoteConnect.addEventListener('click', async () => {
   const projectPath = readProjectPath()
-  const location = elements.addRemoteLocation.value.trim()
+  const place = state.addRemotePlace
+  // SECURITY: a quick choice rebuilds the address from the dataset number now, never from the field. Only an
+  // explicit "read and write" sends anything; anything else (the default) never pushes.
+  const location = place ? placeAddress(place, elements.addRemoteDatasetId.value.trim()) : elements.addRemoteLocation.value.trim()
+  const readOnly = Boolean(place) && elements.addRemoteAccessWrite.checked !== true
   const remoteName = elements.addRemoteName.value.trim()
   if (!projectPath) {
+    return
+  }
+  if (place && !location) {
+    setSetupRemoteNote('Enter a dataset number such as ds000001 first.', projectPath)
     return
   }
   if (!location || !remoteName) {
@@ -1594,12 +1650,24 @@ elements.addRemoteConnect.addEventListener('click', async () => {
 
   setSetupRemoteNote('', projectPath)
   try {
-    if (elements.addRemoteModeFolder.checked) {
+    if (!place && elements.addRemoteModeFolder.checked) {
       await api.prepareFolderRemote(projectPath, remoteName, location)
     }
     const added = await runWorkflowCommand('addRemote', { projectPath, remoteName, url: location }, elements.addRemoteConnect)
     if (!added?.ok) {
       setSetupRemoteNote('Could not connect to that location. Details are in the output on the Home view.', projectPath)
+      return
+    }
+    if (readOnly) {
+      try {
+        await api.setSourceAccepts(projectPath, 'no')
+      } catch (error) {
+        await undoAddedRemote(projectPath, remoteName)
+        throw error
+      }
+      const text = `Connected to ${remoteName}, only to download. Nothing was sent: your saves stay on this computer.`
+      setLastActionState(text, 'success')
+      setSetupRemoteNote(text, projectPath)
       return
     }
     const pushed = await runWorkflowCommand('push', { projectPath, remoteName }, elements.addRemoteConnect)

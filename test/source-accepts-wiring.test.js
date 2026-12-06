@@ -130,3 +130,50 @@ test('the Setup help says the Send my saves button and the Home view', () => {
   assert.doesNotMatch(html, /Publish bar|Home bar/)
   assert.match(html, /the Send my saves button works as usual/)
 })
+
+const connectHandler = () => handlerOf("elements.addRemoteConnect.addEventListener('click'")
+
+test('connecting with access read adds the remote, sets sourceAccepts to no and never calls the send', () => {
+  const body = connectHandler()
+  const readOnly = body.search(/const readOnly = Boolean\(place\) && elements\.addRemoteAccessWrite\.checked !== true/)
+  const added = body.indexOf("runWorkflowCommand('addRemote'")
+  const branch = body.indexOf('if (readOnly) {', added)
+  const push = body.indexOf('const pushed = ')
+  assert.ok(readOnly !== -1 && added > readOnly && branch > added && push > branch)
+  const readPath = body.slice(branch, push)
+  assert.match(readPath, /api\.setSourceAccepts\(projectPath, 'no'\)/)
+  assert.match(readPath, /return\n/)
+  assert.doesNotMatch(readPath, /push/)
+  assert.match(readPath, /Nothing was sent/)
+})
+
+test('access write keeps today\'s "Connect and send my saves" path', () => {
+  const body = connectHandler()
+  const push = body.indexOf("runWorkflowCommand('push', { projectPath, remoteName }, elements.addRemoteConnect)")
+  assert.ok(push !== -1 && body.indexOf('api.trackRemote(projectPath, remoteName)') > push)
+  assert.match(body, /Connected to \$\{remoteName\} and sent your saves\./)
+  assert.match(html, /<button id="add-remote-connect"[^>]*>Connect and send my saves<\/button>/)
+})
+
+test('the address is recomputed from the dataset number at click time, never read back from the field', () => {
+  const body = connectHandler()
+  assert.match(body, /const location = place \? placeAddress\(place, elements\.addRemoteDatasetId\.value\.trim\(\)\) : elements\.addRemoteLocation\.value\.trim\(\)/)
+  assert.match(body, /if \(place && !location\)/)
+  assert.match(body, /if \(!place && elements\.addRemoteModeFolder\.checked\)/)
+})
+
+test('the quick choice is a pressed-state button above the Folder / Web address choice, with a read-only address', () => {
+  const form = html.slice(html.indexOf('<details id="add-remote"'), html.indexOf('</details>', html.indexOf('<details id="add-remote"')))
+  assert.match(form, /Quick choices/)
+  const badge = form.search(/<button id="add-remote-place-openneuro"[^>]*type="button"[^>]*aria-pressed="false"[^>]*>OpenNeuro<\/button>/)
+  assert.ok(badge !== -1 && badge < form.indexOf('id="add-remote-mode-folder"'))
+  assert.match(form, /<input type="radio" name="add-remote-access" id="add-remote-access-read" value="read" checked \/> Only download \(read\)/)
+  assert.match(form, /<input type="radio" name="add-remote-access" id="add-remote-access-write" value="write" \/> Download and send my saves \(read and write\)/)
+  assert.match(form, /<span>Dataset number<\/span>\s*<input id="add-remote-dataset-id"[^>]*placeholder="ds000001"/)
+  assert.match(app, /import \{ placeAddress \} from '\.\/known-places\.js'/)
+  const sync = app.slice(app.indexOf('function syncAddRemotePlace'), app.indexOf('function setAddRemotePlace'))
+  assert.match(sync, /addRemoteLocation\.readOnly = Boolean\(place\)/)
+  assert.match(sync, /addRemoteConnect\.textContent = /)
+  assert.match(sync, /addRemoteDatasetMessage\.textContent = /)
+  assert.doesNotMatch(sync, /innerHTML/)
+})

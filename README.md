@@ -51,6 +51,8 @@ across nested sub-projects? The app shows you exactly what changed and where.
 - **Raw data stays private** — a project that tracks `sourcedata/` is never sent to a public host (GitHub, GitLab, GIN, ...); only your internal server.
 - **Keep a second copy** — add a USB drive, network share or an empty GIN/GitHub/
   GitLab repository as a remote in one step.
+- **Connect to OpenNeuro by number** — in Add a Remote, pick OpenNeuro, type the dataset number (such as
+  `ds000001`) and say whether you only download or also send your saves. Only download is the default and never sends anything.
 - **Branch when you need to**, without it getting in the way when you don't —
   branch management lives in the Branches & Ignore tab.
 - **Bring branches together** — merge a branch into the one you are on; if the same file changed on both, pick a version per file and finish (or cancel) the merge.

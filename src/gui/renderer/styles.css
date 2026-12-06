@@ -733,6 +733,30 @@ h2 {
   flex-wrap: wrap;
 }
 
+.quick-choices {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.quick-choices button[aria-pressed='true'] {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+  font-weight: 600;
+}
+
+.remote-access {
+  border: 0;
+  margin: 0 0 12px 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .get-remote-mode-option {
   display: flex;
   align-items: center;

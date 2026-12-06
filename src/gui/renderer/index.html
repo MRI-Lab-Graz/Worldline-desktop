@@ -138,6 +138,22 @@
                 Keep a second copy on a USB drive or network share, or connect an empty repository you created on
                 GIN, GitHub or GitLab. The first time, all your saves are sent.
               </p>
+              <div class="quick-choices" role="group" aria-labelledby="add-remote-quick-label">
+                <span id="add-remote-quick-label">Quick choices</span>
+                <button id="add-remote-place-openneuro" class="button button-ghost button-inline" type="button" aria-pressed="false">OpenNeuro</button>
+              </div>
+              <div id="add-remote-place-fields" hidden>
+                <label class="field">
+                  <span>Dataset number</span>
+                  <input id="add-remote-dataset-id" type="text" placeholder="ds000001" autocomplete="off" spellcheck="false" aria-describedby="add-remote-dataset-message" />
+                </label>
+                <p id="add-remote-dataset-message" class="lede-small" role="status" aria-live="polite"></p>
+                <fieldset class="remote-access">
+                  <legend>What do you want to do with it?</legend>
+                  <label><input type="radio" name="add-remote-access" id="add-remote-access-read" value="read" checked /> Only download (read)</label>
+                  <label><input type="radio" name="add-remote-access" id="add-remote-access-write" value="write" /> Download and send my saves (read and write)</label>
+                </fieldset>
+              </div>
               <div class="get-remote-mode-row">
                 <label><input type="radio" name="add-remote-mode" id="add-remote-mode-folder" value="folder" checked /> Folder</label>
                 <label><input type="radio" name="add-remote-mode" id="add-remote-mode-url" value="url" /> Web address of a repository</label>

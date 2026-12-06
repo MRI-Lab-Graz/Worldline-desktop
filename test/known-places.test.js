@@ -38,3 +38,21 @@ test('the list of places cannot be changed', () => {
   assert.ok(Object.isFrozen(KNOWN_PLACES))
   assert.ok(KNOWN_PLACES.every(Object.isFrozen))
 })
+
+// The quick choice is written out in index.html (its ids are used by the page script and the tests); this list is the
+// one source of its words, so the page must say exactly what is listed here.
+import { readFileSync } from 'node:fs'
+
+test('the page shows exactly the places and access choices listed here', () => {
+  const html = readFileSync(new URL('../src/gui/renderer/index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const form = html.slice(html.indexOf('<details id="add-remote"'), html.indexOf('</details>', html.indexOf('<details id="add-remote"')))
+  const badges = [...form.matchAll(/<button id="add-remote-place-([\w-]+)" class="[^"]*" type="button" aria-pressed="false">([^<]*)<\/button>/g)]
+  assert.deepEqual(badges.map((m) => ({ id: m[1], label: m[2] })), KNOWN_PLACES.map(({ id, label }) => ({ id, label })))
+  for (const place of KNOWN_PLACES) {
+    assert.match(form, new RegExp(`<span>${place.idLabel}</span>\\s*<input id="add-remote-dataset-id"[^>]*placeholder="${place.idExample}"`))
+    const radios = [...form.matchAll(/<input type="radio" name="add-remote-access" id="add-remote-access-(\w+)" value="(\w+)"( checked)? \/> ([^<]*)<\/label>/g)]
+    assert.deepEqual(radios.map((m) => ({ value: m[2], label: m[4].trim() })), accessChoices(place))
+    assert.ok(radios.every((m) => m[1] === m[2]), 'each id ends in its value')
+    assert.deepEqual(radios.filter((m) => m[3]).map((m) => m[2]), [place.defaultAccess], 'the default is the one ticked')
+  }
+})

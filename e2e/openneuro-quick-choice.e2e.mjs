@@ -8,11 +8,14 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { launchApp } from './electron-driver.mjs'
 import { createTempRoot } from './fixtures.mjs'
+import { ADJUSTED_BRANCH_PATTERN } from '../src/datalad/branch-pattern.js'
 
 let app
 let projectPath // no remote yet: OpenNeuro becomes its place for updates
 let ownBackup // already sends to its own backup: that stays in charge
 let wrongBranch // OpenNeuro's copy has no branch of the same name: refused, nothing kept
+let sends // read and write: the saves are sent to an empty stand-in, which then becomes the place for saves
+let sendsStandIn
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x.io', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x.io' }
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env }).trim()
@@ -33,7 +36,12 @@ test.before(async () => {
   projectPath = make('study')
   ownBackup = make('with-backup')
   wrongBranch = make('other-branch')
-  const standIns = { ds000001: bare(projectPath, 'ds000001.git'), ds000002: bare(ownBackup, 'ds000002.git'), ds000003: bare(wrongBranch, 'ds000003.git') }
+  sends = make('sends')
+  sendsStandIn = join(root, 'ds000004.git')
+  execFileSync('git', ['init', '-q', '--bare', sendsStandIn], { stdio: 'ignore', env })
+  const standIns = {
+    ds000001: bare(projectPath, 'ds000001.git'), ds000002: bare(ownBackup, 'ds000002.git'), ds000003: bare(wrongBranch, 'ds000003.git'), ds000004: sendsStandIn
+  }
   git(standIns.ds000003, 'branch', '-m', git(wrongBranch, 'branch', '--show-current'), 'elsewhere')
   const backup = bare(ownBackup, 'backup.git')
   git(ownBackup, 'remote', 'add', 'backup', backup)
@@ -46,7 +54,7 @@ test.before(async () => {
     [`GIT_CONFIG_VALUE_${i}`, `https://github.com/OpenNeuroDatasets/${id}`]
   ])
   app = await launchApp({
-    trustedPaths: [projectPath, ownBackup, wrongBranch],
+    trustedPaths: [projectPath, ownBackup, wrongBranch, sends],
     env: {
       GIT_CONFIG_COUNT: String(Object.keys(standIns).length),
       ...Object.fromEntries(rewrites),
@@ -131,7 +139,7 @@ test('pressing the badge again brings back the ordinary form', async () => {
   assert.equal(await text('add-remote-connect'), 'Connect and send my saves')
 })
 
-async function connectReadOnly(dir, datasetId) {
+async function connectReadOnly(dir, datasetId, access = 'read') {
   const page = app.page
   await app.openProject(dir)
   await page.evaluate(() => {
@@ -148,7 +156,7 @@ async function connectReadOnly(dir, datasetId) {
     .catch(async (error) => { throw new Error(`${error.message}; reason shown: ${await text('setup-remote-reason')}`) })
   if (await page.getAttribute('#add-remote-place-openneuro', 'aria-pressed') !== 'true') await page.click('#add-remote-place-openneuro')
   await page.fill('#add-remote-dataset-id', datasetId)
-  await page.check('#add-remote-access-read')
+  await page.check(`#add-remote-access-${access}`)
   await page.waitForFunction(() => !document.getElementById('add-remote-connect').matches(':disabled'), undefined, { timeout: 30_000 })
   await page.click('#add-remote-connect')
   await page.waitForFunction(() => document.getElementById('setup-remote-note').textContent !== '', undefined, { timeout: 60_000 })
@@ -173,4 +181,19 @@ test('when OpenNeuro has no branch of the same name, nothing is guessed and the 
   assert.equal(gitOr('unset', wrongBranch, 'config', '--local', 'worldline.sourceAccepts'), 'unset')
   assert.equal(gitOr('none', wrongBranch, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'none')
   assert.ok(!PUSH_RAN.test(await text('command-log-output')), 'a push ran')
+})
+
+// Last: the tests above check that no push ran in the whole log.
+test('Download and send my saves adds the remote, sends the saves there, and then follows it', async () => {
+  const note = await connectReadOnly(sends, 'ds000004', 'write')
+  assert.equal(note, 'Connected to openneuro and sent your saves.')
+  const log = await text('command-log-output')
+  assert.ok(log.search(/siblings add .*openneuro/) !== -1 && log.search(PUSH_RAN) > log.search(/siblings add .*openneuro/), 'added, then sent')
+  // Windows datasets sit on adjusted/<branch>(unlocked); DataLad sends <branch> itself.
+  const current = git(sends, 'branch', '--show-current')
+  const branch = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
+  assert.equal(git(sendsStandIn, 'rev-parse', branch), git(sends, 'rev-parse', branch))
+  assert.equal(git(sends, 'rev-parse', '--abbrev-ref', '@{upstream}'), `openneuro/${branch}`)
+  assert.equal(git(sends, 'config', '--local', 'worldline.sourceAccepts'), 'yes')
+  assert.equal(git(sends, 'config', '--local', 'remote.openneuro.url'), 'https://github.com/OpenNeuroDatasets/ds000004')
 })

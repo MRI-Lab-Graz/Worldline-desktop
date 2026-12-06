@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { appFunctionSource, loadAppFunctions } from './helpers-app-fns.js'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const main = read('../src/gui/main.js')
@@ -131,7 +132,7 @@ test('the Setup help says the Send my saves button and the Home view', () => {
   assert.match(html, /the Send my saves button works as usual/)
 })
 
-const connectHandler = () => handlerOf("elements.addRemoteConnect.addEventListener('click'")
+const connectHandler = () => appFunctionSource('connectAddRemote')
 
 test('connecting with access read adds the remote, fetches it, tracks it as read-only and never calls the send', () => {
   const body = connectHandler()
@@ -196,4 +197,76 @@ test('the quick choice is a pressed-state button above the Folder / Web address 
   assert.match(sync, /addRemoteConnect\.textContent = /)
   assert.match(sync, /addRemoteDatasetMessage\.textContent = /)
   assert.doesNotMatch(sync, /innerHTML/)
+})
+
+// The real Connect handler, on stubs. results: what each workflow command returns; disconnect: what removing the
+// remote again returns (or throws).
+async function connect({ write = false, results = {}, trackRemote = async () => ({ ok: true }), disconnect = { ok: true } }) {
+  const notes = []
+  const ran = []
+  const field = (value = '') => ({ value, checked: false, textContent: '' })
+  const elements = {
+    addRemoteDatasetId: field('ds000001'), addRemoteAccessWrite: { checked: write }, addRemoteName: field('openneuro'),
+    addRemoteModeFolder: { checked: false }, addRemoteLocation: field(), addRemoteConnect: field(), commandOutput: field()
+  }
+  const api = {
+    prepareFolderRemote: async () => {}, trackRemote,
+    runCommand: async (name) => { ran.push(name); if (disconnect instanceof Error) throw disconnect; return disconnect }
+  }
+  const fns = loadAppFunctions(['connectAddRemote', 'undoAddedRemote'], {
+    readProjectPath: () => '/p', state: { addRemotePlace: 'openneuro', projectHealthSnapshot: { projectPath: '/p', hasUpstream: false } },
+    placeAddress: () => 'https://github.com/OpenNeuroDatasets/ds000001', elements, api, createRunId: () => 'r',
+    runWorkflowCommand: async (name) => { ran.push(name); return results[name] ?? { ok: true } },
+    setSetupRemoteNote: (text) => notes.push(text), setLastActionState() {}, refreshProjectHealth: async () => {}
+  })
+  await fns.connectAddRemote()
+  return { note: notes.at(-1), ran }
+}
+
+test('when a failed connect cannot remove the remote again, the note says so instead of "nothing was connected"', async () => {
+  const removed = await connect({ results: { fetchRemote: { ok: false } } })
+  assert.equal(removed.note, 'Could not download from openneuro, so nothing was connected. Details are in the output on the Home view.')
+  for (const disconnect of [{ ok: false }, new Error('busy')]) {
+    const cases = [
+      await connect({ results: { fetchRemote: { ok: false } }, disconnect }),
+      await connect({ trackRemote: async () => { throw new Error('openneuro has no branch called main.') }, disconnect }),
+      await connect({ write: true, results: { push: { ok: false } }, disconnect }),
+      await connect({ write: true, trackRemote: async () => { throw new Error('no') }, disconnect })
+    ]
+    for (const { note, ran } of cases) {
+      assert.ok(ran.includes('disconnectRemote'), note)
+      assert.doesNotMatch(note, /nothing was connected|was not kept/i)
+      assert.match(note, /openneuro could not be removed again/)
+    }
+  }
+})
+
+test('switching read / read and write while Connect is busy keeps "Working…" and brings back the label that fits', () => {
+  const connectButton = { textContent: 'Working…', dataset: { idleLabel: 'Connect' } }
+  const elements = {
+    addRemoteDatasetId: { value: 'ds000001' }, addRemoteLocation: { value: '' }, addRemoteDatasetMessage: { textContent: '' },
+    addRemoteAccessWrite: { checked: true }, addRemoteConnect: connectButton
+  }
+  const { syncAddRemotePlace } = loadAppFunctions(['syncAddRemotePlace'], {
+    state: { addRemotePlace: 'openneuro' }, elements, placeAddress: () => 'https://github.com/OpenNeuroDatasets/ds000001'
+  })
+  syncAddRemotePlace()
+  assert.equal(connectButton.textContent, 'Working…')
+  assert.equal(connectButton.dataset.idleLabel, 'Connect and send my saves')
+  delete connectButton.dataset.idleLabel
+  elements.addRemoteAccessWrite.checked = false
+  syncAddRemotePlace()
+  assert.equal(connectButton.textContent, 'Connect')
+})
+
+test('opening Add a Remote with the OpenNeuro quick choice on puts the cursor in the dataset number, not the read-only address', () => {
+  const focused = []
+  const el = (name) => ({ open: false, click() {}, scrollIntoView() {}, focus: () => focused.push(name) })
+  const elements = Object.fromEntries(['openSettingsButton', 'setupProject', 'setupRemoteHeading', 'addRemote', 'addRemoteLocation', 'addRemoteDatasetId'].map((n) => [n, el(n)]))
+  const state = { addRemotePlace: 'openneuro' }
+  const { openRemoteSettings } = loadAppFunctions(['openRemoteSettings'], { state, elements })
+  openRemoteSettings({ openForm: true })
+  state.addRemotePlace = null
+  openRemoteSettings({ openForm: true })
+  assert.deepEqual(focused, ['addRemoteDatasetId', 'addRemoteLocation'])
 })

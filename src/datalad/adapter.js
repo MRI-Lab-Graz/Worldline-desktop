@@ -1260,6 +1260,15 @@ export class DataLadAdapter {
     // Windows datasets sit on "adjusted/<branch>(unlocked)"; datalad pushes <branch> itself.
     const branch = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
     const upstream = `${remoteName}/${branch}`
+    if (accepts === 'no') {
+      // Read only never takes over a place for saves: go on only when git says plainly that none is set (exit 1).
+      for (const name of new Set([current, branch])) {
+        const set = await this.runner.run('git', ['-C', projectPath, 'config', '--get', `branch.${name}.merge`])
+        if (set.exitCode !== 1) {
+          throw new Error('This project already has a place for its saves, and that stays as it is.')
+        }
+      }
+    }
     if (accepts === 'no' && (await this.runner.run('git', ['-C', projectPath, 'rev-parse', '--verify', '-q', `refs/remotes/${upstream}`])).failed) {
       throw new Error(`${remoteName} has no branch called ${branch}.`)
     }

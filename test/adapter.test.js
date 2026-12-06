@@ -3001,9 +3001,13 @@ test('fetchRemote refuses an unsafe remote name before anything runs', async () 
   assert.equal(runner.calls.filter((c) => c.args.includes('fetch')).length, 0)
 })
 
+// git config --get exits 1 when the branch follows nothing.
+const NO_UPSTREAM = { exitCode: 1, failed: true }
+
 test('trackRemote with accepts no remembers "no", after checking the remote has the branch', async () => {
   const runner = sourceRunner('/p')
   runner.set('git', ['-C', '/p', 'branch', '--show-current'], { stdout: 'main\n' })
+  runner.set('git', ['-C', '/p', 'config', '--get', 'branch.main.merge'], NO_UPSTREAM)
   runner.set('git', ['-C', '/p', 'rev-parse', '--verify', '-q', 'refs/remotes/openneuro/main'], { stdout: 'abc\n' })
   runner.set('git', ['-C', '/p', 'branch', '--set-upstream-to=openneuro/main'], {})
   runner.set('git', ['-C', '/p', 'config', '--local', 'worldline.sourceAccepts', 'no'], {})
@@ -3016,9 +3020,23 @@ test('trackRemote with accepts no remembers "no", after checking the remote has 
 test('trackRemote with accepts no refuses in plain words when the remote has no such branch, and never guesses one', async () => {
   const runner = sourceRunner('/p')
   runner.set('git', ['-C', '/p', 'branch', '--show-current'], { stdout: 'adjusted/main(unlocked)\n' })
+  runner.set('git', ['-C', '/p', 'config', '--get', 'branch.adjusted/main(unlocked).merge'], NO_UPSTREAM)
+  runner.set('git', ['-C', '/p', 'config', '--get', 'branch.main.merge'], NO_UPSTREAM)
   await assert.rejects(new DataLadAdapter({ runner }).trackRemote('/p', 'openneuro', { accepts: 'no' }), /^Error: openneuro has no branch called main\.$/)
   assert.ok(!runner.calls.some((c) => c.args.some((a) => String(a).startsWith('--set-upstream-to'))))
   assert.ok(!runner.calls.some((c) => c.args.includes('worldline.sourceAccepts')))
+})
+
+test('trackRemote with accepts no refuses on an adjusted branch whose base branch already sends somewhere, and when git cannot tell', async () => {
+  for (const baseAnswer of [{ stdout: 'refs/heads/main\n' }, { exitCode: 128, failed: true }]) {
+    const runner = sourceRunner('/p')
+    runner.set('git', ['-C', '/p', 'branch', '--show-current'], { stdout: 'adjusted/main(unlocked)\n' })
+    runner.set('git', ['-C', '/p', 'config', '--get', 'branch.adjusted/main(unlocked).merge'], NO_UPSTREAM)
+    runner.set('git', ['-C', '/p', 'config', '--get', 'branch.main.merge'], baseAnswer)
+    await assert.rejects(new DataLadAdapter({ runner }).trackRemote('/p', 'openneuro', { accepts: 'no' }), /already has a place for its saves/)
+    assert.ok(!runner.calls.some((c) => c.args.some((a) => String(a).startsWith('--set-upstream-to'))))
+    assert.ok(!runner.calls.some((c) => c.args.includes('worldline.sourceAccepts')))
+  }
 })
 
 test('trackRemote accepts only yes or no', async () => {

@@ -160,9 +160,9 @@ test('wiring: the remote block renders from remoteSettingsState on Setup open an
 
 test('wiring: Add a Remote and Disconnect also write their outcome into #setup-remote-note with textContent', () => {
   const app = read('../src/gui/renderer/app.js')
-  const add = app.slice(app.indexOf("elements.addRemoteConnect.addEventListener('click'"), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
+  const add = app.slice(app.indexOf('async function connectAddRemote'), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
   assert.match(add, /setSetupRemoteNote\(`Connected to \$\{remoteName\} and sent your saves\.`, projectPath\)/)
-  assert.match(add, /setSetupRemoteNote\('Add a Remote failed[^']*', projectPath\)/)
+  assert.match(add, /setSetupRemoteNote\(`Add a Remote failed[^`]*`, projectPath\)/)
   assert.match(add, /runWorkflowCommand\('addRemote'/)
   assert.match(app, /function setSetupRemoteNote\(text, projectPath\) \{[\s\S]*?elements\.setupRemoteNote\.textContent = shown/)
   const dis = app.slice(app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"), app.indexOf("elements.refreshBranchesButton.addEventListener"))
@@ -206,7 +206,7 @@ test('wiring: Disconnect is project-bound, gated while commands run, and re-sync
 test('wiring: the Setup note is only written for the open project and cleared when the project changes', () => {
   const app = read('../src/gui/renderer/app.js')
   assert.match(app, /function setSetupRemoteNote\(text, projectPath\) \{[\s\S]*noteIfCurrent\(projectPath, readProjectPath\(\), text\)/)
-  const add = app.slice(app.indexOf("elements.addRemoteConnect.addEventListener('click'"), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
+  const add = app.slice(app.indexOf('async function connectAddRemote'), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
   assert.doesNotMatch(add, /setSetupRemoteNote\([^)]*\)(?<!projectPath\))\n/)
   for (const call of add.match(/setSetupRemoteNote\(.*\)\n/g)) assert.match(call, /projectPath\)/, call)
   assert.match(app.slice(app.indexOf('function resetDataPanel'), app.indexOf('function resetDataPanel') + 300), /setupRemoteNote\.textContent = ''/)
@@ -294,4 +294,12 @@ test('wiring: opening Sync and Check now ask the server; only Check now may show
   // Get updates and Send stop a running check before they start.
   const run = main.slice(main.indexOf("handle('adapter:runCommand'"), main.indexOf("handle('adapter:runCommand'") + 600)
   assert.match(run, /await stopServerCheck\(\)/)
+})
+
+test('a click-started download from one remote (fetchRemote) also stops a running check, so two fetches never meet', () => {
+  const main = read('../src/gui/main.js')
+  const stops = /^ {2}if \((.*)\) await stopServerCheck\(\)$/m.exec(main.slice(main.indexOf("handle('adapter:runCommand'")))?.[1] ?? ''
+  for (const commandName of ['push', 'pushTags', 'update', 'fetchRemote']) {
+    assert.equal(new Function('PUSHES', 'FETCHES', 'payload', `return ${stops}`)(new Set(['push', 'pushTags']), new Set(['fetchRemote']), { commandName }), true, commandName)
+  }
 })

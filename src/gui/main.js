@@ -362,7 +362,7 @@ handle('adapter:checkRemote', async (event, projectPath, ask) => {
 })
 
 handle('adapter:runCommand', async (event, payload) => {
-  if (PUSHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
+  if (PUSHES.has(payload.commandName) || FETCHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
   const target = payload.request?.targetPath
   let createdEmpty = false
   let recheckTrust = async () => {}

@@ -1585,7 +1585,10 @@ function syncAddRemotePlace() {
   elements.addRemoteDatasetMessage.textContent = place && datasetId && !address
     ? 'A dataset number is "ds" and six digits, for example ds000001.'
     : ''
-  elements.addRemoteConnect.textContent = place && !elements.addRemoteAccessWrite.checked ? 'Connect' : 'Connect and send my saves'
+  const label = place && !elements.addRemoteAccessWrite.checked ? 'Connect' : 'Connect and send my saves'
+  // While busy the button says "Working…"; the label it gets back afterwards must fit the choice made now.
+  if (elements.addRemoteConnect.dataset.idleLabel) elements.addRemoteConnect.dataset.idleLabel = label
+  else elements.addRemoteConnect.textContent = label
 }
 
 function setAddRemotePlace(place) {
@@ -1630,12 +1633,14 @@ function setSetupRemoteNote(text, projectPath) {
 }
 
 // The remote is only useful once Send my saves worked and the branch tracks it: otherwise remove it again, so
-// the name is free for a retry (Disconnect is disabled while no upstream exists).
+// the name is free for a retry (Disconnect is disabled while no upstream exists). false when that did not work: then
+// no note may say that nothing was kept.
 async function undoAddedRemote(projectPath, remoteName) {
-  await api.runCommand('disconnectRemote', { projectPath, remoteName }, createRunId())
+  const result = await api.runCommand('disconnectRemote', { projectPath, remoteName }, createRunId()).catch(() => null)
+  return result?.ok === true
 }
 
-elements.addRemoteConnect.addEventListener('click', async () => {
+async function connectAddRemote() {
   const projectPath = readProjectPath()
   const place = state.addRemotePlace
   // SECURITY: a quick choice rebuilds the address from the dataset number now, never from the field. Only an
@@ -1660,6 +1665,8 @@ elements.addRemoteConnect.addEventListener('click', async () => {
   }
 
   setSetupRemoteNote('', projectPath)
+  const notRemoved = `The remote ${remoteName} could not be removed again.`
+  let leftOver = 'Nothing was connected.'
   try {
     if (!place && elements.addRemoteModeFolder.checked) {
       await api.prepareFolderRemote(projectPath, remoteName, location)
@@ -1678,17 +1685,17 @@ elements.addRemoteConnect.addEventListener('click', async () => {
       }
       const fetched = await runWorkflowCommand('fetchRemote', { projectPath, remoteName }, elements.addRemoteConnect)
       if (!fetched?.ok) {
-        await undoAddedRemote(projectPath, remoteName)
-        setSetupRemoteNote(`Could not download from ${remoteName}, so nothing was connected. Details are in the output on the Home view.`, projectPath)
+        const failed = (await undoAddedRemote(projectPath, remoteName)) ? `Could not download from ${remoteName}, so nothing was connected.` : `Could not download from ${remoteName}. ${notRemoved}`
+        setSetupRemoteNote(`${failed} Details are in the output on the Home view.`, projectPath)
         return
       }
       try {
         await api.trackRemote(projectPath, remoteName, 'no')
       } catch (error) {
-        await undoAddedRemote(projectPath, remoteName)
+        if (!(await undoAddedRemote(projectPath, remoteName))) leftOver = notRemoved
         const why = String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-        setLastActionState(`${why} Nothing was connected.`, 'error')
-        setSetupRemoteNote(`${why} Nothing was connected.`, projectPath)
+        setLastActionState(`${why} ${leftOver}`, 'error')
+        setSetupRemoteNote(`${why} ${leftOver}`, projectPath)
         return
       }
       const text = `Connected to ${remoteName}, only to download. You can now press Get updates; your saves stay on this computer.`
@@ -1698,14 +1705,14 @@ elements.addRemoteConnect.addEventListener('click', async () => {
     }
     const pushed = await runWorkflowCommand('push', { projectPath, remoteName }, elements.addRemoteConnect)
     if (!pushed?.ok) {
-      await undoAddedRemote(projectPath, remoteName)
-      setSetupRemoteNote('Sending your saves did not work, so the remote was not kept. Details are in the output on the Home view.', projectPath)
+      const failed = (await undoAddedRemote(projectPath, remoteName)) ? 'Sending your saves did not work, so the remote was not kept.' : `Sending your saves did not work. ${notRemoved}`
+      setSetupRemoteNote(`${failed} Details are in the output on the Home view.`, projectPath)
       return
     }
     try {
       await api.trackRemote(projectPath, remoteName)
     } catch (error) {
-      await undoAddedRemote(projectPath, remoteName)
+      if (!(await undoAddedRemote(projectPath, remoteName))) leftOver = notRemoved
       throw error
     }
     setLastActionState(`Connected to ${remoteName} and sent your saves.`, 'success')
@@ -1713,11 +1720,12 @@ elements.addRemoteConnect.addEventListener('click', async () => {
   } catch (error) {
     elements.commandOutput.textContent = String(error.message)
     setLastActionState('Add a Remote failed.', 'error')
-    setSetupRemoteNote('Add a Remote failed. Nothing was connected.', projectPath)
+    setSetupRemoteNote(`Add a Remote failed. ${leftOver}`, projectPath)
   } finally {
     await refreshProjectHealth(projectPath, { fresh: true })
   }
-})
+}
+elements.addRemoteConnect.addEventListener('click', connectAddRemote)
 
 elements.disconnectRemoteButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
@@ -5415,7 +5423,8 @@ function openRemoteSettings({ openForm = false } = {}) {
   elements.setupRemoteHeading.scrollIntoView({ block: 'start' })
   if (openForm) {
     elements.addRemote.open = true
-    elements.addRemoteLocation.focus()
+    if (state.addRemotePlace) elements.addRemoteDatasetId.focus() // the address is read-only then
+    else elements.addRemoteLocation.focus()
   } else {
     elements.setupRemoteHeading.focus()
   }

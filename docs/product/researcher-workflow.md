@@ -21,6 +21,8 @@ The project card says in plain words what the project check found. DataLad is th
 
 A project is one of three kinds and shows only one: an ordinary (flat) project has no extra badge, a BIDS dataset gets a **BIDS** badge, and a PRISM project (a BIDS dataset with a `project.json` in its root) gets only a **PRISM** badge, never both. The badge shows **✓ valid** or the number of problems; Save in a PRISM project only goes through when the PRISM validator reports the whole project valid.
 
+**Create project → Start a new, empty project** asks the same question once, under **Kind of project**: **Ordinary folder** (the default), **BIDS study** or **PRISM study**. BIDS writes a `dataset_description.json`; PRISM writes that and a small `project.json` (the shape PRISM Studio writes, with the PRISM version the app ships), so the new project shows its badge right away. Existing files are never overwritten. The first Save of a new PRISM project is not checked yet; from the second Save on it is, and without the PRISM validator the app says to install it under Setup.
+
 ## Download only what you need
 
 Large projects do not have to be downloaded as a whole. In the **Files** tab, open **Choose data** (it appears for BIDS projects). Tick what you need, then press **Download selected**:

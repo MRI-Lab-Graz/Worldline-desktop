@@ -393,10 +393,24 @@
 
             <p class="hint-inline" id="create-project-target" aria-live="polite"></p>
 
-            <label class="power-toggle-wrap" id="create-project-bids-row" for="create-project-bids">
-              <input type="checkbox" id="create-project-bids" />
-              This will be a BIDS study
-            </label>
+            <fieldset class="remote-access" id="create-project-kind-row">
+              <legend>Kind of project</legend>
+              <label class="get-remote-mode-option">
+                <input type="radio" name="create-project-kind" id="create-kind-plain" value="plain" checked />
+                Ordinary folder
+              </label>
+              <p class="hint-inline">Any files, in any folders you like.</p>
+              <label class="get-remote-mode-option">
+                <input type="radio" name="create-project-kind" id="create-kind-bids" value="bids" />
+                BIDS study
+              </label>
+              <p class="hint-inline">Brain-imaging data in the BIDS layout. Each Save checks that it follows BIDS.</p>
+              <label class="get-remote-mode-option">
+                <input type="radio" name="create-project-kind" id="create-kind-prism" value="prism" />
+                PRISM study
+              </label>
+              <p class="hint-inline">A BIDS study that also holds surveys and other measures. Each Save checks it with PRISM.</p>
+            </fieldset>
 
             <p class="hint-inline" id="create-project-path-hint">
               A new, empty folder with this name is made inside the location.

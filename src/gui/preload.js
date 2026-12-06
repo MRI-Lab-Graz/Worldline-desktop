@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
   inspectBidsCandidate: (folderPath) => ipcRenderer.invoke('adapter:inspectBidsCandidate', folderPath),
   ensureBidsMarker: (projectPath, metadata) =>
     ipcRenderer.invoke('adapter:ensureBidsMarker', { projectPath, metadata }),
+  ensurePrismMarker: (projectPath, metadata) =>
+    ipcRenderer.invoke('adapter:ensurePrismMarker', { projectPath, metadata }),
   listDataFiles: (projectPath) => ipcRenderer.invoke('adapter:listDataFiles', projectPath),
   findUnnestedBidsCandidates: (projectPath, options) => ipcRenderer.invoke('adapter:findUnnestedBidsCandidates', projectPath, options),
   linkSubdatasetSource: (projectPath, relativePath) =>

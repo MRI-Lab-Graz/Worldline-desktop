@@ -168,8 +168,7 @@ const elements = {
   createSourceExistingRadio: document.getElementById('create-source-existing'),
   createProjectNameRow: document.getElementById('create-project-name-row'),
   createProjectPathLabel: document.getElementById('create-project-path-label'),
-  createProjectBids: document.getElementById('create-project-bids'),
-  createProjectBidsRow: document.getElementById('create-project-bids-row'),
+  createProjectKindRow: document.getElementById('create-project-kind-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
   createProjectPathHint: document.getElementById('create-project-path-hint'),
   getRemoteModeUrlRadio: document.getElementById('get-remote-mode-url'),
@@ -889,7 +888,7 @@ function updateCreateProjectSourceMode() {
   const mode = createMode()
   elements.createRemoteSourcePanel.hidden = mode !== 'remote'
   elements.createProjectNameRow.hidden = mode === 'existing'
-  elements.createProjectBidsRow.hidden = mode !== 'new'
+  elements.createProjectKindRow.hidden = mode !== 'new'
   elements.createProjectPathLabel.textContent = mode === 'existing' ? 'Study folder' : 'Location'
   elements.createProjectButton.textContent = mode === 'existing' ? 'Set Up This Folder' : 'Create Project'
   elements.createProjectPath.placeholder = mode === 'existing' ? '/path/to/my-study' : '/path/to/parent-folder'
@@ -1156,10 +1155,11 @@ async function openCreated(targetPath) {
 }
 
 async function runCreateNewProject(targetPath) {
-  const bids = elements.createProjectBids.checked
-  if (!(await runCreateCommand(bids ? { targetPath, procedure: BIDS_PROCEDURE } : { targetPath }))) return
-  // Without the marker nothing could recognise the empty project as BIDS afterwards.
-  if (bids) await api.ensureBidsMarker(targetPath).catch(() => {})
+  const kind = document.querySelector('input[name="create-project-kind"]:checked')?.value ?? 'plain'
+  if (!(await runCreateCommand(kind !== 'plain' ? { targetPath, procedure: BIDS_PROCEDURE } : { targetPath }))) return
+  // Without the markers nothing could recognise the empty project as BIDS or PRISM afterwards. PRISM is BIDS too.
+  if (kind !== 'plain') await api.ensureBidsMarker(targetPath).catch(() => {})
+  if (kind === 'prism') await api.ensurePrismMarker(targetPath).catch(() => {})
   await openCreated(targetPath)
 }
 

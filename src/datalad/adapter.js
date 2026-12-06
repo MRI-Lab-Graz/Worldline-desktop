@@ -189,6 +189,9 @@ async function hasConflictMarkers(file) {
 }
 
 const BIDS_MARKER_FILE = 'dataset_description.json'
+// PRISM.Version in a new project.json names the PRISM that added it: the validator the app ships
+// (build/prism-requirements.txt; a test keeps the two equal).
+const PRISM_MARKER_VERSION = '1.26.1'
 // Detection probes must answer promptly; a hung one falls back to the
 // .datalad/config marker instead of stalling project open. Kept below the e2e
 // driver's 60s openProject wait.
@@ -384,6 +387,26 @@ export class DataLadAdapter {
     const name = metadata.name?.trim() || basename(projectPath)
     const content = `${JSON.stringify({ Name: name, BIDSVersion: '1.8.0' }, null, 2)}\n`
     await writeFile(markerPath, content, 'utf8')
+    return { created: true, markerPath }
+  }
+
+  // The least PRISM Studio's own new project.json holds (_create_project_metadata, new_marker), so a new folder is
+  // recognised and checkable as PRISM. Never overwrites ('wx'); a folder or link there is refused, never followed.
+  async ensurePrismMarker(projectPath, metadata = {}) {
+    const markerPath = join(projectPath, PRISM_MARKER)
+    const existing = await lstat(markerPath).catch(() => null)
+    if (existing) {
+      if (existing.isFile()) return { created: false, markerPath }
+      throw new Error(`${PRISM_MARKER} is a folder or a link, not a file. Nothing was written.`)
+    }
+    const project = {
+      name: metadata.name?.trim() || basename(projectPath),
+      paths: { sourcedata: 'sourcedata' },
+      governance: { funding: [], ethics_approvals: [], contacts: [], preregistration: '', data_access: '', notes: '' },
+      TaskDefinitions: {},
+      PRISM: { Version: PRISM_MARKER_VERSION }
+    }
+    await writeFile(markerPath, `${JSON.stringify(project, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
     return { created: true, markerPath }
   }
 

@@ -301,6 +301,11 @@ handle('adapter:ensureBidsMarker', async (_event, payload = {}) => {
   return adapter.ensureBidsMarker(payload.projectPath, payload.metadata)
 })
 
+handle('adapter:ensurePrismMarker', async (_event, payload = {}) => {
+  requireAuthorizedRoot(payload.projectPath)
+  return adapter.ensurePrismMarker(payload.projectPath, payload.metadata)
+})
+
 handle('adapter:findUnnestedBidsCandidates', async (_event, projectPath, options) => {
   requireAuthorizedRoot(projectPath)
   const at = ['open', 'save'].includes(options?.at) ? options.at : undefined

@@ -22,7 +22,7 @@ import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
-import { setupBadge, setupGroups } from './setup-badge.js'
+import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
@@ -77,6 +77,9 @@ const refreshLastCommitMeta = createLastSaveRefresher({
   getLastCommit: (projectPath) => api.getLastCommit(projectPath),
   show: (text, tone, tooltip) => setLastCommitMeta(text, tone, tooltip)
 })
+
+// What the environment and identity checks found so far; undefined means not known yet.
+const setupFacts = {}
 
 const state = {
   runFormProject: '', // the project the Run & record form was typed for
@@ -343,6 +346,9 @@ const elements = {
   prismUpdateNow: document.getElementById('prism-update-now'),
   updateNotice: document.getElementById('update-notice'),
   prismEnvInstall: document.getElementById('prism-env-install'),
+  startNotice: document.getElementById('start-notice'),
+  startNoticeText: document.getElementById('start-notice-text'),
+  startNoticeButton: document.getElementById('start-notice-button'),
   prismEnvCancel: document.getElementById('prism-env-cancel'),
   prismEnvTechnical: document.getElementById('prism-env-technical'),
   prismEnvTechnicalText: document.getElementById('prism-env-technical-text'),
@@ -657,13 +663,39 @@ elements.commandOutput.addEventListener('click', (event) => {
 
 // Red number on Setup when a basic tool is missing. Best-effort: a failed check shows nothing.
 // The titles of the folded Setup groups say how things stand.
-const setupFacts = {}
 function renderSetupGroups() {
   const groups = setupGroups(setupFacts)
   elements.setupYouState.textContent = groups.you.state
   elements.setupToolsState.textContent = groups.tools.state
+  renderStartNotice()
   return groups
 }
+
+// The calm line on the start page and under the project line. A button press is the only thing that acts.
+function renderStartNotice() {
+  const notice = startNotice({
+    toolsMissing: setupFacts.toolsMissing,
+    validatorReady: setupFacts.validatorReady,
+    projectIsBidsOrPrism: Boolean(state.rootProjectPath && (state.rootProjectIsBids || state.rootProjectPrism)),
+    identityComplete: setupFacts.identity?.complete
+  })
+  state.startNoticeAction = notice?.action ?? null
+  elements.startNotice.hidden = !notice
+  if (!notice) return
+  elements.startNoticeText.textContent = notice.text
+  elements.startNoticeButton.textContent = notice.button
+}
+
+elements.startNoticeButton.addEventListener('click', () => {
+  if (state.startNoticeAction === 'open-setup-tools') {
+    elements.openSettingsButton.click()
+    elements.setupTools.open = true
+  } else if (state.startNoticeAction === 'install-validator') {
+    elements.openSettingsButton.click()
+    elements.setupTools.open = true
+    elements.prismEnvInstall.click()
+  }
+})
 
 function showSetupBadge(report) {
   const { count, label } = setupBadge(report)
@@ -4887,6 +4919,7 @@ function setCurrentProjectHeader(projectPath, classification) {
 
 function setBidsBadge(projectPath) {
   elements.currentProjectBidsBadge.hidden = !projectPath || !state.rootProjectIsBids
+  renderStartNotice()
 }
 
 // Display-only: the Save gate itself runs in the main process and never trusts this.
@@ -4930,6 +4963,7 @@ async function refreshValidity(projectPath, { fresh = false } = {}) {
   // ponytail: edits made while the check is running are not detected; Save checks again itself.
   state.rootProjectCheckedSignature = state.workingTreeSnapshot ? changeSignature(state.workingTreeSnapshot.files) : null
   renderValidity()
+  renderStartNotice()
 }
 
 function renderValidity() {

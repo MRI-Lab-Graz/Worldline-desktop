@@ -151,5 +151,6 @@ test('after the person chose a kind, a failed marker write is shown, not swallow
 test('the PRISM choice says when the Save check starts', () => {
   const html = read('src/gui/renderer/index.html')
   assert.match(html, /From the second Save on, the app checks it with PRISM\./)
+  assert.match(html, /Open the project in PRISM Studio to add authors and keywords first\./)
   assert.doesNotMatch(html, /Each Save checks it with PRISM/)
 })

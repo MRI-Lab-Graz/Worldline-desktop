@@ -161,6 +161,11 @@ about running from source.
 npm test
 ```
 
+On Windows the tests that use a real git-annex are slow (git-annex always works on adjusted branches there, and
+every commit takes about a second), so `npm test` can take hours. For everyday work run the rest in minutes with
+`npm run test:fast`, and the slow ones in slices with `npm run test:annex` (for example
+`npm run test:annex 1/8`; CI runs the eight slices in parallel).
+
 **Build the app yourself** (the unpacked app goes to `dist/`):
 
 ```bash

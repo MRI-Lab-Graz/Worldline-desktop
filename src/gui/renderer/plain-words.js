@@ -1,6 +1,6 @@
 // Researcher words for Git terms. Pure; app.js does the drawing.
 
-const LABELS = { untracked: 'New', added: 'New', deleted: 'Deleted' }
+const LABELS = { untracked: 'New', added: 'New', deleted: 'Deleted', renamed: 'Renamed' }
 
 export function changeLabel(entry) {
   if (entry?.conflicted || entry?.status === 'conflict') return 'Both changed: you decide'

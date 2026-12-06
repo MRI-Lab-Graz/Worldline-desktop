@@ -1931,7 +1931,7 @@ function setSwitching(switching) {
   document.body.toggleAttribute('data-opening', switching)
   drawView()
   updateSaveButtonState()
-  if (!switching) clearWaitNotice()
+  if (!switching && !state.pendingView) clearWaitNotice() // a click that is still opening keeps its notice
 }
 
 // A "Wait:" notice is only true while the project opens; it must not outlive that.
@@ -4384,8 +4384,6 @@ function renderWorkingTreeSummary(overrideMessage = null) {
     elements.workingTreeSummary.innerHTML =
       '<div class="working-tree-grid">' +
       '<span class="status-chip status-chip-good">Clean</span>' +
-      '<span class="status-chip">New 0</span>' +
-      '<span class="status-chip">Both changed 0</span>' +
       '</div>'
     return
   }

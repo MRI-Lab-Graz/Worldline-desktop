@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { loadAppFunctions } from './helpers-app-fns.js'
+import { escapeHtml } from '../src/gui/renderer/escape-html.js'
 import { changeLabel, historyText, mergeChoiceLabels } from '../src/gui/renderer/plain-words.js'
 
 const html = readFileSync(new URL('../src/gui/renderer/index.html', import.meta.url), 'utf8')
@@ -13,14 +15,31 @@ test('a conflict row shows one label, not CONFLICT twice', () => {
 
 test('staged is not shown to the user', () => {
   assert.equal(changeLabel({ status: 'modified', staged: true }), 'Changed')
-  assert.doesNotMatch(app, /staged<\/span>|Staged \$\{|Staged 0|Unstaged/)
+})
+
+const page = (state) => loadAppFunctions(['renderChangedFileItem', 'renderGitStatusBadge'], {
+  state: { selectedChangedPaths: new Set(), openDiffs: new Map(), ...state }, escapeHtml, changeLabel
+})
+
+test('a staged file is drawn as a changed file, with no "staged" anywhere in its row', () => {
+  const html = page({}).renderChangedFileItem({ path: 'notes.md', status: 'modified', staged: true })
+  assert.match(html, />Changed</)
+  assert.doesNotMatch(html, /staged/i)
+})
+
+test('a clean project shows "Clean" only, no zero counters', () => {
+  const elements = { workingTreeSummary: {} }
+  const render = loadAppFunctions(['renderWorkingTreeSummary'], { state: { workingTreeSnapshot: { clean: true } }, elements })
+  render.renderWorkingTreeSummary()
+  assert.match(elements.workingTreeSummary.innerHTML, />Clean</)
+  assert.doesNotMatch(elements.workingTreeSummary.innerHTML, /New 0|Both changed 0/)
 })
 
 test('untracked reads "New"', () => {
   assert.equal(changeLabel({ status: 'untracked' }), 'New')
   assert.equal(changeLabel({ status: 'added' }), 'New')
   assert.equal(changeLabel({ status: 'deleted' }), 'Deleted')
-  assert.equal(changeLabel({ status: 'renamed' }), 'Changed')
+  assert.equal(changeLabel({ status: 'renamed' }), 'Renamed')
   assert.equal(changeLabel({}), 'Changed')
 })
 

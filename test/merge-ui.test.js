@@ -97,3 +97,26 @@ test('the keep buttons name the branch, not the adjusted wrapper', () => {
   assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
   assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature')
 })
+
+const mergeOf = (branch, current) =>
+  mergeBannerModel({ mergeInProgress: true, mergeBranch: branch, conflicts: [{ path: 'a', sides: { ours: true, theirs: true } }] }, current)
+
+test('the banner title and buttons name plain branches as they are', () => {
+  const model = mergeOf('feature', 'main')
+  assert.equal(model.title, 'Merging feature into main')
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature')
+})
+
+test('a branch that only looks like an adjusted one stays as it is', () => {
+  const model = mergeOf('feature/adjusted-view', 'main')
+  assert.equal(model.title, 'Merging feature/adjusted-view into main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature/adjusted-view')
+})
+
+test('an adjusted branch (Windows) is named by the branch underneath, in the title and the buttons', () => {
+  const model = mergeOf('feature', 'adjusted/main(unlocked)')
+  assert.equal(model.title, 'Merging feature into main')
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(mergeOf('adjusted/feature(unlocked)', 'adjusted/main(unlocked)').title, 'Merging feature into main')
+})

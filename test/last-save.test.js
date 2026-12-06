@@ -56,3 +56,8 @@ test('a slow older lookup never overwrites a newer one', async () => {
   await a
   assert.equal(shown.at(-1), 'No saves yet in this project.')
 })
+
+test('a folder that is not a repository is "not a project yet", without Git words', () => {
+  const { text } = describeLastSave({ hasCommit: false, reason: 'not-git' }, 0)
+  assert.equal(text, 'This folder is not a project yet.')
+})

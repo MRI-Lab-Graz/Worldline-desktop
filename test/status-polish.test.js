@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { loadAppFunctions } from './helpers-app-fns.js'
 
 const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -43,18 +44,54 @@ test('the last-action heading and pill sit side by side, like the project badges
   assert.ok(last)
 })
 
-test('the wait notice reads "your project is still opening" and is cleared when opening ends', () => {
+test('the wait notice reads "your project is still opening" in all three places', () => {
   const app = read('app.js')
   assert.ok(!app.includes('the other folder is still opening'))
   assert.equal(app.split('Wait: your project is still opening.').length - 1, 3)
-  assert.match(app, /function clearWaitNotice\(\)/)
-  const sw = app.match(/function setSwitching\(switching\) \{[\s\S]*?\n\}/)[0]
-  assert.match(sw, /clearWaitNotice\(\)/)
-  const opening = app.match(/async function showingOpening[\s\S]*?\n\}/)[0]
-  assert.match(opening, /state\.pendingView = before[\s\S]*clearWaitNotice\(\)/)
+})
+
+// The page's own functions, run on stubs: the notice is cleared when opening ends, but not while a click's
+// "Opening ..." is still showing.
+function opening({ pendingView = null, notice = 'Wait: your project is still opening.' } = {}) {
+  const state = { pendingView, switching: true }
+  const elements = { lastActionState: { textContent: notice } }
+  const calls = []
+  const fns = loadAppFunctions(['setSwitching', 'clearWaitNotice', 'showingOpening'], {
+    state, elements, document: { body: { toggleAttribute() {} } },
+    drawView() {}, updateSaveButtonState() {},
+    setLastActionState: (text) => { elements.lastActionState.textContent = text; calls.push(text) }
+  })
+  return { state, elements, calls, ...fns }
+}
+
+test('the wait notice goes when switching ends, unless a click is still opening something', () => {
+  const done = opening()
+  done.setSwitching(false)
+  assert.equal(done.elements.lastActionState.textContent, '')
+  const pending = opening({ pendingView: { mode: 'raw' } })
+  pending.setSwitching(false)
+  assert.match(pending.elements.lastActionState.textContent, /^Wait:/)
+  const other = opening({ notice: 'Saved.' })
+  other.setSwitching(false)
+  assert.equal(other.elements.lastActionState.textContent, 'Saved.')
+})
+
+test('the wait notice is cleared when a stubbed opening ends, and the earlier view comes back', async () => {
+  const page = opening()
+  let during
+  await page.showingOpening('analysis', 'the analysis', 'a1', async () => { during = page.state.pendingView })
+  assert.equal(during.banner, 'Opening the analysis…')
+  assert.equal(page.state.pendingView, null)
+  assert.equal(page.elements.lastActionState.textContent, '')
+  await assert.rejects(page.showingOpening('raw', 'x', null, async () => { throw new Error('boom') }), /boom/)
+  assert.equal(page.state.pendingView, null)
 })
 
 test('the last-saved pill uses the neutral chip colour, not the pink reminder', () => {
   const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '')
-  assert.equal(ruleBody(css, '.hero-meta-reminder'), ruleBody(css, '.hero-meta-idle'))
+  const idle = ruleBody(css, '.hero-meta-idle')
+  const reminder = ruleBody(css, '.hero-meta-reminder')
+  assert.match(idle, /color:\s*oklch\(from #716145/) // the idle chip colour itself
+  assert.equal(reminder, idle)
+  assert.doesNotMatch(reminder, /#5f1423|239,\s*213,\s*218|121,\s*27,\s*46/) // the old pink
 })

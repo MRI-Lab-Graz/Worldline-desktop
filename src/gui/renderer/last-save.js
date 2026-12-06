@@ -4,7 +4,7 @@ import { formatAge } from './relative-age.js'
 export function describeLastSave(lastCommit, nowMs) {
   if (!lastCommit?.hasCommit) {
     if (lastCommit?.reason === 'no-commits') return { text: 'No saves yet in this project.', tone: 'alert', tooltip: '' }
-    if (lastCommit?.reason === 'not-git') return { text: 'Selected folder is not a git repository yet.', tone: 'idle', tooltip: '' }
+    if (lastCommit?.reason === 'not-git') return { text: 'This folder is not a project yet.', tone: 'idle', tooltip: '' }
     return { text: 'Last save status unavailable.', tone: 'idle', tooltip: '' }
   }
   const age = formatAge(Math.max(0, nowMs - Number(lastCommit.timestamp) * 1000))

@@ -187,6 +187,16 @@ const pixel = (selector, property) => app.page.evaluate(([s, p]) => {
   context.fillRect(0, 0, 1, 1)
   return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]
 }, [selector, property])
+// A colour that fades (CSS transition) is read once it has arrived; the assert on the result stays strict.
+const settledPixel = async (selector, property, expected) => {
+  await app.page.waitForFunction(([s, p, e]) => {
+    const context = document.createElement('canvas').getContext('2d')
+    context.fillStyle = getComputedStyle(document.querySelector(s))[p]
+    context.fillRect(0, 0, 1, 1)
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)].join() === e.join()
+  }, [selector, property, expected], { timeout: 3_000 }).catch(() => {}) // timed out: the assert shows the colour
+  return pixel(selector, property)
+}
 const exists = (path) => access(path).then(() => true, () => false)
 
 test('an analysis folder is blue and says so; a save there stays out of the raw data; Raw data goes back', async () => {
@@ -198,7 +208,7 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   })
   assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [47, 111, 143])
   assert.deepEqual(await pixel('#view-banner', 'color'), [255, 255, 255])
-  assert.deepEqual(await pixel('[data-nav-target="project-home"]', 'borderTopColor'), [47, 111, 143], 'the chosen tab is blue')
+  assert.deepEqual(await settledPixel('[data-nav-target="project-home"]', 'borderTopColor', [47, 111, 143]), [47, 111, 143], 'the chosen tab is blue')
   const [r, , b] = await pixel('.project-strip-icon', 'borderTopColor')
   assert.ok(r > b, `the rest of the page changed colour: ${r} ${b}`)
   // The banner stays on every tab.

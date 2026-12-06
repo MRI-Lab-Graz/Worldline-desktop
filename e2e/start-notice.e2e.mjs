@@ -1,15 +1,19 @@
 // Real Electron. With DataLad missing from PATH the start page says so in one plain line, and its button opens Setup at Tools.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdtemp, writeFile, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { launchApp } from './electron-driver.mjs'
+import { MAC_PRIVATE_BIN } from '../src/datalad/resolve-tool.js'
 
 let app
 // On Windows the app only runs .exe/.com tools (never a .cmd shim) and no test hook fakes a missing tool, so this
 // cannot be staged there; the startNotice unit tests cover the logic.
-const skip = process.platform === 'win32' && 'a missing tool cannot be faked on Windows (only .exe/.com are looked up)'
+// On a Mac the app's own DataLad folder is searched before PATH, so a broken datalad on PATH cannot hide it.
+const skip = (process.platform === 'win32' && 'a missing tool cannot be faked on Windows (only .exe/.com are looked up)') ||
+  (process.platform === 'darwin' && existsSync(MAC_PRIVATE_BIN) && `the app's own DataLad folder exists (${MAC_PRIVATE_BIN}), so DataLad cannot be made missing`)
 
 test.before(async () => {
   if (skip) return

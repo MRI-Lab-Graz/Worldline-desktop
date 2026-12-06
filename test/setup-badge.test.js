@@ -53,6 +53,7 @@ test('a missing tool comes first, and an unset identity is left to its own dialo
 })
 
 import { readFileSync } from 'node:fs'
+import { loadAppFunctions } from './helpers-app-fns.js'
 const html = readFileSync(new URL('../src/gui/renderer/index.html', import.meta.url), 'utf8')
 const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8')
 
@@ -65,11 +66,43 @@ test('the notice is a polite status line with a real button, and the install onl
 
 const body = (name) => app.slice(app.indexOf(name), app.indexOf('\n}\n', app.indexOf(name)))
 
-test('a second click while the data checker installs is ignored, and the notice says it is installing', () => {
-  const handler = app.slice(app.indexOf("elements.prismEnvInstall.addEventListener('click'"), app.indexOf("elements.environmentOutput.addEventListener('click'"))
-  assert.match(handler, /if \(state\.installingValidator\) return/)
-  assert.match(handler, /state\.installingValidator = true/)
-  assert.match(handler, /finally \{[\s\S]*state\.installingValidator = false[\s\S]*renderStartNotice\(\)/)
+// The real install handler, on stubs: a page element is a plain object.
+function installPage({ ensureManagedEnv, render = () => {} }) {
+  const el = () => ({ hidden: false, textContent: '', onclick: null })
+  const elements = { prismEnvInstall: el(), prismEnvCancel: el(), prismEnvStatus: el(), prismEnvTechnical: el(), prismEnvTechnicalText: el() }
+  const state = { installingValidator: false }
+  const started = []
+  const api = { ensureManagedEnv: (runId) => { started.push(runId); return ensureManagedEnv() }, cancelCommand() {} }
+  const { installValidator } = loadAppFunctions(['installValidator'], { state, elements, api, renderStartNotice: render, refreshPrismEnvStatus: async () => {} })
+  return { state, elements, started, installValidator }
+}
+
+test('two quick clicks start one install, and the guard is free again when it ends', async () => {
+  let finish
+  const p = installPage({ ensureManagedEnv: () => new Promise((resolve) => { finish = resolve }) })
+  const first = p.installValidator()
+  await p.installValidator()
+  assert.equal(p.started.length, 1)
+  assert.equal(p.state.installingValidator, true)
+  finish({ ready: true })
+  await first
+  assert.equal(p.state.installingValidator, false)
+})
+
+test('an install that throws at once, or a notice that cannot be drawn, never leaves the button stuck', async () => {
+  const p = installPage({ ensureManagedEnv: () => { throw new Error('no space left') } })
+  await p.installValidator()
+  assert.equal(p.state.installingValidator, false)
+  assert.equal(p.elements.prismEnvStatus.textContent, 'no space left')
+
+  let draws = 0
+  const q = installPage({ ensureManagedEnv: async () => ({ ready: true }), render: () => { if (draws++ === 0) throw new Error('drawing failed') } })
+  await q.installValidator()
+  assert.equal(q.state.installingValidator, false)
+  assert.equal(q.elements.prismEnvInstall.hidden, false)
+})
+
+test('while it installs the notice button says so and cannot be pressed', () => {
   assert.match(body('function renderStartNotice'), /installingValidator[\s\S]*disabled/)
 })
 

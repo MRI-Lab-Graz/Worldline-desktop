@@ -729,17 +729,17 @@ async function refreshPrismEnvStatus() {
   elements.prismEnvInstall.hidden = status.ready
 }
 
-elements.prismEnvInstall.addEventListener('click', async () => {
+async function installValidator() {
   if (state.installingValidator) return // one install at a time, whichever button was pressed
-  state.installingValidator = true
-  renderStartNotice()
   const runId = `prism-env-${Date.now()}`
-  elements.prismEnvInstall.hidden = true
-  elements.prismEnvCancel.hidden = false
-  elements.prismEnvCancel.onclick = () => api.cancelCommand(runId)
-  elements.prismEnvStatus.textContent = 'Installing…'
   let installed = false
   try {
+    state.installingValidator = true // inside the try: whatever throws, finally frees the guard
+    renderStartNotice()
+    elements.prismEnvInstall.hidden = true
+    elements.prismEnvCancel.hidden = false
+    elements.prismEnvCancel.onclick = () => api.cancelCommand(runId)
+    elements.prismEnvStatus.textContent = 'Installing…'
     const result = await api.ensureManagedEnv(runId)
     elements.prismEnvTechnical.hidden = !result.technical
     elements.prismEnvTechnicalText.textContent = result.technical ?? ''
@@ -757,7 +757,8 @@ elements.prismEnvInstall.addEventListener('click', async () => {
     state.installingValidator = false
     renderStartNotice()
   }
-})
+}
+elements.prismEnvInstall.addEventListener('click', installValidator)
 
 elements.environmentOutput.addEventListener('click', (event) => {
   const closeButton = event.target.closest('[data-close-environment-output]')

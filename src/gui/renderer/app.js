@@ -64,13 +64,18 @@ import {
 } from './project-health-chips.js'
 import { withSessionAnswer, isSourceRefusal, settingState, settingAction, REFUSED_PUBLISH_MESSAGE } from './source-accepts.js'
 import { formatAge } from './relative-age.js'
-import { describeLastSave } from './last-save.js'
+import { createLastSaveRefresher } from './last-save.js'
 import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
 import { nextTabIndex } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
 import { suggestMessage, vagueMessageNudge } from './message-suggestion.js'
 
 const api = window.worldlineDesktop
+
+const refreshLastCommitMeta = createLastSaveRefresher({
+  getLastCommit: (projectPath) => api.getLastCommit(projectPath),
+  show: (text, tone, tooltip) => setLastCommitMeta(text, tone, tooltip)
+})
 
 const state = {
   runFormProject: '', // the project the Run & record form was typed for
@@ -89,7 +94,6 @@ const state = {
   fileListing: null,
   fileBrowserProject: null,
   fileOpenDirs: new Set(),
-  commitMetaRequestToken: 0,
   requestTokens: {
     datasets: 0,
     files: 0,
@@ -5480,31 +5484,6 @@ function setBranchStatus(text, tone) {
   elements.branchStatus.textContent = text
 }
 
-
-async function refreshLastCommitMeta(projectPath) {
-  const nextToken = state.commitMetaRequestToken + 1
-  state.commitMetaRequestToken = nextToken
-
-  if (!projectPath) {
-    setLastCommitMeta('Select a project to see the last save.', 'idle')
-    return
-  }
-
-  try {
-    const lastCommit = await api.getLastCommit(projectPath)
-    if (state.commitMetaRequestToken !== nextToken) {
-      return
-    }
-
-    const { text, tone, tooltip } = describeLastSave(lastCommit, Date.now())
-    setLastCommitMeta(text, tone, tooltip)
-  } catch {
-    if (state.commitMetaRequestToken !== nextToken) {
-      return
-    }
-    setLastCommitMeta('Last save status unavailable.', 'idle')
-  }
-}
 
 function setLastCommitMeta(text, tone, tooltip = '') {
   elements.lastCommitMeta.classList.remove(

@@ -23,3 +23,36 @@ test('no commits gives "No saves yet in this project."', () => {
   assert.equal(r.text, 'No saves yet in this project.')
   assert.equal(r.tone, 'alert')
 })
+
+import { createLastSaveRefresher } from '../src/gui/renderer/last-save.js'
+
+test('switching projects clears the old pill text and tooltip while the new save is looked up', async () => {
+  const shown = []
+  let finishB
+  const calls = { A: Promise.resolve(commit), B: new Promise((r) => { finishB = r }) }
+  const refresh = createLastSaveRefresher({
+    getLastCommit: (p) => calls[p],
+    show: (text, tone, tooltip = '') => shown.push({ text, tone, tooltip }),
+    now: () => NOW
+  })
+  await refresh('A')
+  assert.equal(shown.at(-1).text, 'Last saved 2 minutes ago.')
+  const pending = refresh('B')
+  assert.equal(shown.at(-1).text, 'Checking the last save…')
+  assert.equal(shown.at(-1).tooltip, '')
+  finishB({ hasCommit: false, reason: 'no-commits' })
+  await pending
+  assert.equal(shown.at(-1).text, 'No saves yet in this project.')
+})
+
+test('a slow older lookup never overwrites a newer one', async () => {
+  const shown = []
+  let finishA
+  const calls = { A: new Promise((r) => { finishA = r }), B: Promise.resolve({ hasCommit: false, reason: 'no-commits' }) }
+  const refresh = createLastSaveRefresher({ getLastCommit: (p) => calls[p], show: (t) => shown.push(t), now: () => NOW })
+  const a = refresh('A')
+  await refresh('B')
+  finishA(commit)
+  await a
+  assert.equal(shown.at(-1), 'No saves yet in this project.')
+})

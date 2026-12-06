@@ -13,3 +13,21 @@ export function describeLastSave(lastCommit, nowMs) {
     .filter(Boolean).join('\n')
   return { text: `Last saved ${age}.`, tone: 'reminder', tooltip }
 }
+
+// One refresher per window: only the newest lookup may draw, and the pill is cleared while it runs.
+export function createLastSaveRefresher({ getLastCommit, show, now = Date.now }) {
+  let latest = 0
+  return async (projectPath) => {
+    const mine = ++latest
+    if (!projectPath) return show('Select a project to see the last save.', 'idle')
+    show('Checking the last save…', 'idle')
+    try {
+      const lastCommit = await getLastCommit(projectPath)
+      if (mine !== latest) return
+      const { text, tone, tooltip } = describeLastSave(lastCommit, now())
+      show(text, tone, tooltip)
+    } catch {
+      if (mine === latest) show('Last save status unavailable.', 'idle')
+    }
+  }
+}

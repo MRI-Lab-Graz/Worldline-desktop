@@ -27,7 +27,7 @@ import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
-import { joinProjectPath, existingFolderProblem, describeFoundStudy } from './project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote } from './project-path.js'
 import { summarizeFsck } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
@@ -1158,9 +1158,19 @@ async function runCreateNewProject(targetPath) {
   const kind = document.querySelector('input[name="create-project-kind"]:checked')?.value ?? 'plain'
   if (!(await runCreateCommand(kind !== 'plain' ? { targetPath, procedure: BIDS_PROCEDURE } : { targetPath }))) return
   // Without the markers nothing could recognise the empty project as BIDS or PRISM afterwards. PRISM is BIDS too.
-  if (kind !== 'plain') await api.ensureBidsMarker(targetPath).catch(() => {})
-  if (kind === 'prism') await api.ensurePrismMarker(targetPath).catch(() => {})
+  let failure = ''
+  try {
+    if (kind !== 'plain') await api.ensureBidsMarker(targetPath)
+    if (kind === 'prism') await api.ensurePrismMarker(targetPath)
+  } catch (error) {
+    failure = markerFailedNote(kind, error)
+  }
   await openCreated(targetPath)
+  if (failure) {
+    elements.createProjectOutput.hidden = false
+    elements.createProjectOutput.insertAdjacentText('beforeend', ` ${failure}`)
+    setLastActionState(failure, 'error')
+  }
 }
 
 // The study folder the person already has becomes a project where it is. Nothing of theirs is saved: they press Save.

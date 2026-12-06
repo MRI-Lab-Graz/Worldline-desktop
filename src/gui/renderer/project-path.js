@@ -33,3 +33,9 @@ export function describeFoundStudy({ study, subjects }) {
   if (study === 'bids') return `Found: a BIDS study${subjects ? `, ${subjects} subject folder${subjects === 1 ? '' : 's'}` : ''}.`
   return 'Found: an ordinary folder. It becomes a project as it is.'
 }
+
+// The person chose BIDS or PRISM, so a marker that could not be written is said, with the reason (no IPC prefix).
+export function markerFailedNote(kind, error) {
+  const reason = String(error?.message ?? error ?? '').replace(/^Error invoking remote method '[^']*': (Error: )?/, '').replace(/\.$/, '')
+  return `The project was made, but it could not be marked as a ${kind === 'prism' ? 'PRISM' : 'BIDS'} study${reason ? `: ${reason}` : ''}. Try again or ask for help.`
+}

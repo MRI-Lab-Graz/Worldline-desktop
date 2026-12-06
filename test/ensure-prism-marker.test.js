@@ -2,9 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, symlink, writeFile, lstat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { interpretReport } from '../src/datalad/prism-gate.js'
+import { markerFailedNote } from '../src/gui/renderer/project-path.js'
 
 const adapter = () => new DataLadAdapter({ runner: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) } })
 const fresh = () => mkdtemp(join(tmpdir(), 'dlad-prism-marker-'))
@@ -98,4 +102,54 @@ test('BIDS choice writes only the BIDS marker; ordinary writes neither', () => {
   assert.match(body, /kind !== 'plain'[\s\S]{0,40}api\.ensureBidsMarker\(/)
   assert.match(body, /kind !== 'plain' \? \{ targetPath, procedure: BIDS_PROCEDURE \} : \{ targetPath \}/)
   assert.doesNotMatch(body, /createProjectBids\b/)
+})
+
+// PRISM (PRISM301) requires DatasetType; PRISM Studio writes "raw". A valid optional BIDS field, so BIDS gets it too.
+test('the BIDS marker names DatasetType raw, which PRISM requires', async () => {
+  const root = await fresh()
+  await adapter().ensureBidsMarker(root)
+  assert.equal(JSON.parse(await readFile(join(root, 'dataset_description.json'), 'utf8')).DatasetType, 'raw')
+})
+
+// The validator the app installs, on this computer. Skipped where it is not installed (CI).
+// todo: PRISM's dataset_description schema also requires Authors (at least 1) and Keywords (at least 3), which the app
+// does not know; deciding where they come from (git identity? PRISM Studio's default keywords?) is open.
+const installed = [
+  join(homedir(), 'Library', 'Application Support', 'worldline-desktop', 'env', 'bin', 'prism-validator'),
+  join(process.env.APPDATA ?? '', 'worldline-desktop', 'env', 'Scripts', 'prism-validator.exe'),
+  join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'worldline-desktop', 'env', 'bin', 'prism-validator')
+].find((path) => existsSync(path))
+test('the real PRISM validator finds the files of a new PRISM project valid', { skip: installed ? false : 'prism-validator not installed', todo: 'Authors and Keywords not written yet', timeout: 300_000 }, async () => {
+  const root = await fresh()
+  await adapter().ensureBidsMarker(root)
+  await adapter().ensurePrismMarker(root)
+  let stdout
+  try {
+    stdout = execFileSync(installed, [root, '--bids', '--format', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch (error) {
+    stdout = error.stdout // exits non-zero when invalid: the report decides, as in the Save check
+  }
+  assert.deepEqual(interpretReport(stdout), { verdict: 'valid' })
+})
+
+test('a marker that could not be written is said in plain words, with the reason', () => {
+  const error = new Error("Error invoking remote method 'adapter:ensurePrismMarker': Error: project.json is a folder or a link, not a file. Nothing was written.")
+  assert.equal(markerFailedNote('prism', error),
+    'The project was made, but it could not be marked as a PRISM study: project.json is a folder or a link, not a file. Nothing was written. Try again or ask for help.')
+  assert.equal(markerFailedNote('bids', new Error('EACCES: permission denied')),
+    'The project was made, but it could not be marked as a BIDS study: EACCES: permission denied. Try again or ask for help.')
+  assert.equal(markerFailedNote('bids', undefined), 'The project was made, but it could not be marked as a BIDS study. Try again or ask for help.')
+})
+
+test('after the person chose a kind, a failed marker write is shown, not swallowed', () => {
+  const body = createBody()
+  assert.doesNotMatch(body, /catch\(\(\) => \{\}\)/)
+  assert.match(body, /catch \(error\) \{\s*failure = markerFailedNote\(kind, error\)/)
+  assert.match(body, /setLastActionState\(failure, 'error'\)/)
+})
+
+test('the PRISM choice says when the Save check starts', () => {
+  const html = read('src/gui/renderer/index.html')
+  assert.match(html, /From the second Save on, the app checks it with PRISM\./)
+  assert.doesNotMatch(html, /Each Save checks it with PRISM/)
 })

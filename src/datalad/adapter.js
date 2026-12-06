@@ -385,7 +385,7 @@ export class DataLadAdapter {
     }
 
     const name = metadata.name?.trim() || basename(projectPath)
-    const content = `${JSON.stringify({ Name: name, BIDSVersion: '1.8.0' }, null, 2)}\n`
+    const content = `${JSON.stringify({ Name: name, BIDSVersion: '1.8.0', DatasetType: 'raw' }, null, 2)}\n`
     await writeFile(markerPath, content, 'utf8')
     return { created: true, markerPath }
   }

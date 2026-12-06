@@ -134,6 +134,7 @@ try {
   await writeFile(join(project, 'README.md'), '# Pilot study 001\nPurpose: pilot of the memory task, 24 people.\n')
   sh('git', ['commit', '-am', 'readme: add sample size'], project)
   await tab('project-setup-zone')
+  await page.click('#parallel-work > summary')
   await page.click('#refresh-branches')
   await page.waitForFunction(() => document.querySelectorAll('#merge-branch-select option').length >= 2)
   await page.selectOption('#merge-branch-select', 'feature/preprocessing')

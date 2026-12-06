@@ -31,6 +31,7 @@ import { summarizeFsck } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
+import { changeLabel, historyText } from './plain-words.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
 import {
   branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
@@ -3510,13 +3511,13 @@ function renderIgnoreRulesScope() {
   if (nestedDatasets.length === 0) {
     elements.ignoreRulesScopeTree.innerHTML =
       '<p class="hint-inline">Choose a project to manage ignore rules.</p>'
-    elements.ignoreRulesScopeSummaryLabel.textContent = 'Choose specific nested datasets'
+    elements.ignoreRulesScopeSummaryLabel.textContent = 'Choose parts'
     elements.ignoreRulesScopeSelectAllButton.disabled = datasets.length === 0
     elements.ignoreRulesScopeSelectNoneButton.disabled = datasets.length === 0
   } else {
     const tree = buildIgnoreRulesScopeTree(nestedDatasets)
     elements.ignoreRulesScopeTree.innerHTML = renderIgnoreRulesScopeTreeNode(tree, 0)
-    elements.ignoreRulesScopeSummaryLabel.textContent = `Choose specific nested datasets (${nestedDatasets.length})`
+    elements.ignoreRulesScopeSummaryLabel.textContent = `Choose parts (${nestedDatasets.length})`
     elements.ignoreRulesScopeSelectAllButton.disabled = false
     elements.ignoreRulesScopeSelectNoneButton.disabled = false
   }
@@ -3606,11 +3607,11 @@ elements.ignoreRulesApplyButton.addEventListener('click', async () => {
     const results = await api.addIgnorePatterns(projectPath, scopePaths, patterns)
     elements.ignoreRulesOutput.innerHTML = renderIgnoreRulesResult(results)
     elements.ignoreRulesPatterns.value = ''
-    setLastActionState('Updated .gitignore for the selected scope.', 'success')
+    setLastActionState('Ignore rules added.', 'success')
     await refreshWorkingTreeStatus(elements.commandProjectPath.value.trim() || projectPath)
   } catch (error) {
     elements.ignoreRulesOutput.textContent = String(error.message)
-    setLastActionState('Could not update .gitignore.', 'error')
+    setLastActionState('Could not add the ignore rules.', 'error')
   } finally {
     updateIgnoreRulesApplyState()
   }
@@ -3973,11 +3974,10 @@ function renderTimeMachineHistory() {
         `data-hash="${escapeHtml(hash)}" role="button" tabindex="0" ` +
         `aria-pressed="${isSelected ? 'true' : 'false'}">` +
         '<div class="history-item-head">' +
-        `<span class="history-hash">${escapeHtml(hash)}</span>` +
-        `<span class="history-age">${escapeHtml(age)}</span>` +
+        `<span class="history-age" title="Save ID: ${escapeHtml(hash)}">${escapeHtml(age)}</span>` +
         '</div>' +
         `<div class="history-subject">${isRunCommit(subject) ? '<span class="run-chip">recorded run</span> ' : ''}` +
-        `${escapeHtml(subject.replace('[DATALAD RUNCMD] ', ''))}</div>` +
+        `${escapeHtml(historyText(subject.replace('[DATALAD RUNCMD] ', '')))}</div>` +
         (entry.tags?.length
           ? `<div class="history-tags">${entry.tags.map((t) => `<span class="tag-chip">${escapeHtml(t)}</span>`).join('')}</div>`
           : '') +
@@ -4083,11 +4083,10 @@ function renderTimeMachineDetail() {
 
   elements.timeMachineDetailOutput.innerHTML =
     '<div class="tm-detail-meta">' +
-    `<span class="history-hash">${escapeHtml(details.commitHash ?? '')}</span>` +
-    `<span class="tm-detail-date">${escapeHtml(date)}</span>` +
+    `<span class="tm-detail-date" title="Save ID: ${escapeHtml(details.commitHash ?? '')}">${escapeHtml(date)}</span>` +
     `<span class="tm-detail-author">${escapeHtml(details.author ?? '')}</span>` +
     '</div>' +
-    `<p class="tm-detail-subject">${escapeHtml(details.subject ?? '')}</p>` +
+    `<p class="tm-detail-subject">${escapeHtml(historyText(details.subject ?? ''))}</p>` +
     bodyHtml +
     runHtml +
     statHtml +
@@ -4265,10 +4264,8 @@ function renderWorkingTreeSummary(overrideMessage = null) {
     elements.workingTreeSummary.innerHTML =
       '<div class="working-tree-grid">' +
       '<span class="status-chip status-chip-good">Clean</span>' +
-      '<span class="status-chip">Staged 0</span>' +
-      '<span class="status-chip">Unstaged 0</span>' +
-      '<span class="status-chip">Untracked 0</span>' +
-      '<span class="status-chip">Conflicts 0</span>' +
+      '<span class="status-chip">New 0</span>' +
+      '<span class="status-chip">Both changed 0</span>' +
       '</div>'
     return
   }
@@ -4276,18 +4273,14 @@ function renderWorkingTreeSummary(overrideMessage = null) {
   const conflictsClass = snapshot.conflictCount > 0 ? ' status-chip-urgent' : ''
   elements.workingTreeSummary.innerHTML =
     '<div class="working-tree-grid">' +
-    `<span class="status-chip">Changed ${snapshot.totalChanged}</span>` +
-    `<span class="status-chip">Staged ${snapshot.stagedCount}</span>` +
-    `<span class="status-chip">Unstaged ${snapshot.unstagedCount}</span>` +
-    `<span class="status-chip">Untracked ${snapshot.untrackedCount}</span>` +
-    `<span class="status-chip${conflictsClass}">Conflicts ${snapshot.conflictCount}</span>` +
+    `<span class="status-chip">${snapshot.totalChanged} ${snapshot.totalChanged === 1 ? 'change' : 'changes'}</span>` +
+    `<span class="status-chip">New ${snapshot.untrackedCount}</span>` +
+    `<span class="status-chip${conflictsClass}">Both changed ${snapshot.conflictCount}</span>` +
     '</div>'
 }
 
 function renderChangedFileItem(entry, isNested = false) {
   const checked = state.selectedChangedPaths.has(entry.path) ? ' checked' : ''
-  const stagedBadge = entry.staged ? '<span class="status-chip">staged</span>' : ''
-  const conflictedBadge = entry.conflicted ? '<span class="status-chip status-chip-urgent">conflict</span>' : ''
   const submoduleBadge = entry.isSubmodule ? '<span class="status-chip">subdataset</span>' : ''
   const nestedFiles = entry.isSubmodule ? entry.nestedFiles ?? [] : []
   const nestedList = nestedFiles.length
@@ -4321,7 +4314,7 @@ function renderChangedFileItem(entry, isNested = false) {
     `<input type="checkbox" class="changed-file-toggle" data-changed-path="${escapeHtml(entry.path)}"${checked} />` +
     `<span class="changed-file-path" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}</span>` +
     '</label>' +
-    `<span>${renderGitStatusBadge(entry.status)}${stagedBadge}${conflictedBadge}${submoduleBadge}${diffButton}${discardButton}</span>` +
+    `<span>${renderGitStatusBadge(entry.conflicted ? 'conflict' : entry.status)}${submoduleBadge}${diffButton}${discardButton}</span>` +
     diffContainer +
     nestedList +
     '</li>'
@@ -5987,17 +5980,7 @@ function renderGitStatusBadge(gitStatus) {
     return ''
   }
 
-  const labels = {
-    modified: 'Modified',
-    added: 'Added',
-    deleted: 'Deleted',
-    renamed: 'Renamed',
-    untracked: 'Untracked',
-    conflict: 'Conflict',
-    changed: 'Changed'
-  }
-
-  const label = labels[gitStatus] ?? 'Changed'
+  const label = changeLabel({ status: gitStatus })
   return `<span class="file-status file-status-${escapeHtml(gitStatus)}">${escapeHtml(label)}</span>`
 }
 

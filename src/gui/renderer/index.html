@@ -137,7 +137,7 @@
               </p>
               <div class="get-remote-mode-row">
                 <label><input type="radio" name="add-remote-mode" id="add-remote-mode-folder" value="folder" checked /> Folder</label>
-                <label><input type="radio" name="add-remote-mode" id="add-remote-mode-url" value="url" /> Repository URL</label>
+                <label><input type="radio" name="add-remote-mode" id="add-remote-mode-url" value="url" /> Web address of a repository</label>
               </div>
               <label class="field">
                 <span>Location</span>
@@ -661,6 +661,32 @@
           <div class="section-head">
             <h2 id="setup-zone-title">Branches &amp; Ignore Rules</h2>
           </div>
+          <section class="status-box" aria-labelledby="analysis-title">
+            <div class="section-head branch-head">
+              <h3 id="analysis-title">New analysis</h3>
+              <button id="get-raw-data" class="button button-ghost button-inline" type="button" hidden>Get new raw data</button>
+            </div>
+            <p class="lede-small">
+              It starts from the current raw data, is marked automatically, and opens in its own folder. Results never go
+              into the raw data.
+            </p>
+            <label class="field">
+              <span>Name of the analysis</span>
+              <div class="field-row">
+                <input id="new-analysis-name" type="text" value="analysis/" maxlength="200" spellcheck="false" />
+                <button id="start-analysis" class="button button-primary button-inline" type="button">Start analysis</button>
+              </div>
+            </label>
+            <p id="analysis-status" class="hint-inline analysis-text" role="status"></p>
+          </section>
+
+          <p id="analysis-folder-note" class="hint-inline analysis-text" hidden>
+            This folder is for one analysis and stays on it. To switch, merge or start another analysis, open the raw data
+            folder.
+            </p>
+
+          <details id="parallel-work" class="branch-details">
+            <summary>Advanced: work in parallel</summary>
           <section class="branch-box" aria-labelledby="branch-management-title">
             <div class="section-head branch-head">
               <h3 id="branch-management-title">Branch</h3>
@@ -692,32 +718,13 @@
             </label>
 
             <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
-            <p id="analysis-folder-note" class="hint-inline analysis-text" hidden>
-              This folder is for one analysis and stays on it. To switch, merge or start another analysis, open the raw data
-              folder.
-            </p>
           </section>
 
-          <section class="status-box" aria-labelledby="analysis-title">
-            <div class="section-head branch-head">
-              <h3 id="analysis-title">New analysis</h3>
-              <button id="get-raw-data" class="button button-ghost button-inline" type="button" hidden>Get new raw data</button>
-            </div>
-            <p class="lede-small">
-              It starts from the current raw data, is marked automatically, and opens in its own folder. Results never go
-              into the raw data.
-            </p>
-            <label class="field">
-              <span>Name of the analysis</span>
-              <div class="field-row">
-                <input id="new-analysis-name" type="text" value="analysis/" maxlength="200" spellcheck="false" />
-                <button id="start-analysis" class="button button-primary button-inline" type="button">Start analysis</button>
-              </div>
-            </label>
-            <p id="analysis-status" class="hint-inline analysis-text" role="status"></p>
+            <section class="status-box" aria-label="Branches">
             <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
             <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
-          </section>
+            </section>
+          </details>
 
           <section class="status-box" aria-labelledby="ignore-rules-title">
             <div class="section-head branch-head">
@@ -730,24 +737,24 @@
             </div>
             <p class="lede-small">
               Some files should never be tracked or saved — like macOS <code>.DS_Store</code> files, editor
-              caches, or temporary outputs. Adding them to <code>.gitignore</code> keeps them out of "Files To
-              Save" for good. Nested datasets are separate repositories, so a pattern only takes effect in the
-              dataset(s) you apply it to below.
+              caches, or temporary outputs. Listing them here keeps them out of "Files To
+              Save" for good. Parts of a project are separate, so a pattern only takes effect in the
+              parts you apply it to below.
             </p>
             <div class="ignore-rules-scope-summary">
               <label class="ignore-rules-scope-option">
                 <input type="checkbox" id="ignore-rules-scope-root" data-scope-path="." />
-                <span>Root dataset only</span>
+                <span>This project only</span>
               </label>
               <button id="ignore-rules-scope-select-all" class="button button-ghost button-inline" type="button">
-                All datasets
+                Every part
               </button>
               <button id="ignore-rules-scope-select-none" class="button button-ghost button-inline" type="button">
                 None
               </button>
             </div>
             <details id="ignore-rules-scope-details" class="branch-details">
-              <summary id="ignore-rules-scope-summary-label">Choose specific nested datasets</summary>
+              <summary id="ignore-rules-scope-summary-label">Choose parts</summary>
               <div id="ignore-rules-scope-tree" class="ignore-rules-scope-tree">
                 <p class="hint-inline">Choose a project to manage ignore rules.</p>
               </div>
@@ -763,7 +770,7 @@
             </label>
             <div class="action-strip">
               <button id="ignore-rules-apply" class="button button-primary" type="button" disabled>
-                Add To .gitignore
+                Ignore these files
               </button>
             </div>
             <div id="ignore-rules-output" class="panel panel-muted panel-compact">

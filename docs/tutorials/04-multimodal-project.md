@@ -36,7 +36,7 @@ and then integrated for a unified analysis save.
    - Switch to `integration/multimodal-v1` if you are not already on it.
    - In **Work on this project → Branches & Ignore → Branch**, choose one feature branch under **Merge Into Current Branch** and click **Merge**.
    - Repeat for the other two feature branches.
-   - If the same file changed on both branches, the merge banner (it reads "Merging … into …") appears above **What changed**. For each file choose **Keep this branch's version**, **Keep `<branch>`'s version**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
+   - If the same file changed on both branches, the merge banner (it reads "Merging … into …") appears above **What changed**. For each file choose **Keep the version on `<this branch>`**, **Keep the version from `<other branch>`**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
 
    ![The merge banner ("Merging … into …") above Save, with the choices for each file](../_static/screenshots/09-merge-conflict.png)
 
@@ -45,7 +45,7 @@ and then integrated for a unified analysis save.
 6. Save the integration step with the message:
    - `integration: combine imaging clinical survey v1`
 7. Connect the shared place, then send the integration branch to it.
-   - Open **Setup** (button at the top) and find **This project → Remote**. It shows the place your saves are shared with now, or "No remote is connected yet." To connect (another) place, open **Add a Remote**, choose **Folder** (a USB drive or network share) or **Repository URL**, type the location and click **Connect and send my saves**; this already sends all your saves the first time. To undo it later, use **Disconnect from this remote** in the same place.
+   - Open **Setup** (button at the top) and find **This project → Remote**. It shows the place your saves are shared with now, or "No remote is connected yet." To connect (another) place, open **Add a Remote**, choose **Folder** (a USB drive or network share) or **Web address of a repository**, type the location and click **Connect and send my saves**; this already sends all your saves the first time. To undo it later, use **Disconnect from this remote** in the same place.
 
    ![Setup, This project, Remote: the connected place, and the Add a Remote form](../_static/screenshots/12-setup-remote.png)
 

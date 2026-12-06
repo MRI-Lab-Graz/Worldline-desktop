@@ -1,4 +1,5 @@
 // Pure logic behind the Merge controls and the merge banner. DOM wiring is in app.js.
+import { mergeChoiceLabels } from './plain-words.js'
 
 // git-annex's own "adjusted/<branch>(unlocked)" branches (Windows) are internal; merging one is never what is meant.
 const ADJUSTED = /^adjusted\/(.+)\(\w+\)$/
@@ -36,7 +37,7 @@ export function mergeBannerModel(snapshot, currentBranch) {
   if (!snapshot?.mergeInProgress) {
     return { visible: false }
   }
-  const other = snapshot.mergeBranch ?? 'the other branch'
+  const { keepOurs, keepTheirs } = mergeChoiceLabels({ ours: currentBranch, theirs: snapshot.mergeBranch })
   const conflicted = snapshot.conflicts ?? []
   return {
     visible: true,
@@ -48,8 +49,8 @@ export function mergeBannerModel(snapshot, currentBranch) {
     canFinish: conflicted.length === 0,
     conflicts: conflicted.map((file) => ({
       path: file.path,
-      oursLabel: file.sides?.ours === false ? 'Keep it deleted' : "Keep this branch's version",
-      theirsLabel: file.sides?.theirs === false ? 'Keep it deleted' : `Keep ${other}'s version`
+      oursLabel: file.sides?.ours === false ? 'Keep it deleted' : keepOurs,
+      theirsLabel: file.sides?.theirs === false ? 'Keep it deleted' : keepTheirs
     }))
   }
 }

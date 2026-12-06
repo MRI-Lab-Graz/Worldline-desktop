@@ -61,7 +61,7 @@ test('the banner names both branches, counts the files to decide and labels each
   assert.equal(model.title, 'Merging feature into main')
   assert.equal(model.summary, '2 files to decide')
   assert.equal(model.canFinish, false)
-  assert.deepEqual(model.conflicts[0], { path: 'a.txt', oursLabel: "Keep this branch's version", theirsLabel: "Keep feature's version" })
+  assert.deepEqual(model.conflicts[0], { path: 'a.txt', oursLabel: 'Keep the version on main', theirsLabel: 'Keep the version from feature' })
   assert.equal(model.conflicts[1].theirsLabel, 'Keep it deleted')
   assert.equal(model.conflicts.length, 2)
 })
@@ -80,8 +80,8 @@ test('one file reads as singular', () => {
 
 test('a conflict without sides defaults to the keep-version wording', () => {
   const model = mergeBannerModel({ mergeInProgress: true, mergeBranch: 'x', conflicts: [{ path: 'a' }] }, 'main')
-  assert.equal(model.conflicts[0].oursLabel, "Keep this branch's version")
-  assert.equal(model.conflicts[0].theirsLabel, "Keep x's version")
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from x')
 })
 
 test('friendlyIpcError strips the Electron prefix and accepts non-Errors', () => {

@@ -140,6 +140,7 @@ test('the raw data folder offers Open for the analysis and leaves it out of Swit
   await app.page.evaluate(() => {
     document.getElementById('open-tools').click()
     document.querySelector('[data-nav-target="project-setup-zone"]').click()
+    document.getElementById('parallel-work').open = true // the branch list is folded; a hidden box cannot take focus
   })
 
   await app.page.evaluate(() => document.querySelector('#analysis-list input[data-branch="idea"]').click())

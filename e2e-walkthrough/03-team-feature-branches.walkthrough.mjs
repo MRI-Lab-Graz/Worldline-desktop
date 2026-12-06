@@ -32,9 +32,10 @@ async function until(check, what) {
   throw new Error(`timed out waiting for ${what}; app says: ${seen}; git status: ${git('status', '--porcelain')}`)
 }
 const openBranches = async () => {
-  if (await app.page.isVisible('#new-branch-name')) return // already on Tools -> Branches & Ignore
+  if (await app.page.isVisible('#new-branch-name')) return // already open
   if (!(await app.page.isVisible('[data-nav-target="project-setup-zone"]'))) await app.page.click('#open-tools')
   await app.page.click('[data-nav-target="project-setup-zone"]')
+  await app.page.click('#parallel-work > summary') // Advanced: work in parallel
   await app.page.waitForSelector('#new-branch-name', { state: 'visible', timeout: SLOW })
 }
 async function createBranch(name) {

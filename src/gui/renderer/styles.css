@@ -535,16 +535,11 @@ a.button {
   letter-spacing: 0.01em;
 }
 
-.hero-meta-idle {
+.hero-meta-idle,
+.hero-meta-reminder {
   color: oklch(from #716145 l var(--view-c, c) var(--view-h, h));
   background: oklch(from rgba(245, 239, 228, 0.84) l var(--view-c, c) var(--view-h, h));
   border-color: oklch(from rgba(167, 147, 112, 0.34) l var(--view-c, c) var(--view-h, h));
-}
-
-.hero-meta-reminder {
-  color: #5f1423;
-  background: rgba(239, 213, 218, 0.9);
-  border-color: rgba(121, 27, 46, 0.34);
 }
 
 .hero-meta-alert {

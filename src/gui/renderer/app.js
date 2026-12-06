@@ -64,6 +64,7 @@ import {
 } from './project-health-chips.js'
 import { withSessionAnswer, isSourceRefusal, settingState, settingAction, REFUSED_PUBLISH_MESSAGE } from './source-accepts.js'
 import { formatAge } from './relative-age.js'
+import { describeLastSave } from './last-save.js'
 import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
 import { nextTabIndex } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
@@ -1806,6 +1807,12 @@ function setSwitching(switching) {
   document.body.toggleAttribute('data-opening', switching)
   drawView()
   updateSaveButtonState()
+  if (!switching) clearWaitNotice()
+}
+
+// A "Wait:" notice is only true while the project opens; it must not outlive that.
+function clearWaitNotice() {
+  if (elements.lastActionState.textContent.startsWith('Wait:')) setLastActionState('', 'idle')
 }
 
 // Colour and words change with the click, before the other folder is there. Nothing is saved or sent meanwhile.
@@ -1820,6 +1827,7 @@ async function showingOpening(mode, what, chosen, task) {
     state.pendingView = before
     drawView()
     updateSaveButtonState()
+    clearWaitNotice()
   }
 }
 
@@ -1828,7 +1836,7 @@ async function showingOpening(mode, what, chosen, task) {
 // drawn: what the window showed at the click; a redraw while something else was awaited must not count as seen.
 async function viewStillHolds(projectPath, drawn = state.viewInfo) {
   if (state.pendingView) {
-    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    setLastActionState('Wait: your project is still opening.', 'warning')
     return false
   }
   if (state.rootProjectClassification === 'unknown') return true // no repository: nothing to tell apart
@@ -3137,7 +3145,7 @@ async function detectProjectType(projectPath) {
 
 function readProjectPath() {
   if (state.switching) {
-    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    setLastActionState('Wait: your project is still opening.', 'warning')
     return null
   }
   const path = elements.commandProjectPath.value.trim()
@@ -3259,7 +3267,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
   if (state.switching || (state.pendingView && commandName !== 'switchBranch')) {
     // These change no history and send nothing; a download started before keeps going.
     if (!['get', 'drop', 'verify', 'cloneInstall', 'createProject'].includes(commandName)) {
-      setLastActionState('Wait: the other folder is still opening.', 'warning')
+      setLastActionState('Wait: your project is still opening.', 'warning')
       return null
     }
   }
@@ -5488,29 +5496,8 @@ async function refreshLastCommitMeta(projectPath) {
       return
     }
 
-    if (!lastCommit?.hasCommit) {
-      if (lastCommit?.reason === 'no-commits') {
-        setLastCommitMeta('No saves yet in this project.', 'alert')
-        return
-      }
-
-      if (lastCommit?.reason === 'not-git') {
-        setLastCommitMeta('Selected folder is not a git repository yet.', 'idle')
-        return
-      }
-
-      setLastCommitMeta('Last save status unavailable.', 'idle')
-      return
-    }
-
-    const ageMs = Math.max(0, Date.now() - Number(lastCommit.timestamp) * 1000)
-    const relativeAge = formatAge(ageMs)
-    const suffix = lastCommit.commitHash ? ` (${lastCommit.commitHash})` : ''
-    const commitMessage = (lastCommit.message ?? '').trim()
-    const commitSubject = (lastCommit.subject ?? '').trim()
-    const tooltipSource = commitMessage || commitSubject
-    const tooltip = tooltipSource ? `Last save message:\n${tooltipSource}` : ''
-    setLastCommitMeta(`Last saved ${relativeAge}${suffix}.`, 'reminder', tooltip)
+    const { text, tone, tooltip } = describeLastSave(lastCommit, Date.now())
+    setLastCommitMeta(text, tone, tooltip)
   } catch {
     if (state.commitMetaRequestToken !== nextToken) {
       return

@@ -56,7 +56,7 @@ test('user-facing strings in app.js and the pure helpers say save', () => {
   const gating = read('src/gui/renderer/save-gating.js')
   assert.doesNotMatch(app, /Latest commit|Last commit|No commits yet|recent commits'|`checkpoint |Save a Checkpoint|Checkpoint Message|Save Checkpoint|checkpoint message/)
   assert.doesNotMatch(chips + gating, /checkpoint|messageLabel/i)
-  assert.match(app, /Last saved \$\{relativeAge\}/)
+  assert.match(read('src/gui/renderer/last-save.js'), /Last saved \$\{age\}/)
 })
 
 test('the header is slim while a project is open and the last-save line sits in the project strip', () => {

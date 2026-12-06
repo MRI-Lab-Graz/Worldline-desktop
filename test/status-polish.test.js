@@ -43,3 +43,19 @@ test('the last-action heading and pill sit side by side, like the project badges
   assert.ok(last)
   assert.ok(!groups.some((g) => g[2].includes('id="open-tools"')), 'the Tools bar is its own row, not a badge')
 })
+
+test('the wait notice reads "your project is still opening" and is cleared when opening ends', () => {
+  const app = read('app.js')
+  assert.ok(!app.includes('the other folder is still opening'))
+  assert.equal(app.split('Wait: your project is still opening.').length - 1, 3)
+  assert.match(app, /function clearWaitNotice\(\)/)
+  const sw = app.match(/function setSwitching\(switching\) \{[\s\S]*?\n\}/)[0]
+  assert.match(sw, /clearWaitNotice\(\)/)
+  const opening = app.match(/async function showingOpening[\s\S]*?\n\}/)[0]
+  assert.match(opening, /state\.pendingView = before[\s\S]*clearWaitNotice\(\)/)
+})
+
+test('the last-saved pill uses the neutral chip colour, not the pink reminder', () => {
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  assert.equal(ruleBody(css, '.hero-meta-reminder'), ruleBody(css, '.hero-meta-idle'))
+})

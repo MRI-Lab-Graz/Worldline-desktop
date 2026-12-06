@@ -21,6 +21,7 @@ import { guardedHandler } from './ipc-guard.js'
 import { findExecVectors, findRemoteVectors, localPath, localRemotePaths } from './folder-trust.js'
 import { createTrustStore } from './trust-store.js'
 import { createTrustGate, describeTrustPrompt, folderState, isEmptyOrMissing } from './trust-gate.js'
+import { isAllowedExternalUrl } from './external-links.js'
 import { launchProjectPath } from './launch-path.js'
 import { createLatestLineThrottle, createLineBatcher, createRunRegistry } from './run-registry.js'
 import { withCommandLog } from '../datalad/command-log.js'
@@ -247,23 +248,19 @@ function createMainWindow() {
   mainWindow.loadURL(APP_RENDERER_URL)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
+    if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url)
-      return { action: 'deny' }
     }
 
     return { action: 'deny' }
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      event.preventDefault()
-      void shell.openExternal(url)
-      return
-    }
-
     if (url !== APP_RENDERER_URL) {
       event.preventDefault()
+      if (isAllowedExternalUrl(url)) {
+        void shell.openExternal(url)
+      }
     }
   })
 }
@@ -299,6 +296,11 @@ handle('adapter:inspectBidsCandidate', async (_event, folderPath) => {
 handle('adapter:ensureBidsMarker', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   return adapter.ensureBidsMarker(payload.projectPath, payload.metadata)
+})
+
+handle('adapter:readDatasetDescription', async (_event, projectPath) => {
+  requireAuthorizedRoot(projectPath)
+  return adapter.readDatasetDescription(projectPath)
 })
 
 handle('adapter:ensurePrismMarker', async (_event, payload = {}) => {

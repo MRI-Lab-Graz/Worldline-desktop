@@ -1,0 +1,36 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile, mkdir, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DataLadAdapter } from '../src/datalad/adapter.js'
+
+const adapter = new DataLadAdapter({ runner: { run: async () => ({ failed: true }) } })
+const folder = () => mkdtemp(join(tmpdir(), 'dlad-desc-'))
+
+test('readDatasetDescription answers null when there is no file', async () => {
+  assert.equal(await adapter.readDatasetDescription(await folder()), null)
+})
+
+test('readDatasetDescription returns only License and Authors', async () => {
+  const dir = await folder()
+  await writeFile(join(dir, 'dataset_description.json'), JSON.stringify({ Name: 'x', License: 'CC0', Authors: ['A'], Secret: 'no' }))
+  assert.deepEqual(await adapter.readDatasetDescription(dir), { License: 'CC0', Authors: ['A'] })
+})
+
+test('a file that is not valid JSON, too big, a folder or a link counts as present but empty or absent, never followed', async () => {
+  const bad = await folder()
+  await writeFile(join(bad, 'dataset_description.json'), '{nope')
+  assert.deepEqual(await adapter.readDatasetDescription(bad), {})
+  const big = await folder()
+  await writeFile(join(big, 'dataset_description.json'), ' '.repeat(2 * 1024 * 1024))
+  assert.deepEqual(await adapter.readDatasetDescription(big), {})
+  const dir = await folder()
+  await mkdir(join(dir, 'dataset_description.json'))
+  assert.equal(await adapter.readDatasetDescription(dir), null)
+  const linked = await folder()
+  const outside = join(await folder(), 'x.json')
+  await writeFile(outside, JSON.stringify({ License: 'CC0', Authors: ['A'] }))
+  await symlink(outside, join(linked, 'dataset_description.json')).catch(() => {})
+  assert.equal(await adapter.readDatasetDescription(linked), null)
+})

@@ -378,6 +378,21 @@ export class DataLadAdapter {
   // nothing else to go on for a project that never had this file to begin
   // with. Idempotent: never overwrites an existing marker (e.g. one already
   // brought in by an adopted folder).
+  // For the pre-publish list: License and Authors from dataset_description.json, and nothing else. null = no such
+  // file (a folder or a link there counts as none, never followed); {} = there, but unreadable or too big.
+  async readDatasetDescription(projectPath) {
+    const file = join(projectPath, 'dataset_description.json')
+    const info = await lstat(file).catch(() => null)
+    if (!info?.isFile()) return null
+    if (info.size > 1024 * 1024) return {}
+    try {
+      const { License, Authors } = JSON.parse(await readFile(file, 'utf8'))
+      return { License, Authors }
+    } catch {
+      return {}
+    }
+  }
+
   async ensureBidsMarker(projectPath, metadata = {}) {
     const markerPath = join(projectPath, BIDS_MARKER_FILE)
     if (await fileExists(markerPath)) {

@@ -67,6 +67,7 @@ import {
 import { withSessionAnswer, isSourceRefusal, settingState, settingAction, REFUSED_PUBLISH_MESSAGE } from './source-accepts.js'
 import { formatAge } from './relative-age.js'
 import { createLastSaveRefresher } from './last-save.js'
+import { publishChecklist } from './publish-check.js'
 import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
 import { nextTabIndex, saveTabMarker, keepTabOrientation } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
@@ -144,6 +145,8 @@ const state = {
   dataPanel: { project: null, files: [], selection: {}, unsafePaths: [], unsafeProject: null },
   rootProjectPrism: null,
   rootProjectCheck: null,
+  ownVersionCount: null, // versions this person marked; null = not known
+  projectDescription: null, // License and Authors from dataset_description.json; null = no such file
   rootProjectCheckedSignature: null,
   createProjectBidsCandidate: null
 }
@@ -297,6 +300,8 @@ const elements = {
   syncRemoteLine: document.getElementById('sync-remote-line'),
   syncStatusLine: document.getElementById('sync-status-line'),
   syncCheckNow: document.getElementById('sync-check-now'),
+  publishChecklist: document.getElementById('publish-checklist'),
+  syncVersionOutput: document.getElementById('sync-version-output'),
   syncUpdateHelp: document.getElementById('sync-update-help'),
   syncUpdateCount: document.getElementById('sync-update-count'),
   syncPublishHelp: document.getElementById('sync-publish-help'),
@@ -2536,14 +2541,21 @@ elements.timeMachineBranchFromHereButton.addEventListener('click', async () => {
 
 elements.timeMachineMarkVersionButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
-  const commitHash = state.timeMachineSelectedHash
-  const tagName = elements.timeMachineVersionName.value.trim()
-  if (!projectPath || !commitHash) {
+  if (!projectPath) {
     return
   }
+  const out = elements.syncVersionOutput
+  const tagName = elements.timeMachineVersionName.value.trim()
   if (!tagName) {
-    elements.timeMachineActionOutput.textContent = 'Enter a version name first.'
-    elements.timeMachineActionOutput.hidden = false
+    out.textContent = 'Enter a version name first.'
+    out.hidden = false
+    return
+  }
+  // The save picked in History, else the latest one.
+  const commitHash = state.timeMachineSelectedHash ?? (await api.getLastCommit(projectPath).catch(() => null))?.commitHash
+  if (!commitHash) {
+    out.textContent = 'There is no save to mark yet. Save your work first.'
+    out.hidden = false
     return
   }
 
@@ -2553,15 +2565,14 @@ elements.timeMachineMarkVersionButton.addEventListener('click', async () => {
     elements.timeMachineMarkVersionButton
   )
   if (result?.ok) {
-    elements.timeMachineActionOutput.innerHTML =
-      `<p>Marked save <code>${escapeHtml(commitHash)}</code> as version <strong>${escapeHtml(tagName)}</strong>. ` +
-      'Send my saves to share it.</p>'
+    out.textContent = `Marked save ${commitHash} as version ${tagName}. Send my saves to share it.`
     elements.timeMachineVersionName.value = ''
     await refreshTimeMachineHistory(projectPath)
+    void refreshPublishFacts(projectPath)
   } else if (result) {
-    elements.timeMachineActionOutput.textContent = result.userError?.message ?? 'The version could not be created.'
+    out.textContent = result.userError?.message ?? 'The version could not be created.'
   }
-  elements.timeMachineActionOutput.hidden = false
+  out.hidden = false
 })
 
 elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
@@ -5102,6 +5113,7 @@ const PRISM_BADGE_TITLE = 'PRISM project (a BIDS dataset with a PRISM project.js
 
 function renderValidity() {
   const check = state.rootProjectCheck
+  renderPublishChecklist()
   for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, 'PRISM']]) {
     const out = describeValidity({ label, check })
     badge.textContent = out.text
@@ -5262,6 +5274,7 @@ async function refreshProjectHealth(projectPath, { fresh = false } = {}) {
 
       state.projectHealthSnapshot = health
       renderProjectHealth()
+      void refreshPublishFacts(projectPath)
       // The rows show Free up space only with a remote: redraw them if that answer arrived late or changed.
       if (state.fileRowsHaveRemote !== undefined && state.fileRowsHaveRemote !== Boolean(health.hasUpstream)) {
         void refreshFileBrowser(projectPath)
@@ -5285,6 +5298,41 @@ async function refreshProjectHealth(projectPath, { fresh = false } = {}) {
   const entry = { path: projectPath, promise }
   state.pendingHealthFetch = entry
   return promise
+}
+
+// Before you publish. Display only: it never enables or blocks anything.
+function renderPublishChecklist() {
+  const tree = state.workingTreeSnapshot
+  const health = state.projectHealthSnapshot
+  const items = publishChecklist({
+    unsaved: tree ? (tree.totalChanged ?? tree.files?.length ?? null) : null,
+    hasUpstream: Boolean(health?.hasUpstream),
+    ahead: health?.ahead ?? null,
+    kind: projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }),
+    check: state.rootProjectCheck,
+    versions: state.ownVersionCount,
+    description: state.projectDescription
+  })
+  elements.publishChecklist.replaceChildren(
+    ...items.map((item) => {
+      const li = document.createElement('li')
+      li.className = item.ok ? 'publish-done' : 'publish-todo'
+      li.textContent = `${item.ok ? '✓ Done' : 'To do'}: ${item.text}`
+      return li
+    })
+  )
+}
+
+// The two answers the list needs from disk. An answer for another project is dropped.
+async function refreshPublishFacts(projectPath) {
+  const [tags, description] = await Promise.all([
+    api.listOwnTags(projectPath).catch(() => null),
+    api.readDatasetDescription(projectPath).catch(() => null)
+  ])
+  if (projectPath !== state.rootProjectPath) return
+  state.ownVersionCount = Array.isArray(tags) ? tags.length : null
+  state.projectDescription = description
+  renderPublishChecklist()
 }
 
 function renderSyncCards(health) {
@@ -5312,6 +5360,7 @@ function renderServerState(health) {
   elements.syncStatusLine.className = `sync-state sync-state-${view.tone}`
   if (!view.trusted && health?.behind === 0) elements.syncUpdateCount.textContent = 'not checked'
   elements.syncCheckNow.disabled = view.tone === 'busy'
+  renderPublishChecklist()
   // Sync was opened before the project had been read: ask now.
   if (key && !check && syncShown()) void checkServer()
 }

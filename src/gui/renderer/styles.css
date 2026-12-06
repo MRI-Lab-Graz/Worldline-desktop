@@ -2607,6 +2607,28 @@ select:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Before you publish: the tick or "To do" starts every line, so colour is never the only sign. */
+.publish-checklist {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.publish-checklist li {
+  overflow-wrap: anywhere;
+}
+
+.publish-checklist .publish-todo {
+  color: #6b4a05;
+}
+
+.publish-guide p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
 #remote-info {
   display: none;
 }

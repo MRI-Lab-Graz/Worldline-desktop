@@ -636,6 +636,25 @@
             <p id="sync-update-help" class="sr-only"></p>
             <p id="sync-publish-help" class="sr-only"></p>
           </div>
+          <label class="field">
+            <span>Mark as version</span>
+            <div class="field-row">
+              <input id="tm-version-name" type="text" placeholder="v1.0-submission" />
+              <button id="tm-mark-version" class="button button-ghost button-inline" type="button">Mark</button>
+            </div>
+          </label>
+          <p class="hint-inline">
+            Gives your latest save (or the one picked in History) a permanent name you can cite in a paper. Send my saves sends it to your remote.
+          </p>
+          <p id="sync-version-output" class="lede-small" role="status" hidden></p>
+          <h3>Before you publish</h3>
+          <ul id="publish-checklist" class="publish-checklist"></ul>
+          <h3>Where to publish</h3>
+          <div class="publish-guide">
+            <p><strong>OpenNeuro</strong>: choose it for brain imaging data in the BIDS format that you want others to reuse. <a href="https://openneuro.org/" target="_blank" rel="noopener noreferrer">Open OpenNeuro</a></p>
+            <p><strong>Zenodo</strong>: choose it when you need a permanent citation (a DOI) for data or results of any kind. <a href="https://zenodo.org/" target="_blank" rel="noopener noreferrer">Open Zenodo</a></p>
+            <p><strong>OSF</strong>: choose it to share a whole project with your team, and to make it public later if you wish. <a href="https://osf.io/" target="_blank" rel="noopener noreferrer">Open OSF</a></p>
+          </div>
           <p id="sync-actions-quiet" class="lede-small" hidden></p>
           <p id="remote-info" class="lede-small" hidden></p>
           <button id="open-remote-settings" class="button button-ghost" type="button">Remote settings…</button>
@@ -899,15 +918,8 @@
               <p class="hint-inline">
                 Creates a new branch starting at this save point. Your current work stays untouched.
               </p>
-              <label class="field">
-                <span>Mark As Version</span>
-                <div class="field-row">
-                  <input id="tm-version-name" type="text" placeholder="v1.0-submission" />
-                  <button id="tm-mark-version" class="button button-ghost button-inline" type="button">Mark</button>
-                </div>
-              </label>
               <p class="hint-inline">
-                Gives this save point a permanent name you can cite in a paper. Send my saves sends it to your remote.
+                To give a save point a permanent name you can cite in a paper, use Mark as version on the Sync tab.
               </p>
             </div>
 

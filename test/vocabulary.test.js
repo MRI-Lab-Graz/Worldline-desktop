@@ -16,7 +16,7 @@ test('no screen text still says Publish or Update for the two Sync actions', () 
   for (const fresh of ['Sent your saves; sending versions was stopped.', 'Sent your saves, but versions could not be sent. Try Send my saves again.', 'and sent your saves.', 'Updates received.', "'Send Versions'", 'Get updates and Send my saves against']) {
     assert.ok(app.includes(fresh), `app.js lacks: ${fresh}`)
   }
-  for (const fresh of ['Connect and send my saves', 'The first time, all your saves are sent.', 'after Save, Get Data, Get updates, or Send my saves runs', 'Send my saves sends it to your remote']) {
+  for (const fresh of ['Connect and send my saves', 'When you choose to send, all your saves are sent the first time.', 'after Save, Get Data, Get updates, or Send my saves runs', 'Send my saves sends it to your remote']) {
     assert.ok(html.includes(fresh), `index.html lacks: ${fresh}`)
   }
 })

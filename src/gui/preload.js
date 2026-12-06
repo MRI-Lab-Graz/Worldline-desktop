@@ -93,7 +93,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
     ipcRenderer.invoke('adapter:prepareFolderRemote', { projectPath, remoteName, folderPath }),
   prepareSubjectRemotes: (projectPath, remoteName, favorites) =>
     ipcRenderer.invoke('adapter:prepareSubjectRemotes', { projectPath, remoteName, favorites }),
-  trackRemote: (projectPath, remoteName) => ipcRenderer.invoke('adapter:trackRemote', { projectPath, remoteName }),
+  trackRemote: (projectPath, remoteName, accepts) => ipcRenderer.invoke('adapter:trackRemote', { projectPath, remoteName, accepts }),
   setSourceAccepts: (projectPath, value) => ipcRenderer.invoke('adapter:setSourceAccepts', { projectPath, value }),
   clearSourceAccepts: (projectPath) => ipcRenderer.invoke('adapter:clearSourceAccepts', projectPath),
   getWorkspaceRoot: () => ipcRenderer.invoke('app:getWorkspaceRoot'),

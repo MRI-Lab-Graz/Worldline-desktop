@@ -90,6 +90,7 @@ test('every text field rejects values that are not strings', () => {
     createBranch: { projectPath: '/p', branchName: 'b' },
     createBranchAt: { projectPath: '/p', branchName: 'b', startPoint: 'abcd' },
     disconnectRemote: { projectPath: '/p', remoteName: 'origin' },
+    fetchRemote: { projectPath: '/p', remoteName: 'origin' },
     get: { projectPath: '/p' }
   }
   for (const [commandName, request] of Object.entries(valid)) {

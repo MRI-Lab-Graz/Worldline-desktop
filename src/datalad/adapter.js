@@ -128,6 +128,7 @@ export const CURATED_COMMANDS = new Set([
   'pushTags',
   'verify',
   'addRemote',
+  'fetchRemote',
   'run'
 ])
 // What `git init --bare` creates: the only things cleaned up after a failed folder-remote setup.
@@ -166,6 +167,9 @@ function isSafeName(name) {
 // A check of the server runs by itself: it must never wait for someone to type, nor long.
 const CHECK_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never' }
 const CHECK_TIMEOUT_MS = 20_000
+// A fetch never runs the folder's hooks, never asks for a password and never cleans up on its own.
+const SAFE_FETCH_SETTINGS = ['core.hooksPath=/dev/null', 'protocol.ext.allow=never', 'gc.auto=0', 'maintenance.auto=false', 'core.askPass=', 'credential.interactive=false']
+const FETCH_TIMEOUT_MS = 10 * 60_000 // a whole remote's history, started by a click
 
 function assertSafeRemoteName(name) {
   if (!isSafeName(name)) {
@@ -1242,8 +1246,13 @@ export class DataLadAdapter {
   }
 
   // After the first `push --to`, make that remote the branch's upstream so Update/Publish use it.
-  async trackRemote(projectPath, remoteName) {
+  // accepts: what to remember about sending there. 'yes' for a remote the person made and just sent to; 'no' for one
+  // that was only fetched (read only), which also must already have the branch: none is ever guessed.
+  async trackRemote(projectPath, remoteName, { accepts = 'yes' } = {}) {
     assertSafeRemoteName(remoteName)
+    if (accepts !== 'yes' && accepts !== 'no') {
+      throw new Error('The answer must be yes or no.')
+    }
     const current = this.#firstLine((await this.runner.run('git', ['-C', projectPath, 'branch', '--show-current'])).stdout)
     if (!current) {
       throw new Error('Not on a branch: switch to a branch first.')
@@ -1251,6 +1260,9 @@ export class DataLadAdapter {
     // Windows datasets sit on "adjusted/<branch>(unlocked)"; datalad pushes <branch> itself.
     const branch = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
     const upstream = `${remoteName}/${branch}`
+    if (accepts === 'no' && (await this.runner.run('git', ['-C', projectPath, 'rev-parse', '--verify', '-q', `refs/remotes/${upstream}`])).failed) {
+      throw new Error(`${remoteName} has no branch called ${branch}.`)
+    }
     // The checked-out branch drives the app's status (@{u}); on an adjusted branch DataLad looks up the push
     // target on the base branch, so that one needs it too (otherwise a plain Publish finds no target).
     const targets = branch === current ? [[]] : [[], [branch]]
@@ -1260,8 +1272,12 @@ export class DataLadAdapter {
         throw new Error(`Could not connect the branch to ${upstream}: ${(result.stderr || result.stdout).trim()}`)
       }
     }
-    // A remote this app added itself is one the person made: they can publish to it.
-    await this.setSourceAccepts(projectPath, 'yes').catch(() => {})
+    if (accepts === 'no') {
+      await this.setSourceAccepts(projectPath, 'no') // read only: a failure here must not leave it looking writable
+    } else {
+      // A remote this app added itself is one the person made: they can publish to it.
+      await this.setSourceAccepts(projectPath, 'yes').catch(() => {})
+    }
     return { ok: true, upstream }
   }
 
@@ -2025,9 +2041,8 @@ export class DataLadAdapter {
     const upstream = await this.upstreamOf(projectPath)
     if (!upstream) return { ok: false, reason: 'No server is connected.' }
     const { remote, branch } = upstream
-    const settings = ['core.hooksPath=/dev/null', 'protocol.ext.allow=never', 'gc.auto=0', 'maintenance.auto=false', 'core.askPass=', 'credential.interactive=false']
     const result = await this.runner.run('git', [
-      '-C', projectPath, ...settings.flatMap((setting) => ['-c', setting]),
+      '-C', projectPath, ...SAFE_FETCH_SETTINGS.flatMap((setting) => ['-c', setting]),
       'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`
     ], { signal, timeoutMs: CHECK_TIMEOUT_MS, env: CHECK_ENV })
     if (!result.failed) return { ok: true }
@@ -2511,6 +2526,16 @@ export class DataLadAdapter {
           command: 'datalad',
           args: ['siblings', 'add', '-d', projectPath, '-s', remoteName, '--url', url],
           options: { cwd: projectPath }
+        }
+      }
+      case 'fetchRemote': {
+        const { projectPath, remoteName } = request
+        assertSafeRemoteName(remoteName)
+        return {
+          command: 'git',
+          args: ['-C', projectPath, ...SAFE_FETCH_SETTINGS.flatMap((setting) => ['-c', setting]),
+            'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', remoteName, `+refs/heads/*:refs/remotes/${remoteName}/*`],
+          options: { cwd: projectPath, env: CHECK_ENV, timeoutMs: FETCH_TIMEOUT_MS }
         }
       }
       case 'disconnectRemote': {

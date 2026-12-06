@@ -1634,6 +1634,9 @@ elements.addRemoteConnect.addEventListener('click', async () => {
   // explicit "read and write" sends anything; anything else (the default) never pushes.
   const location = place ? placeAddress(place, elements.addRemoteDatasetId.value.trim()) : elements.addRemoteLocation.value.trim()
   const readOnly = Boolean(place) && elements.addRemoteAccessWrite.checked !== true
+  // A read-only remote only takes over when there is no place for saves yet. Read before anything runs; a snapshot
+  // of another project (or none yet) counts as "has one": fail closed, nothing existing is touched.
+  const keepUpstream = state.projectHealthSnapshot?.projectPath !== projectPath || state.projectHealthSnapshot.hasUpstream === true
   const remoteName = elements.addRemoteName.value.trim()
   if (!projectPath) {
     return
@@ -1659,13 +1662,28 @@ elements.addRemoteConnect.addEventListener('click', async () => {
       return
     }
     if (readOnly) {
+      if (keepUpstream) {
+        const kept = `Connected to ${remoteName} for downloading. Your existing place for saves is unchanged.`
+        setLastActionState(kept, 'success')
+        setSetupRemoteNote(kept, projectPath)
+        return
+      }
+      const fetched = await runWorkflowCommand('fetchRemote', { projectPath, remoteName }, elements.addRemoteConnect)
+      if (!fetched?.ok) {
+        await undoAddedRemote(projectPath, remoteName)
+        setSetupRemoteNote(`Could not download from ${remoteName}, so nothing was connected. Details are in the output on the Home view.`, projectPath)
+        return
+      }
       try {
-        await api.setSourceAccepts(projectPath, 'no')
+        await api.trackRemote(projectPath, remoteName, 'no')
       } catch (error) {
         await undoAddedRemote(projectPath, remoteName)
-        throw error
+        const why = String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+        setLastActionState(`${why} Nothing was connected.`, 'error')
+        setSetupRemoteNote(`${why} Nothing was connected.`, projectPath)
+        return
       }
-      const text = `Connected to ${remoteName}, only to download. Nothing was sent: your saves stay on this computer.`
+      const text = `Connected to ${remoteName}, only to download. You can now press Get updates; your saves stay on this computer.`
       setLastActionState(text, 'success')
       setSetupRemoteNote(text, projectPath)
       return
@@ -4885,6 +4903,10 @@ function actionLabel(commandName) {
 
   if (commandName === 'addRemote') {
     return 'Add a Remote'
+  }
+
+  if (commandName === 'fetchRemote') {
+    return 'Download from the Remote'
   }
 
   if (commandName === 'verify') {

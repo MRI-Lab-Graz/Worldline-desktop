@@ -326,6 +326,8 @@ handle('adapter:resolveConflict', async (_event, payload = {}) => {
 const COMMANDS_CREATING_A_NEW_PROJECT = new Set(['cloneInstall', 'createProject'])
 // Everything that writes to a remote: a local-path remote runs its own hooks, so trust is re-checked first.
 const PUSHES = new Set(['push', 'pushTags'])
+// A fetch runs with the project's own git settings and reads a local-path remote: both are judged first, like a push.
+const FETCHES = new Set(['fetchRemote'])
 
 // The one check of the server that is running; Get updates and Send stop it, so that two fetches never meet.
 let serverCheck = null
@@ -376,6 +378,12 @@ handle('adapter:runCommand', async (event, payload) => {
         await trustGate().require(payload.request.projectPath, { event })
       }
       if (PUSHES.has(payload.commandName)) {
+        for (const remote of await localRemotePaths(toolRunner, payload.request.projectPath)) {
+          await trustGate().require(remote.path, { kind: 'remote', event })
+        }
+      }
+      if (FETCHES.has(payload.commandName)) {
+        await trustGate().require(payload.request.projectPath, { event })
         for (const remote of await localRemotePaths(toolRunner, payload.request.projectPath)) {
           await trustGate().require(remote.path, { kind: 'remote', event })
         }
@@ -778,7 +786,11 @@ handle('adapter:prepareSubjectRemotes', async (event, payload = {}) => {
 
 handle('adapter:trackRemote', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
-  return adapter.trackRemote(payload.projectPath, payload.remoteName)
+  const accepts = payload.accepts ?? 'yes'
+  if (accepts !== 'yes' && accepts !== 'no') {
+    throw new Error('The answer must be yes or no.')
+  }
+  return adapter.trackRemote(payload.projectPath, payload.remoteName, { accepts })
 })
 
 // Wording only (see adapter.getSourceAccepts): the answer never gates Publish.

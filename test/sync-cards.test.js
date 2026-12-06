@@ -134,7 +134,7 @@ test('markup: the Remote subsection in Setup holds the moved controls in order; 
   assert.match(setup, /<h4[^>]*id="setup-remote-heading"[^>]*tabindex="-1"[^>]*>Remote<\/h4>/)
   assert.match(setup, /id="setup-remote-line"/)
   assert.match(setup, /<p id="setup-remote-note"[^>]*role="status"[^>]*aria-live="polite"/)
-  assert.match(setup, /Adding a remote makes it the place Get updates and Send my saves use from now on\./)
+  assert.match(setup, /A remote you add becomes the place Get updates and Send my saves use from now on\. Only download is the exception/)
   const at = (id) => setup.indexOf(`id="${id}"`)
   for (const id of ['setup-remote-line', 'add-remote', 'add-remote-mode-folder', 'add-remote-mode-url', 'add-remote-location', 'add-remote-browse', 'add-remote-name', 'add-remote-connect', 'disconnect-remote']) {
     assert.ok(at(id) > 0, `${id} in Setup`)

@@ -133,7 +133,7 @@ test('the Setup help says the Send my saves button and the Home view', () => {
 
 const connectHandler = () => handlerOf("elements.addRemoteConnect.addEventListener('click'")
 
-test('connecting with access read adds the remote, sets sourceAccepts to no and never calls the send', () => {
+test('connecting with access read adds the remote, fetches it, tracks it as read-only and never calls the send', () => {
   const body = connectHandler()
   const readOnly = body.search(/const readOnly = Boolean\(place\) && elements\.addRemoteAccessWrite\.checked !== true/)
   const added = body.indexOf("runWorkflowCommand('addRemote'")
@@ -141,10 +141,30 @@ test('connecting with access read adds the remote, sets sourceAccepts to no and 
   const push = body.indexOf('const pushed = ')
   assert.ok(readOnly !== -1 && added > readOnly && branch > added && push > branch)
   const readPath = body.slice(branch, push)
-  assert.match(readPath, /api\.setSourceAccepts\(projectPath, 'no'\)/)
-  assert.match(readPath, /return\n/)
-  assert.doesNotMatch(readPath, /push/)
-  assert.match(readPath, /Nothing was sent/)
+  const fetched = readPath.indexOf("runWorkflowCommand('fetchRemote', { projectPath, remoteName }, elements.addRemoteConnect)")
+  const tracked = readPath.indexOf("api.trackRemote(projectPath, remoteName, 'no')")
+  assert.ok(fetched !== -1 && tracked > fetched)
+  assert.match(readPath, /undoAddedRemote\(projectPath, remoteName\)/)
+  assert.match(readPath, /You can now press Get updates; your saves stay on this computer\./)
+  assert.doesNotMatch(readPath, /push|setSourceAccepts/)
+})
+
+test('a read-only connect leaves an existing place for saves alone', () => {
+  const body = connectHandler()
+  // Read before anything runs; a snapshot of another project (or none yet) counts as "has one": fail closed.
+  assert.match(body, /const keepUpstream = state\.projectHealthSnapshot\?\.projectPath !== projectPath \|\| state\.projectHealthSnapshot\.hasUpstream === true/)
+  assert.ok(body.indexOf('const keepUpstream') < body.indexOf("runWorkflowCommand('addRemote'"))
+  const readPath = body.slice(body.indexOf('if (readOnly) {'), body.indexOf('const pushed = '))
+  const keep = readPath.indexOf('if (keepUpstream) {')
+  assert.ok(keep !== -1 && keep < readPath.indexOf("runWorkflowCommand('fetchRemote'"))
+  const keepBlock = readPath.slice(keep, readPath.indexOf('return', keep))
+  assert.match(keepBlock, /Connected to \$\{remoteName\} for downloading\. Your existing place for saves is unchanged\./)
+  assert.doesNotMatch(keepBlock, /trackRemote|setSourceAccepts|fetchRemote/)
+})
+
+test('the Add a Remote text is true for both the read-only and the sending path', () => {
+  assert.doesNotMatch(html, /The first time, all your saves are sent\./)
+  assert.doesNotMatch(html, /Adding a remote makes it the place Get updates and Send my saves use from now on\./)
 })
 
 test('access write keeps today\'s "Connect and send my saves" path', () => {

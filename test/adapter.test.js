@@ -2981,3 +2981,46 @@ test('getDeletionRisk: a nested dataset that cannot be checked makes the answer 
   assert.equal(risk.unsavedChanges, null)
   assert.equal(risk.onlyHereCount, null)
 })
+
+test('fetchRemote fetches every branch of that one remote, with no hooks, prompts, tags or submodules', async () => {
+  const runner = new FakeRunner()
+  const fetchArgs = ['-C', '/p', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.ext.allow=never', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.askPass=', '-c', 'credential.interactive=false',
+    'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', 'openneuro', '+refs/heads/*:refs/remotes/openneuro/*']
+  runner.set('git', fetchArgs, {})
+  const result = await new DataLadAdapter({ runner }).runCommand('fetchRemote', { projectPath: '/p', remoteName: 'openneuro' })
+  assert.equal(result.ok, true)
+  const call = runner.calls.find((c) => c.args.includes('fetch'))
+  assert.deepEqual(call.args, fetchArgs)
+  assert.deepEqual(call.options.env, { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never' })
+  assert.ok(call.options.timeoutMs > 20_000)
+})
+
+test('fetchRemote refuses an unsafe remote name before anything runs', async () => {
+  const runner = new FakeRunner()
+  await assert.rejects(new DataLadAdapter({ runner }).runCommand('fetchRemote', { projectPath: '/p', remoteName: '-x' }), /remote ?name|cannot start with -/i)
+  assert.equal(runner.calls.filter((c) => c.args.includes('fetch')).length, 0)
+})
+
+test('trackRemote with accepts no remembers "no", after checking the remote has the branch', async () => {
+  const runner = sourceRunner('/p')
+  runner.set('git', ['-C', '/p', 'branch', '--show-current'], { stdout: 'main\n' })
+  runner.set('git', ['-C', '/p', 'rev-parse', '--verify', '-q', 'refs/remotes/openneuro/main'], { stdout: 'abc\n' })
+  runner.set('git', ['-C', '/p', 'branch', '--set-upstream-to=openneuro/main'], {})
+  runner.set('git', ['-C', '/p', 'config', '--local', 'worldline.sourceAccepts', 'no'], {})
+  assert.deepEqual(await new DataLadAdapter({ runner }).trackRemote('/p', 'openneuro', { accepts: 'no' }), { ok: true, upstream: 'openneuro/main' })
+  const lines = runner.calls.map((c) => c.args.join(' '))
+  assert.ok(lines.includes('-C /p config --local worldline.sourceAccepts no'))
+  assert.ok(!lines.includes('-C /p config --local worldline.sourceAccepts yes'))
+})
+
+test('trackRemote with accepts no refuses in plain words when the remote has no such branch, and never guesses one', async () => {
+  const runner = sourceRunner('/p')
+  runner.set('git', ['-C', '/p', 'branch', '--show-current'], { stdout: 'adjusted/main(unlocked)\n' })
+  await assert.rejects(new DataLadAdapter({ runner }).trackRemote('/p', 'openneuro', { accepts: 'no' }), /^Error: openneuro has no branch called main\.$/)
+  assert.ok(!runner.calls.some((c) => c.args.some((a) => String(a).startsWith('--set-upstream-to'))))
+  assert.ok(!runner.calls.some((c) => c.args.includes('worldline.sourceAccepts')))
+})
+
+test('trackRemote accepts only yes or no', async () => {
+  await assert.rejects(new DataLadAdapter({ runner: new FakeRunner() }).trackRemote('/p', 'backup', { accepts: 'maybe' }), /yes or no/)
+})

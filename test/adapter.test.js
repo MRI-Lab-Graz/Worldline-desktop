@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, access } from 'n
 import { tmpdir } from 'node:os'
 import { join, basename, parse } from 'node:path'
 import { DataLadAdapter as RealAdapter } from '../src/datalad/adapter.js'
+import { skipUnlessSymlinks } from './helpers-symlink.js'
 
 // These tests pin each command's own git and datalad calls with a fake runner. The analysis gate in front of them
 // is tested with real git in analysis-guard-real-git.test.js.
@@ -1911,7 +1912,7 @@ test('gitignore handlers reject a dataset path that escapes the project', async 
   await assert.rejects(adapter.readGitignore(root, '/etc'), /Invalid dataset path/)
 })
 
-test('gitignore handlers refuse a .gitignore that is a symlink', async () => {
+test('gitignore handlers refuse a .gitignore that is a symlink', { skip: skipUnlessSymlinks }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'dlad-gi-link-'))
   const target = join(root, 'victim')
   await writeFile(target, 'keep\n')
@@ -1923,7 +1924,7 @@ test('gitignore handlers refuse a .gitignore that is a symlink', async () => {
   assert.equal(await readFile(target, 'utf8'), 'keep\n')
 })
 
-test('gitignore handlers refuse a dataset folder that is a symlink leaving the project', async () => {
+test('gitignore handlers refuse a dataset folder that is a symlink leaving the project', { skip: skipUnlessSymlinks }, async () => {
   const base = await mkdtemp(join(tmpdir(), 'dlad-gi-dir-'))
   const root = join(base, 'project')
   const outside = join(base, 'outside')
@@ -2553,7 +2554,7 @@ test('getFileDiff cuts a large untracked text file and flags it', async () => {
   assert.equal(result.totalLines, 801)
 })
 
-test('getFileDiff never follows a symlink out of the project for an untracked file', async () => {
+test('getFileDiff never follows a symlink out of the project for an untracked file', { skip: skipUnlessSymlinks }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'diff-untracked-'))
   const outside = await mkdtemp(join(tmpdir(), 'diff-outside-'))
   await writeFile(join(outside, 'secret.txt'), 'top secret\n')
@@ -2563,7 +2564,7 @@ test('getFileDiff never follows a symlink out of the project for an untracked fi
   assert.doesNotMatch(JSON.stringify(result), /top secret/)
 })
 
-test('getFileDiff does not read through a symlinked folder that leaves the project', async () => {
+test('getFileDiff does not read through a symlinked folder that leaves the project', { skip: skipUnlessSymlinks }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'diff-untracked-'))
   const outside = await mkdtemp(join(tmpdir(), 'diff-outside-'))
   await writeFile(join(outside, 'secret.txt'), 'top secret\n')

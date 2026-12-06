@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, symlink, realpath, chmod, stat } from 'node:
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { assertDeletableProject, deleteProjectFolder, folderSize, projectNameMatches } from '../src/gui/delete-project.js'
+import { skipUnlessSymlinks } from './helpers-symlink.js'
 
 async function fixture() {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'delproj-')))
@@ -57,7 +58,7 @@ test('a folder without a .git is not a project and is refused', async () => {
   assert.throws(() => assertDeletableProject(plain, { roots: [plain], home }), /not a project/)
 })
 
-test('a symlink to a project is refused, so the link cannot stand in for the real folder', async () => {
+test('a symlink to a project is refused, so the link cannot stand in for the real folder', { skip: skipUnlessSymlinks }, async () => {
   const { home, project } = await fixture()
   const link = join(home, 'link')
   await symlink(project, link, 'dir')
@@ -77,7 +78,7 @@ test('deleteProjectFolder removes the whole folder, read-only git-annex objects 
   assert.equal(await exists(project), false)
 })
 
-test('deleteProjectFolder never follows a symlink out of the project', async () => {
+test('deleteProjectFolder never follows a symlink out of the project', { skip: skipUnlessSymlinks }, async () => {
   const { base, home, project } = await fixture()
   const outside = join(base, 'outside')
   await mkdir(outside)
@@ -94,7 +95,7 @@ test('deleteProjectFolder checks first: a refused folder is left untouched', asy
   assert.equal(await exists(join(project, 'data.txt')), true)
 })
 
-test('folderSize counts files and bytes under the folder and does not follow links out of it', async () => {
+test('folderSize counts files and bytes under the folder and does not follow links out of it', { skip: skipUnlessSymlinks }, async () => {
   const { base, home, project } = await fixture()
   await mkdir(join(project, 'sub'))
   await writeFile(join(project, 'sub', 'b.txt'), 'hello') // data.txt is 1 byte, b.txt 5

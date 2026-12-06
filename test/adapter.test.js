@@ -1385,13 +1385,21 @@ test('detectProject flags isBids when dataset_description.json is present at the
   assert.match(project.bidsReason, /dataset_description\.json/)
 })
 
-test('detectProject: a description without BIDSVersion, or a lone project.json, is not BIDS', async () => {
+test('detectProject: a description without BIDSVersion, or a lone project.json of another program, is not BIDS', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dlad-bids-not-'))
   await writeFile(join(root, 'dataset_description.json'), '{"Name":"x"}')
-  await writeFile(join(root, 'project.json'), '{"PRISM":{"Version":"1"}}')
+  await writeFile(join(root, 'project.json'), '{"name":"web app"}')
   const runner = new FakeRunner()
   runner.set('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdout: 'true\n' })
   assert.equal((await new DataLadAdapter({ runner }).detectProject(root)).isBids, false)
+})
+
+test('detectProject: a project.json that names PRISM.Version makes a PRISM project, with or without a description', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dlad-prism-lone-'))
+  await writeFile(join(root, 'project.json'), '{"PRISM":{"Version":"1"}}')
+  const runner = new FakeRunner()
+  runner.set('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdout: 'true\n' })
+  assert.equal((await new DataLadAdapter({ runner }).detectProject(root)).isBids, true)
 })
 
 test('detectProject reports isBids false for a plain git project', async () => {

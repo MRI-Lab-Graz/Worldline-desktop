@@ -23,7 +23,7 @@ Both files are in the project root.
 | Kind | Needs |
 |---|---|
 | BIDS | `dataset_description.json` is a JSON object with a non-empty string `BIDSVersion` |
-| PRISM | BIDS as above, and `project.json` has a non-empty string `PRISM.Version`, or (older projects) an object `TaskDefinitions` or a non-empty `Metadata.SchemaVersion` |
+| PRISM | `project.json` has a non-empty string `PRISM.Version` (alone is enough), or, for older projects, BIDS as above and `project.json` has an object `TaskDefinitions` |
 | ordinary | everything else |
 
 Safety rules:
@@ -36,7 +36,9 @@ Safety rules:
   in one line why it is not checked.
 - The PRISM badge shows `PRISM.Version` when present (as text, length-limited).
 - The save that first makes a project PRISM stays exempt from the check, saves everything, and is refused while git
-  ignores `project.json`.
+  ignores `project.json` or `dataset_description.json`.
+- Changed on 2026-12-06 at the user's request: `PRISM.Version` alone makes a PRISM project, and the
+  `Metadata.SchemaVersion` fallback is dropped.
 
 One place decides (`src/datalad/prism-gate.js`); the Save gate, badge, nesting, analyses, Choose data and project
 opening all use its answer.

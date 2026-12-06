@@ -46,11 +46,12 @@ export async function readMarker(path) {
 }
 
 const saysBids = (description) => description === null || isStudyDescription(description)
-// TaskDefinitions and Metadata.SchemaVersion: projects PRISM Studio made before it wrote PRISM.Version.
-const saysPrism = (project) => project === null ||
-  hasText(project?.PRISM?.Version) || isObject(project?.TaskDefinitions) || hasText(project?.Metadata?.SchemaVersion)
-const kindOf = (bids, prism) => (!bids ? null : prism ? 'prism' : 'bids')
-const judge = ({ description, project }) => ({ description, project, kind: kindOf(saysBids(description), saysPrism(project)) })
+// PRISM.Version alone makes a PRISM project. Older projects (no version) are told by TaskDefinitions, beside BIDS.
+const marked = (project) => hasText(project?.PRISM?.Version)
+const saysPrism = (project) => project === null || marked(project) || isObject(project?.TaskDefinitions)
+const kindOf = (bids, prism, certain = false) => (certain ? 'prism' : !bids ? null : prism ? 'prism' : 'bids')
+const judge = ({ description, project }) =>
+  ({ description, project, kind: kindOf(saysBids(description), saysPrism(project), marked(project)) })
 
 // The working files only (also for a folder that is not a project yet).
 export async function folderStudy(folder) {
@@ -90,19 +91,19 @@ async function savedStudy({ runner, projectPath }) {
 }
 
 // The one place that says what a project is: BIDS, PRISM or ordinary. A project that was saved as BIDS or PRISM stays
-// one, whatever its files say now. introducesPrism: this save is the first that makes it PRISM, and both files can
+// one, whatever its files say now. introducesPrism: this save is the first that makes it PRISM, and the files can
 // really be read (otherwise there is no exemption from the check).
 export async function studyOf({ runner, projectPath }) {
   const [here, saved] = await Promise.all([folderStudy(projectPath), savedStudy({ runner, projectPath })])
   const kind = kindOf(
     saysBids(here.description) || saysBids(saved.description),
-    saysPrism(here.project) || saysPrism(saved.project)
+    saysPrism(here.project) || saysPrism(saved.project),
+    marked(here.project) || marked(saved.project)
   )
   if (!kind) {
     return { kind, introducesPrism: false, ...(here.description === undefined ? {} : { note: NOT_CHECKED }) }
   }
-  const introducesPrism = saved.kind !== 'prism' && isStudyDescription(here.description) &&
-    here.project !== null && saysPrism(here.project)
+  const introducesPrism = saved.kind !== 'prism' && here.description !== null && here.project !== null && saysPrism(here.project)
   const version = [here.project, saved.project].map((project) => project?.PRISM?.Version).find(hasText)
   return { kind, introducesPrism, ...(kind === 'prism' && version ? { version: version.trim().slice(0, MAX_VERSION_SHOWN) } : {}) }
 }

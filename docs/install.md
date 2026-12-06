@@ -36,7 +36,7 @@ checks it against a checksum written into the script itself, and sets everything
 
 **Any research folder works.** A project that is neither BIDS nor PRISM is saved as it is: you pick the files, nothing is checked and no folder is turned into a sub-dataset. The app tells the kinds apart by what two files in the project folder say.
 
-**PRISM projects** (a BIDS project whose `project.json` names `PRISM.Version`; older PRISM projects are recognised by `TaskDefinitions` or `Metadata.SchemaVersion`) get a PRISM badge. The project card shows **✓ valid** or the number of problems, and in the Save area the **Is it valid?** box shows the result with a **Check again** button. Save only goes through when
+**PRISM projects** (a `project.json` that names `PRISM.Version`; older PRISM projects are recognised by `TaskDefinitions` beside a BIDS `dataset_description.json`) get a PRISM badge. The project card shows **✓ valid** or the number of problems, and in the Save area the **Is it valid?** box shows the result with a **Check again** button. Save only goes through when
 the PRISM validator (which includes the BIDS check) reports the whole project valid; the save that adds
 `project.json` is the exception. **BIDS projects** (a `dataset_description.json` that names a `BIDSVersion`) are checked
 the same way before every save, with the BIDS validator. A marker file the app cannot read (damaged, or not downloaded yet) counts, and a project once saved as BIDS or PRISM stays one. Both come with the one validator install, so there is no extra install. Files that are annexed but not downloaded do not count as errors. The

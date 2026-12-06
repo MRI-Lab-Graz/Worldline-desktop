@@ -36,7 +36,7 @@ const kindOf = async (files) => (await folderStudy(await folder(files))).kind
 
 const ROWS = [
   ['nothing', {}, null],
-  ['a lone project.json', { 'project.json': PRISM }, null],
+  ['a lone project.json with PRISM.Version', { 'project.json': PRISM }, 'prism'],
   ['a lone broken project.json', { 'project.json': '{' }, null],
   ['a description without BIDSVersion', { [DESCRIPTION]: '{"Name":"x"}' }, null],
   ['an empty BIDSVersion', { [DESCRIPTION]: '{"BIDSVersion":" "}' }, null],
@@ -48,7 +48,7 @@ const ROWS = [
   ['an empty PRISM.Version', { [DESCRIPTION]: BIDS, 'project.json': '{"PRISM":{"Version":""}}' }, 'bids'],
   ['PRISM by version', { [DESCRIPTION]: BIDS, 'project.json': PRISM }, 'prism'],
   ['older PRISM by TaskDefinitions', { [DESCRIPTION]: BIDS, 'project.json': '{"TaskDefinitions":{}}' }, 'prism'],
-  ['older PRISM by schema version', { [DESCRIPTION]: BIDS, 'project.json': '{"Metadata":{"SchemaVersion":"1.0"}}' }, 'prism'],
+  ['older PRISM by schema version', { [DESCRIPTION]: BIDS, 'project.json': '{"Metadata":{"SchemaVersion":"1.0"}}' }, 'bids'],
   ['TaskDefinitions that is a list', { [DESCRIPTION]: BIDS, 'project.json': '{"TaskDefinitions":[]}' }, 'bids'],
   ['a broken description', { [DESCRIPTION]: '{' }, 'bids'],
   ['a broken project.json beside BIDS', { [DESCRIPTION]: BIDS, 'project.json': '{' }, 'prism'],
@@ -117,6 +117,13 @@ test('the save that first makes a project PRISM is exempt and saves everything',
   const dir = await repo({ [DESCRIPTION]: BIDS })
   await writeFile(join(dir, 'project.json'), PRISM)
   assert.equal((await studyOf({ runner, projectPath: dir })).introducesPrism, true)
+  assert.deepEqual(await gate(dir), { allow: true, saveAll: true })
+})
+
+test('the first save of a project.json that names PRISM.Version is exempt, also without a description', async () => {
+  const dir = await repo()
+  await writeFile(join(dir, 'project.json'), PRISM)
+  assert.deepEqual(await studyOf({ runner, projectPath: dir }), { kind: 'prism', introducesPrism: true, version: '1.2.0' })
   assert.deepEqual(await gate(dir), { allow: true, saveAll: true })
 })
 

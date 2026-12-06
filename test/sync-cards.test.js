@@ -282,7 +282,8 @@ test('wiring: opening Sync and Check now ask the server; only Check now may show
   assert.match(html, /<p id="sync-status-line" class="sync-state[^"]*" role="status">/)
   assert.match(html, /<button id="sync-check-now"[^>]*>Check now<\/button>/)
   assert.match(app, /syncCheckNow\.addEventListener\('click', \(\) => void checkServer\(\{ ask: true \}\)\)/)
-  assert.match(app, /target === 'sync-data-section'[\s\S]{0,80}checkServer\(\)/)
+  // Opening the Sync tab asks the server, without the trust question (no ask).
+  assert.match(app, /^document\.getElementById\('project-nav-tile-sync'\)\.addEventListener\('click', \(\) => void checkServer\(\)\)$/m)
   assert.match(app, /state\.pendingCommands\.delete\(commandName\)[\s\S]{0,900}\['update', 'push'\]\.includes\(commandName\) && syncShown\(\)/)
   assert.match(read('../src/gui/preload.js'), /checkRemote: \(projectPath, ask\) => ipcRenderer\.invoke\('adapter:checkRemote', projectPath, ask\)/)
   const handler = main.slice(main.indexOf("handle('adapter:checkRemote'"), main.indexOf("handle('adapter:checkRemote'") + 900)

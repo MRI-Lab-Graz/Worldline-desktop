@@ -86,14 +86,17 @@
             <button id="identity-open" class="button button-ghost button-inline" type="button">Set…</button>
           </div>
           <h4 class="setup-subtitle">Connection favorites</h4>
-          <p class="lede-small">Give a place you use often a short name, such as your lab server or OpenNeuro. You then pick it by name when you create a project. This only remembers the address on this computer; set up the server connection (ssh) beforehand.</p>
+          <p class="lede-small">Give a place you use often a short name, such as your lab server or OpenNeuro. You then pick it by name when you create a project. This only remembers the address on this computer.</p>
           <ul id="favorites-list" class="favorites-list"></ul>
           <div class="field-row favorites-form">
             <input id="favorites-name" type="text" maxlength="40" placeholder="Name, e.g. Lab server" aria-label="Favorite name" autocomplete="off" />
-            <input id="favorites-address" type="text" maxlength="500" placeholder="Address, e.g. ssh://lab-server/data/projects/" aria-label="Favorite address" autocomplete="off" spellcheck="false" />
+            <input id="favorites-address" type="text" maxlength="500" placeholder="Address, e.g. \\server\share\projects  or  https://openneuro.org" aria-label="Favorite address" autocomplete="off" spellcheck="false" />
             <button id="favorites-add" class="button button-ghost button-inline" type="button">Add</button>
           </div>
           <p id="favorites-note" class="lede-small" role="status"></p>
+          <details class="advanced-ssh"><summary>Server with an SSH login (advanced)</summary>
+            <p class="lede-small">You can also save a server you log in to with a key, for example <code>ssh://lab-server/data/projects/</code>. Set up the login on this computer first (try <code>ssh your-server</code> in a terminal). Then paste the address above and press Add. When you create a project, pick the server by name, and press Browse to click through its folders.</p>
+          </details>
         </details>
 
         <details class="setup-section" id="setup-project">
@@ -350,7 +353,10 @@
                     <button id="pick-get-remote-network-path" class="button button-ghost button-inline" type="button">Browse</button>
                   </div>
                 </label>
-                <p class="hint-inline">UNC paths (\\server\share), smb:// URLs, any locally-mounted network folder, or a server you log in to with ssh (ssh://server/folder, then Browse).</p>
+                <p class="hint-inline">UNC paths (\\server\share), smb:// URLs, any locally-mounted network folder.</p>
+                <details class="advanced-ssh"><summary>Server with an SSH login (advanced)</summary>
+                  <p class="hint-inline">Type the address as <code>ssh://server/folder</code> in the box above, then press Browse to click through the server's folders. The login must already work on this computer.</p>
+                </details>
               </div>
             </div>
 

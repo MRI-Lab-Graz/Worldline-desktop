@@ -183,13 +183,14 @@ DataLad is not converted: open it under **Open Project**. Keep a backup of a stu
 ## Working with a server over SSH
 
 If your lab keeps its projects on a server you log in to with SSH, type the address in
-**Create Project → Copy a project from a server or website → Network Folder**, for example
+**Create Project → Copy a project from a server or website → Network Folder** (the hint is under
+**Server with an SSH login (advanced)**), for example
 `ssh://lab-server/data/projects/`, and press **Browse** to click through the
 folders on the server. The app uses your own SSH login; it never asks for a password, so key login
 must already work (try `ssh your-server` in a terminal first). On Windows, if your key has a
 passphrase, the "OpenSSH Authentication Agent" service must be running.
 
-To avoid typing the address every time, name it once in **Setup → You → Connection favorites**. In
+To avoid typing the address every time, name it once in **Setup → You → Connection favorites** (see **Server with an SSH login (advanced)** there). In
 Create Project it then appears as an icon above the address field (servers and folders under
 **Network Folder**, web addresses under **Remote URL**). Click it to fill in the address.
 

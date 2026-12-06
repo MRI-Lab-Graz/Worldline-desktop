@@ -40,3 +40,16 @@ test('the Add-favorite row gives the name a narrow column, the address the wide 
   assert.ok(rule, '.favorites-form rule')
   assert.match(rule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*3fr\)\s+auto/)
 })
+
+test('the start flow text does not mention ssh outside the advanced fold', () => {
+  const visible = html
+    .replace(/<details class="advanced-ssh"[\s\S]*?<\/details>/g, '')
+    .replace(/<div id="ssh-browse-overlay"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/, '')
+    .replace(/<(script|style)[\s\S]*?<\/\1>/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\s(id|class|for|aria-labelledby|aria-controls)="[^"]*"/g, '')
+  assert.doesNotMatch(visible, /\bssh\b/i)
+  assert.match(html, /<details class="advanced-ssh"><summary>Server with an SSH login \(advanced\)<\/summary>/)
+  assert.equal((html.match(/<details class="advanced-ssh"/g) || []).length, 2)
+  assert.doesNotMatch(html, /<details class="advanced-ssh" open/)
+})

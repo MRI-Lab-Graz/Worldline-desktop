@@ -469,6 +469,10 @@
             <button type="button" class="onboarding-tile" id="project-nav-tile-save" data-nav-target="project-home" role="tab" aria-selected="true" aria-controls="project-home">
               <span class="onboarding-tile-icon" aria-hidden="true">💾</span>
               <span class="onboarding-tile-label">Save</span>
+              <span class="tab-marker" id="save-tab-marker" hidden>
+                <span class="tab-marker-dot" aria-hidden="true"></span>
+                <span class="sr-only" id="save-tab-marker-text"></span>
+              </span>
             </button>
             <button type="button" class="onboarding-tile" data-nav-target="files-panel" role="tab" aria-selected="false" aria-controls="files-panel">
               <span class="onboarding-tile-icon" aria-hidden="true">🗂️</span>
@@ -709,43 +713,43 @@
 
           <details id="parallel-work" class="branch-details">
             <summary>Advanced: work in parallel</summary>
-          <section class="branch-box" aria-labelledby="branch-management-title">
-            <div class="section-head branch-head">
-              <h3 id="branch-management-title">Branch</h3>
-              <button id="refresh-branches" class="button button-ghost button-inline" type="button">Refresh</button>
-            </div>
-
-            <label class="field">
-              <span>Switch To Branch</span>
-              <div class="field-row">
-                <select id="branch-select"></select>
-                <button id="switch-branch" class="button button-ghost button-inline" type="button">Switch</button>
+            <section class="branch-box" aria-labelledby="branch-management-title">
+              <div class="section-head branch-head">
+                <h3 id="branch-management-title">Branch</h3>
+                <button id="refresh-branches" class="button button-ghost button-inline" type="button">Refresh</button>
               </div>
-            </label>
 
-            <label class="field">
-              <span>New Branch Name</span>
-              <div class="field-row">
-                <input id="new-branch-name" type="text" placeholder="feature/my-analysis" />
-                <button id="create-branch" class="button button-ghost button-inline" type="button">Create</button>
-              </div>
-            </label>
+              <label class="field">
+                <span>Switch To Branch</span>
+                <div class="field-row">
+                  <select id="branch-select"></select>
+                  <button id="switch-branch" class="button button-ghost button-inline" type="button">Switch</button>
+                </div>
+              </label>
 
-            <label class="field">
-              <span>Merge Into Current Branch</span>
-              <div class="field-row">
-                <select id="merge-branch-select"></select>
-                <button id="merge-branch" class="button button-ghost button-inline" type="button">Merge</button>
-              </div>
-            </label>
+              <label class="field">
+                <span>New Branch Name</span>
+                <div class="field-row">
+                  <input id="new-branch-name" type="text" placeholder="feature/my-analysis" />
+                  <button id="create-branch" class="button button-ghost button-inline" type="button">Create</button>
+                </div>
+              </label>
 
-            <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
-          </section>
+              <label class="field">
+                <span>Merge Into Current Branch</span>
+                <div class="field-row">
+                  <select id="merge-branch-select"></select>
+                  <button id="merge-branch" class="button button-ghost button-inline" type="button">Merge</button>
+                </div>
+              </label>
 
-            <section class="status-box" aria-label="Branches">
-            <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
-            <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
+              <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
             </section>
+
+              <section class="status-box" aria-label="Branches">
+              <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
+              <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
+              </section>
           </details>
 
           <section class="status-box" aria-labelledby="ignore-rules-title">

@@ -26,7 +26,7 @@ test('the validity step has its text, the list of problems and a Check again but
   assert.match(html, /id="save-validity-recheck"[^>]*type="button"/)
 })
 
-test('Recent saves are gone from the Save area and from the page code; History stays in Tools', () => {
+test('Recent saves are gone from the Save area and from the page code; History stays its own tab', () => {
   assert.doesNotMatch(html, /recent-commits|history-full-link|Recent saves/)
   assert.doesNotMatch(app, /recentCommitsOutput|renderRecentCommitList|refreshRecentCommits|historyFullLink/)
   assert.match(html, /id="time-machine-zone"/)

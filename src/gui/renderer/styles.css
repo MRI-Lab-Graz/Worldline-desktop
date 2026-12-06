@@ -1118,13 +1118,6 @@ h2 {
   gap: 8px;
 }
 
-.history-hash {
-  font-family: var(--mono);
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: oklch(from #846228 l var(--view-c, c) var(--view-h, h));
-}
-
 .history-age {
   font-family: var(--mono);
   font-size: 0.72rem;
@@ -2204,12 +2197,30 @@ select:disabled {
 }
 
 .tools-nav .onboarding-tile {
+  position: relative;
   grid-auto-flow: column;
   justify-content: start;
   justify-items: start;
   align-items: center;
   padding: 10px 14px;
   border-radius: 12px;
+}
+
+/* A dot, out of the layout: it cannot widen the tab or the page. The words for it are in the .sr-only text. */
+.tab-marker {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+}
+
+.tab-marker-dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pink);
+  border: 2px solid #fff;
+  box-sizing: content-box;
 }
 
 .tools-nav .onboarding-tile-icon {

@@ -56,6 +56,16 @@ test('a conflicting merge stops, the researcher picks a version, Finish Merge sa
   assert.match(await app.page.evaluate(() => document.getElementById('merge-summary').textContent), /1 file to decide/)
   assert.equal(await app.page.evaluate(() => document.getElementById('merge-finish').disabled), true)
 
+  // Another tab shown: the Save tab still tells that a merge is open, in words a screen reader gets, without widening the page.
+  await app.page.click('[data-nav-target="files-panel"]')
+  const marker = await app.page.evaluate(() => {
+    const tab = document.getElementById('project-nav-tile-save')
+    const dot = document.getElementById('save-tab-marker')
+    return { shown: dot.offsetParent !== null, text: document.getElementById('save-tab-marker-text').textContent, role: tab.getAttribute('role'), inTab: tab.contains(dot), wide: document.documentElement.scrollWidth > document.documentElement.clientWidth }
+  })
+  assert.deepEqual(marker, { shown: true, text: 'Merge in progress', role: 'tab', inTab: true, wide: false })
+  await app.page.click('[data-nav-target="project-home"]')
+
   await app.page.evaluate(() => document.querySelector('#merge-conflict-list button[data-side="theirs"]').click())
   await app.page.waitForFunction(() => !document.getElementById('merge-finish').disabled, null, { timeout: 60_000 })
   await app.page.evaluate(() => document.getElementById('merge-finish').click())
@@ -64,4 +74,5 @@ test('a conflicting merge stops, the researcher picks a version, Finish Merge sa
   assert.equal(await readFile(join(projectPath, 'my notes.txt'), 'utf8'), 'feature\n')
   assert.match(git('log', '-1', '--format=%s'), /^Merge branch 'feature'/)
   await app.page.waitForFunction(() => document.getElementById('merge-banner').hidden, null, { timeout: 60_000 })
+  assert.equal(await app.page.evaluate(() => document.getElementById('save-tab-marker').hidden), true)
 })

@@ -30,17 +30,13 @@ const fnBody = (name) => {
   return rest.slice(0, rest.indexOf('\n}\n'))
 }
 
-test('opening a different project returns to the Save tab, but re-rendering the same project keeps the tab', () => {
-  const header = fnBody('function setCurrentProjectHeader')
-  assert.match(header, /projectPath !== state\.headerProjectPath/)
-  assert.match(header, /showHome\(\)/)
-  assert.doesNotMatch(fnBody('function setProjectDependentSectionsVisible'), /showHome\(\)/)
-})
+// Opening a different project returns to the Save tab, and re-rendering the same one keeps the tab: e2e/tab-bar.e2e.mjs.
 
 test('History never shows another project, and every visit refreshes it', () => {
   assert.match(fnBody('async function loadTimeMachine'), /refreshTimeMachineHistory\(projectPath\)/)
   assert.doesNotMatch(fnBody('async function loadTimeMachine'), /length > 0/)
-  assert.match(fnBody('function showTab'), /refreshTimeMachineHistory\(readProjectPath\(\)\)/)
+  assert.match(app, /navTarget === 'time-machine-zone'\)\s*\?\.addEventListener\('click', loadTimeMachine\)/) // the History tab itself refreshes
+  assert.doesNotMatch(fnBody('function showTab'), /refreshTimeMachineHistory|checkServer/) // showTab only serves Setup
 })
 
 test('the health status line lives in the project strip and the Health card is gone', () => {
@@ -107,8 +103,10 @@ test('no dead Sync hint, and attention rows use one delegated click listener', (
   assert.doesNotMatch(fnBody('function renderAttentionRows'), /addEventListener/)
 })
 
+// Whatever the indentation: from the start of the tab list to the start of the panels.
 const tabs = () => {
-  const nav = /<div class="[^"]*tools-nav"[^>]*>([\s\S]*?)\n {10}<\/div>/.exec(html)?.[1] ?? ''
+  const start = html.search(/<div class="[^"]*tools-nav"/)
+  const nav = html.slice(start, html.indexOf('class="tools-panels"', start))
   return [...nav.matchAll(/<button[^>]*data-nav-target="([^"]+)"[^>]*>[\s\S]*?<span class="onboarding-tile-label">([^<]+)<\/span>/g)]
     .map((match) => ({ tag: match[0], target: match[1], label: match[2] }))
 }
@@ -139,9 +137,4 @@ test('below 980 px the tab column becomes a row, so it never widens the window',
   assert.match(css, /@media \(max-width: 980px\) \{\s*\.tools-layout \{\s*grid-template-columns: minmax\(0, 1fr\);/)
 })
 
-test('the tabs are wired before the start-up header render selects Save (no use before initialization)', () => {
-  const wired = app.indexOf('const selectProjectTile = wireTileGroup(')
-  const firstRender = app.indexOf("\nsetCurrentProjectHeader('', 'unknown')")
-  assert.ok(wired !== -1 && firstRender !== -1)
-  assert.ok(wired < firstRender, 'selectProjectTile must exist before showHome() can run at start-up')
-})
+// The start-up order (tabs wired before the first header render selects Save) is checked by loading the page: e2e/tab-bar.e2e.mjs.

@@ -68,7 +68,7 @@ import { withSessionAnswer, isSourceRefusal, settingState, settingAction, REFUSE
 import { formatAge } from './relative-age.js'
 import { createLastSaveRefresher } from './last-save.js'
 import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
-import { nextTabIndex } from './tab-keys.js'
+import { nextTabIndex, saveTabMarker, keepTabOrientation } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
 import { suggestMessage, vagueMessageNudge } from './message-suggestion.js'
 
@@ -93,6 +93,7 @@ const state = {
   viewInfo: null, // what renderView was last given
   switching: false, // another folder is being opened: nothing is claimed, committed or sent
   pendingView: null, // what a click asked for, shown until it is there
+  saveTabNeeds: { mergeInProgress: false, unsent: false }, // what waits on the Save tab; set where the banner and the rows are drawn
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -232,6 +233,8 @@ const elements = {
   lastActionDetails: document.getElementById('last-action-details'),
   projectNavTiles: Array.from(document.querySelectorAll('#project-nav-group .onboarding-tile')),
   projectNavTileSync: document.getElementById('project-nav-tile-sync'),
+  saveTabMarker: document.getElementById('save-tab-marker'),
+  saveTabMarkerText: document.getElementById('save-tab-marker-text'),
   projectHealthOutput: document.getElementById('project-health-output'),
   projectStatusLine: document.getElementById('project-status-line'),
   lastActionState: document.getElementById('last-action-state'),
@@ -436,6 +439,8 @@ elements.commandProjectPath.value = ''
 const selectOnboardingTile = wireTileGroup(elements.onboardingTiles, 'onboardingTarget')
 const selectProjectTile = wireTileGroup(elements.projectNavTiles, 'navTarget', { required: true })
 const DEFAULT_TOOL = 'project-home'
+// The tabs are a row below 980 px (the same width as the layout rule in styles.css).
+keepTabOrientation(document.querySelector('#project-nav-group [role="tablist"]'), window.matchMedia('(max-width: 980px)'))
 
 setCurrentProjectHeader('', 'unknown')
 updateSaveButtonState()
@@ -837,16 +842,18 @@ function showHome({ focus = false } = {}) {
   }
 }
 
+// The dot on the Save tab, drawn from the same renders as the merge banner and the unsent-saves row, so it shows from every tab.
+function updateSaveTabMarker() {
+  const marker = saveTabMarker(state.saveTabNeeds)
+  elements.saveTabMarker.hidden = !marker?.show
+  elements.saveTabMarkerText.textContent = marker?.label ?? ''
+  elements.saveTabMarker.title = marker?.label ?? ''
+}
+
 function showTab(target) {
   selectProjectTile(target)
   elements.projectNavTiles.find((tile) => tile.dataset.navTarget === target)?.focus()
-  if (target === 'sync-data-section') void checkServer()
-  if (target === 'time-machine-zone') {
-    // Always refresh: a save on Home since the last visit must show up in the full history.
-    refreshTimeMachineHistory(readProjectPath())
-  }
 }
-
 
 // Validation messages go to #command-output too, so a collapsed details must open when anything is written.
 new MutationObserver(() => {
@@ -4619,6 +4626,8 @@ function renderMergeBranchSelect() {
 function renderMergeBanner() {
   const model = rawDataBanner(mergeBannerModel(state.workingTreeSnapshot, state.currentBranch), state.workingTreeSnapshot, state.analysis)
   elements.mergeBanner.hidden = !model.visible
+  state.saveTabNeeds.mergeInProgress = model.visible
+  updateSaveTabMarker()
   if (!model.visible) {
     return
   }
@@ -5470,6 +5479,8 @@ function syncAttentionRowGating() {
 
 function renderAttentionRows(health) {
   const rows = computeAttentionRows(health)
+  state.saveTabNeeds.unsent = rows.some((row) => row.kind === 'publish')
+  updateSaveTabMarker()
   elements.attentionRows.hidden = rows.length === 0
   elements.attentionRows.innerHTML = rows
     .map((row) => {

@@ -2440,6 +2440,16 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
     return
   }
 
+  // Nothing to restore when the file already is the version from this save point (an unreadable answer falls through to the normal flow).
+  const current = await api.getFileDiff(projectPath, { path: filePath, against: commitHash, maxLines: 1 }).catch(() => null)
+  if (current?.kind === 'unchanged') {
+    elements.timeMachineActionOutput.innerHTML =
+      `<p><strong>${escapeHtml(filePath)}</strong> is already the same as in this save point, so nothing was restored. ` +
+      'To go back before a change, pick the save point before it.</p>'
+    elements.timeMachineActionOutput.hidden = false
+    return
+  }
+
   const confirmed = window.confirm(
     `Restore "${filePath}" to its version from this save point?\n\n` +
     'Your current version of this file will be replaced. Other files stay untouched.'
@@ -4077,7 +4087,7 @@ function renderTimeMachineDetail() {
   const restoreFilesHtml = visibleRestoreFiles.length
     ? '<div class="tm-restore-files">' +
       '<h4 class="tm-restore-files-title">Files in this save point</h4>' +
-      '<p class="hint-inline">Restore brings back the version of a file from this save point. Your other files stay untouched; use Save afterwards to keep the restored version.</p>' +
+      '<p class="hint-inline">Restore brings back a file as it was right after this save point; to undo a change, pick the save point before it. Your other files stay untouched; use Save afterwards to keep the restored version.</p>' +
       restoreTruncationNote +
       `<ul class="changed-files-list">${visibleRestoreFiles
         .map(

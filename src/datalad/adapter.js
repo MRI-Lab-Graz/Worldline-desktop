@@ -1960,7 +1960,7 @@ export class DataLadAdapter {
       this.runner.run('git', [
         '-C', projectPath,
         'log', '-1',
-        '--format=%ct%x00%H%x00%an%x00%s%x00%B',
+        '--format=%ct%x00%H%x00%P%x00%an%x00%s%x00%B',
         commitHash
       ]),
       this.runner.run('git', [
@@ -1981,7 +1981,7 @@ export class DataLadAdapter {
       )
     }
 
-    const [timestampRaw, longHash, author, subject, ...bodyParts] =
+    const [timestampRaw, longHash, parents, author, subject, ...bodyParts] =
       (metaResult.stdout ?? '').split('\u0000')
     const timestamp = Number.parseInt(timestampRaw, 10)
 
@@ -1994,6 +1994,7 @@ export class DataLadAdapter {
 
     return {
       commitHash: (longHash ?? commitHash).trim(),
+      parentHash: (parents ?? '').trim().split(' ')[0] || null, // first parent; none for the very first save
       timestamp: Number.isFinite(timestamp) ? timestamp : null,
       author: (author ?? '').trim(),
       subject: (subject ?? '').trim(),

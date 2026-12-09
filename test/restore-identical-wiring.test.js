@@ -17,5 +17,19 @@ test('Restore checks the file against the save point first and says when nothing
 
 test('the Restore hint says the file comes back as it was right after the save point', () => {
   assert.match(app, /as it was right after this save point/)
-  assert.match(app, /pick the save point before it/)
+  assert.match(app, /as it was just before this save point/)
+})
+
+test('each file offers Undo this change (the version before) and Use this version (the version after)', () => {
+  assert.match(app, /data-restore-from="before"[^`]*>Undo this change</)
+  assert.match(app, /data-restore-from="after"[^`]*>Use this version</)
+  assert.match(handler, /details\??\.parentHash|timeMachineDetails\??\.parentHash/)
+  assert.match(handler, /dataset\.restoreFrom/)
+})
+
+test('a Restore button is greyed out once it has been applied, or when there was nothing to change', () => {
+  const identical = handler.slice(handler.indexOf("kind === 'unchanged'"), handler.indexOf('window.confirm'))
+  assert.match(identical, /button\.disabled = true/)
+  const success = handler.slice(handler.indexOf('if (result?.ok)'), handler.indexOf('} else if (result)'))
+  assert.match(success, /button\.disabled = true/)
 })

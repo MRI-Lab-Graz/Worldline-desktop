@@ -2434,8 +2434,10 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
   }
 
   const projectPath = readProjectPath()
-  const commitHash = state.timeMachineSelectedHash
   const filePath = button.dataset.restorePath
+  // "Undo this change" brings back the version from just before this save point; "Use this version" the one right after it.
+  const undo = button.dataset.restoreFrom === 'before'
+  const commitHash = undo ? state.timeMachineDetails?.parentHash : state.timeMachineSelectedHash
   if (!projectPath || !commitHash || !filePath) {
     return
   }
@@ -2447,11 +2449,12 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
       `<p><strong>${escapeHtml(filePath)}</strong> is already the same as in this save point, so nothing was restored. ` +
       'To go back before a change, pick the save point before it.</p>'
     elements.timeMachineActionOutput.hidden = false
+    button.disabled = true
     return
   }
 
   const confirmed = window.confirm(
-    `Restore "${filePath}" to its version from this save point?\n\n` +
+    (undo ? `Undo this save point's change to "${filePath}"?\n\n` : `Restore "${filePath}" to its version from this save point?\n\n`) +
     'Your current version of this file will be replaced. Other files stay untouched.'
   )
   if (!confirmed) {
@@ -2469,6 +2472,7 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
       `<p>Restored <strong>${escapeHtml(filePath)}</strong> from save ` +
       `<code>${escapeHtml(commitHash)}</code>. Review the file, then use Save to keep it.</p>`
     elements.timeMachineActionOutput.hidden = false
+    button.disabled = true
   } else if (result) {
     elements.timeMachineActionOutput.textContent =
       result.userError?.message ?? 'The file could not be restored from this save point.'
@@ -4087,14 +4091,17 @@ function renderTimeMachineDetail() {
   const restoreFilesHtml = visibleRestoreFiles.length
     ? '<div class="tm-restore-files">' +
       '<h4 class="tm-restore-files-title">Files in this save point</h4>' +
-      '<p class="hint-inline">Restore brings back a file as it was right after this save point; to undo a change, pick the save point before it. Your other files stay untouched; use Save afterwards to keep the restored version.</p>' +
+      '<p class="hint-inline"><strong>Undo this change</strong> brings the file back as it was just before this save point. <strong>Use this version</strong> brings it back as it was right after this save point. Your other files stay untouched; use Save afterwards to keep the result.</p>' +
       restoreTruncationNote +
       `<ul class="changed-files-list">${visibleRestoreFiles
         .map(
           (filePath) =>
             '<li class="changed-file-item">' +
             `<span class="changed-file-path" title="${escapeHtml(filePath)}">${escapeHtml(filePath)}</span>` +
-            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-path="${escapeHtml(filePath)}">Restore</button>` +
+            (details.parentHash
+              ? `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="before" data-restore-path="${escapeHtml(filePath)}">Undo this change</button>`
+              : '') +
+            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="after" data-restore-path="${escapeHtml(filePath)}">Use this version</button>` +
             '</li>'
         )
         .join('')}</ul>` +

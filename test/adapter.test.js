@@ -1566,11 +1566,11 @@ test('getCommitDetails returns parsed metadata and stat for a valid commit', asy
   runner.set('git', [
     '-C', '/tmp/project',
     'log', '-1',
-    '--format=%ct%x00%H%x00%an%x00%s%x00%B',
+    '--format=%ct%x00%H%x00%P%x00%an%x00%s%x00%B',
     'abc1234'
   ], {
     exitCode: 0,
-    stdout: '1700000000\0abcdef1234567890\0Alice\0Add results\0Full body here\n',
+    stdout: '1700000000\0abcdef1234567890\0fedcba0987654321 1111111\0Alice\0Add results\0Full body here\n',
     stderr: '',
     failed: false
   })
@@ -1600,6 +1600,7 @@ test('getCommitDetails returns parsed metadata and stat for a valid commit', asy
 
   assert.equal(details.subject, 'Add results')
   assert.equal(details.author, 'Alice')
+  assert.equal(details.parentHash, 'fedcba0987654321', 'the first parent, for Undo this change')
   assert.equal(details.timestamp, 1_700_000_000)
   assert.ok(details.stat.includes('results.csv'))
   assert.deepEqual(details.changedFiles, ['results.csv', 'data/raw.tsv', 'my file.csv'])

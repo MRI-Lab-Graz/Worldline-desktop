@@ -7,14 +7,19 @@ const underneath = (name) => ADJUSTED_BRANCH_PATTERN.exec(name)?.[1] ?? name
 // For showing only: no characters that hide or reorder text.
 export const displayName = (name) => String(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
 
-export function branchRows(info) {
+// BIDS and PRISM call the analysis side derivatives; a flat project has no raw data folder to point at: its main
+// branch is the original.
+export const viewWords = (dataset) => dataset ? { raw: 'Raw data', analysis: 'Derivatives' } : { raw: 'Original', analysis: 'Analysis' }
+
+export function branchRows(info, { dataset = false } = {}) {
+  const words = viewWords(dataset)
   const locked = Boolean(info?.inAnalysisFolder)
   return (info?.branches ?? [])
     .filter(({ name }) => name !== 'git-annex' && !ADJUSTED_BRANCH_PATTERN.test(name))
     .map(({ name, kind }) => {
       const open = name === info.current
       const analysis = kind === 'analysis'
-      const what = kind === 'raw' ? 'Raw data' : analysis ? 'Analysis' : info.rawBranch ? 'Other branch' : 'Branch'
+      const what = kind === 'raw' ? words.raw : analysis ? words.analysis : info.rawBranch ? 'Other branch' : 'Branch'
       // The mark of a branch that is open cannot be switched: say what to do instead.
       const stays = !locked && open && kind !== 'raw'
       return {
@@ -23,7 +28,7 @@ export function branchRows(info) {
         what: open ? `${what}, open now` : what,
         switchState: locked || stays || kind === 'raw' ? 'disabled' : analysis ? 'on' : 'off',
         action: locked ? null : analysis ? 'Open' : open ? null : 'Switch',
-        ...(stays && { switchNote: `To change this, switch to ${info.rawBranch ? 'the raw data' : 'another branch'} first.` })
+        ...(stays && { switchNote: `To change this, switch to ${info.rawBranch ? (dataset ? 'the raw data' : 'the original') : 'another branch'} first.` })
       }
     })
 }
@@ -39,23 +44,26 @@ export function describeView(info, { dataset = false } = {}) {
     return { show: false, mode: null, banner: '', saveLabel: '', choices: [], chosen: null, rawGoes: null, offer: Boolean(info) }
   }
   const current = displayName(info.current ?? '')
+  const words = viewWords(dataset)
+  const rawText = dataset ? 'raw data' : 'the original'
+  const anText = dataset ? 'derivatives' : 'an analysis'
   const back = info.inAnalysisFolder ? 'folder' : info.rawBranch && info.current !== info.rawBranch ? 'switch' : null
   const view = (mode, banner, saveLabel, rawGoes, chosen = null) =>
     ({ show: true, mode, banner, saveLabel, choices: analyses, chosen, rawGoes })
   const unsure = (banner) => view('unknown', banner, 'Worldline cannot tell where this save goes: read the line at the top first.', back)
 
   if (info.failed || info.kind === 'unknown') {
-    return unsure(`Worldline cannot tell whether this is raw data or an analysis.${info.reason ? ` ${displayName(info.reason)}` : ''}`)
+    return unsure(`Worldline cannot tell whether this is ${rawText} or ${anText}.${info.reason ? ` ${displayName(info.reason)}` : ''}`)
   }
   if (info.inAnalysisFolder) {
     return info.kind === 'analysis'
-      ? view('analysis', `You are working on analysis: ${current}`, '', back, info.current)
-      : unsure(`This folder was made for an analysis, but Worldline cannot tell it is on one now${current && ` (it is on ${current})`}. Choose Raw data to leave it.`)
+      ? view('analysis', `You are working on ${dataset ? 'derivatives' : 'analysis'}: ${current}`, '', back, info.current)
+      : unsure(`This folder was made for ${anText}, but Worldline cannot tell it is on that now${current && ` (it is on ${current})`}. Choose ${words.raw} to leave it.`)
   }
   if (info.kind === 'analysis') {
-    return unsure(`This is the raw data folder, but it is on an analysis: ${current}. Worldline cannot tell what is in it. Choose Raw data to switch back.`)
+    return unsure(`This is the ${dataset ? 'raw data' : 'original'} folder, but it is on ${anText}: ${current}. Worldline cannot tell what is in it. Choose ${words.raw} to switch back.`)
   }
-  const banner = info.kind === 'other' ? `You are working on raw data (branch: ${current})` : 'You are working on raw data'
+  const banner = info.kind === 'other' ? `You are working on ${rawText} (branch: ${current})` : `You are working on ${rawText}`
   return view('raw', banner, '', back)
 }
 

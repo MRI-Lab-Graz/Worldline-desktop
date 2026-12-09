@@ -39,11 +39,11 @@ Known limitation: subject folders that are not set up on this computer yet (a pr
 
 ## Raw data and analyses
 
-Keep what was measured apart from what you computed from it. This is optional. BIDS and PRISM projects always show the **Raw data** and **Analysis** buttons at the top, next to the version. Any other project shows one line on the project card with **New analysis…**, and otherwise looks as before until it has an analysis.
+Keep what was measured apart from what you computed from it. This is optional. BIDS and PRISM projects always show the **Raw data** and **Derivatives** buttons at the top, next to the version. Any other (flat) project shows **Original** and **Analysis** instead, once it has an analysis: its main branch is the original, so Worldline does not need to know which folder holds raw data. Any other project shows one line on the project card with **New analysis…**, and otherwise looks as before until it has an analysis.
 
 - **Start an analysis** under **Tools > Branches**: type a name and press **Start analysis**. For BIDS and PRISM projects the name `derivatives` is proposed. The analysis opens in its own folder next to the project.
-- **Always know where you are.** A line at the top says "You are working on raw data" or "You are working on analysis: …", the window has a different colour for each, and the Save button area says where the save goes.
-- **Switch** with those two buttons. The colour changes as you click; Save and Send wait until the folder is open. With one analysis a click opens it; with several you choose from a list. Inside an analysis, **Analysis** also offers **New analysis…**.
+- **Always know where you are.** A line at the top says "You are working on raw data" or "You are working on derivatives: …" (flat projects: "the original" and "analysis: …"), the window has a different colour for each, and the Save button area says where the save goes.
+- **Switch** with those two buttons. The colour changes as you click; Save and Send wait until the folder is open. With one analysis a click opens it; with several you choose from a list. Inside an analysis, the second button (**Derivatives** or **Analysis**) also offers **New analysis…**.
 - **`derivatives` is never made into a nested dataset**, in any project.
 - **In an analysis the raw data is for reading.** Worldline does not save or send changes to it. Results never go into the raw data.
 - **New raw data** arrives in an analysis with **Get new raw data** (Tools > Branches). If a file changed on both sides, only the raw data's version can be kept.

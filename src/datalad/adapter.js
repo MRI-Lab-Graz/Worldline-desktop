@@ -1018,9 +1018,17 @@ export class DataLadAdapter {
     return refusal && this.#refusalResult(commandName, refusal)
   }
 
-  // Corrects what git-annex leaves behind on adjusted branches. false: it is behind and could not be corrected.
-  async #nestedVersionsRecorded(root) {
-    return !(await fileExists(join(root, '.gitmodules'))) || repairNestedVersions(this.runner, root)
+  // Corrects what git-annex leaves behind on adjusted branches, the deepest nested folder first: each one's parent
+  // reads the branch the folder has by then. false: one is behind and could not be corrected.
+  async #nestedVersionsRecorded(root, depth = 0, replaced = new Map()) {
+    if (depth > MAX_SUBDATASET_DEPTH || !(await fileExists(join(root, '.gitmodules')))) return true
+    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+      const folder = join(root, name)
+      // A symbolic link could point at another repository: only a real folder counts as installed.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      if (!(await this.#nestedVersionsRecorded(folder, depth + 1, replaced))) return false
+    }
+    return repairNestedVersions(this.runner, root, replaced)
   }
 
   #refusalResult(commandName, refusal) {

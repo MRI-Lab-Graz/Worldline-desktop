@@ -9,8 +9,10 @@ const ADJUSTED_MESSAGE = 'git-annex adjusted branch'
 
 // Writes the versions the adjusted branch has into the branch underneath. Only references and objects are written, never
 // a file of the folder. false: that branch is behind and could not be set right.
-// ponytail: only the dataset saved into; a subfolder-nested dataset inside another nested one is not looked at.
-export async function repairNestedVersions(runner, repo) {
+// One dataset at a time: the caller goes deepest first (nested inside nested). `replaced` carries, folder by folder,
+// the commits a repair replaced (its adjusted commit and the tip underneath) and what took their place, so that the
+// folder above records the new ones.
+export async function repairNestedVersions(runner, repo, replaced = new Map()) {
   const run = (args, options) => runner.run('git', ['-C', repo, ...args], options)
   const must = async (args, options) => {
     const result = await run(args, options)
@@ -45,12 +47,18 @@ export async function repairNestedVersions(runner, repo) {
     }
     const stale = []
     for (const [path, version] of await versions('HEAD')) {
-      const right = path.includes('/') && below.has(path) ? await wanted(path, version) : below.get(path)
+      // A folder the branch underneath does not have yet is git-annex's to add; one it has must hold what the folder holds now.
+      const right = below.has(path) ? await wanted(path, version) : undefined
       if (right !== below.get(path)) {
         stale.push([path, right])
       }
     }
-    if (stale.length === 0) {
+    // A nested folder repaired just before has new commits; this folder's own adjusted commit still names the old ones.
+    const renamed = [...(await versions('HEAD'))].flatMap(([path, version]) => {
+      const to = replaced.get(join(repo, path))?.get(version)
+      return to ? [[path, to]] : []
+    })
+    if (stale.length === 0 && renamed.length === 0) {
       return true
     }
     const rev = (ref) => must(['rev-parse', '--verify', '-q', ref])
@@ -64,16 +72,24 @@ export async function repairNestedVersions(runner, repo) {
     const own = { env: { GIT_INDEX_FILE: join(index, 'index') } } // the folder's index is not touched
     await must(['read-tree', tip], own)
     await must(['update-index', '-z', '--index-info'], { ...own, input: stale.map(([path, version]) => `160000 ${version}\t${path}\0`).join('') })
-    const fixed = await must(['commit-tree', await must(['write-tree'], own), '-p', tip, '-m', 'Record the new version of nested folders'])
-    const onTop = await must(['commit-tree', `${old}^{tree}`, '-p', fixed, '-m', ADJUSTED_MESSAGE])
+    const fixed = stale.length === 0 ? tip : await must(['commit-tree', await must(['write-tree'], own), '-p', tip, '-m', 'Record the new version of nested folders'])
+    await must(['read-tree', `${old}^{tree}`], own)
+    if (renamed.length > 0) {
+      await must(['update-index', '-z', '--index-info'], { ...own, input: renamed.map(([path, version]) => `160000 ${version}\t${path}\0`).join('') })
+    }
+    const onTop = await must(['commit-tree', await must(['write-tree'], own), '-p', fixed, '-m', ADJUSTED_MESSAGE])
     // All three or none, and only from what was just read.
     await must(['update-ref', '--stdin'], {
       input: [
-        `update refs/heads/${base} ${fixed} ${tip}`,
-        `update refs/basis/${adjusted} ${fixed} ${basis}`,
+        ...(stale.length === 0 ? [] : [`update refs/heads/${base} ${fixed} ${tip}`, `update refs/basis/${adjusted} ${fixed} ${basis}`]),
         `update refs/heads/${adjusted} ${onTop} ${old}`
       ].join('\n') + '\n'
     })
+    replaced.set(repo, new Map([[old, onTop], [tip, fixed]]))
+    // The folder's index names the old commits too, which would show as a staged change. Only these entries, no file.
+    if (renamed.length > 0) {
+      await must(['update-index', '-z', '--index-info'], { input: renamed.map(([path, version]) => `160000 ${version}\t${path}\0`).join('') })
+    }
     return true
   } catch {
     return false

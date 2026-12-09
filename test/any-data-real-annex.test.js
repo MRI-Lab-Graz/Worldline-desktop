@@ -34,8 +34,8 @@ const kind = async (dir) => (await studyOf({ runner, projectPath: dir })).kind
 test('a saved description without BIDSVersion stays ordinary when git-annex looks after it', { skip }, async () => {
   const { dir, adapter } = await annexed({ 'dataset_description.json': '{"Name":"interviews"}', 'project.json': '{"name":"web app"}' })
   assert.equal(await kind(dir), null)
-  // Never written through git-annex's link, which would change the stored content itself.
-  assert.equal((await adapter.ensureBidsMarker(dir)).created, process.platform === 'win32')
+  // Saved files are ordinary editable files, so the marker may be written (never through a link: that would change the stored content).
+  assert.equal((await adapter.ensureBidsMarker(dir)).created, true)
 })
 
 test('annexed BIDS and PRISM files are read, and count while their content is not here', { skip }, async () => {

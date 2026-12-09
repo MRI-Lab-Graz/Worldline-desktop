@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
+  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName, viewWords,
   rawDataBanner
 } from '../src/gui/renderer/analysis-view.js'
 import { mergeBannerModel } from '../src/gui/renderer/merge-ui.js'
@@ -15,7 +15,7 @@ const row = (rows, name) => rows.find((r) => r.name === name)
 
 test('raw data folder: the raw row cannot be marked, an analysis gets Open, any other branch Switch', () => {
   const rows = branchRows(info())
-  assert.deepEqual(row(rows, 'main'), { name: 'main', label: 'main', what: 'Raw data, open now', switchState: 'disabled', action: null })
+  assert.deepEqual(row(rows, 'main'), { name: 'main', label: 'main', what: 'Original, open now', switchState: 'disabled', action: null })
   assert.deepEqual(row(rows, 'analysis/a'), { name: 'analysis/a', label: 'analysis/a', what: 'Analysis', switchState: 'on', action: 'Open' })
   assert.deepEqual(row(rows, 'idea'), { name: 'idea', label: 'idea', what: 'Other branch', switchState: 'off', action: 'Switch' })
 })
@@ -97,7 +97,7 @@ test('a project without any analysis shows nothing new, and neither does nothing
 
 test('raw data and an analysis are named in words on the banner, with no second line by the Save button', () => {
   assert.deepEqual(describeView(info()), {
-    show: true, mode: 'raw', banner: 'You are working on raw data', saveLabel: '',
+    show: true, mode: 'raw', banner: 'You are working on the original', saveLabel: '',
     choices: ['analysis/a'], chosen: null, rawGoes: null
   })
   assert.deepEqual(describeView(folder()), {
@@ -106,7 +106,7 @@ test('raw data and an analysis are named in words on the banner, with no second 
   })
   const idea = describeView(info({ current: 'idea', kind: 'other' }))
   assert.equal(idea.mode, 'raw')
-  assert.equal(idea.banner, 'You are working on raw data (branch: idea)')
+  assert.equal(idea.banner, 'You are working on the original (branch: idea)')
   assert.equal(idea.rawGoes, 'switch') // on another branch: Raw data takes you to the raw data branch
 })
 
@@ -115,7 +115,7 @@ test('a raw data folder standing on an analysis never claims raw data, and Raw d
   assert.equal(view.mode, 'unknown')
   assert.equal(view.chosen, null)
   assert.equal(view.rawGoes, 'switch')
-  assert.match(view.banner, /^This is the raw data folder, but it is on an analysis: analysis\/a\./)
+  assert.match(view.banner, /^This is the original folder, but it is on an analysis: analysis\/a\./)
   assert.doesNotMatch(view.banner, /You are working on/)
   assert.doesNotMatch(view.saveLabel, /goes into the (raw data|analysis)/)
 })
@@ -166,7 +166,7 @@ test('"Marked." stays true when the analysis folder is already there', () => {
 test('the open branch that is not the raw data has its switch off, with the reason', () => {
   const rows = branchRows(info({ current: 'idea', kind: 'other' }))
   assert.equal(row(rows, 'idea').switchState, 'disabled')
-  assert.equal(row(rows, 'idea').switchNote, 'To change this, switch to the raw data first.')
+  assert.equal(row(rows, 'idea').switchNote, 'To change this, switch to the original first.')
   assert.equal(row(rows, 'analysis/a').switchNote, undefined)
   assert.equal(row(branchRows(info({ current: 'idea', kind: 'other', rawBranch: null })), 'idea').switchNote,
     'To change this, switch to another branch first.')
@@ -186,4 +186,23 @@ test('any other project is told about analyses without changing its look', () =>
   assert.deepEqual([view.show, view.offer], [false, true])
   assert.ok(!describeView(null).offer)
   assert.ok(!describeView(info()).offer) // has one already
+})
+
+test('BIDS and PRISM projects say raw data and derivatives; flat ones say original and analysis', () => {
+  const dataset = { dataset: true }
+  const rows = branchRows(info(), dataset)
+  assert.equal(row(rows, 'main').what, 'Raw data, open now')
+  assert.equal(row(rows, 'analysis/a').what, 'Derivatives')
+  assert.equal(describeView(info(), dataset).banner, 'You are working on raw data')
+  assert.equal(describeView(folder(), dataset).banner, 'You are working on derivatives: analysis/a')
+  assert.match(describeView(info({ current: 'analysis/a', kind: 'analysis' }), dataset).banner, /^This is the raw data folder, but it is on derivatives: analysis\/a\..*Choose Raw data /)
+  assert.match(describeView(folder({ kind: 'other', current: 'idea' }), dataset).banner, /Choose Raw data to leave it/)
+  assert.match(describeView(info({ kind: 'unknown' }), dataset).banner, /whether this is raw data or derivatives\./)
+  assert.match(describeView(info({ kind: 'unknown' })).banner, /whether this is the original or an analysis\./)
+  assert.match(describeView(folder({ kind: 'other', current: 'idea' })).banner, /Choose Original to leave it/)
+})
+
+test('the two switch buttons are named by project type', () => {
+  assert.deepEqual(viewWords(true), { raw: 'Raw data', analysis: 'Derivatives' })
+  assert.deepEqual(viewWords(false), { raw: 'Original', analysis: 'Analysis' })
 })

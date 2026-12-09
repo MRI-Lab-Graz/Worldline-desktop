@@ -33,7 +33,7 @@ import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLe
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
 import {
-  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
+  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName, viewWords,
   rawDataBanner
 } from './analysis-view.js'
 import { isHiddenInView } from './view-filter.js'
@@ -263,6 +263,8 @@ const elements = {
   viewOffer: document.getElementById('view-offer'),
   viewOfferStart: document.getElementById('view-offer-start'),
   viewRaw: document.getElementById('view-raw'),
+  viewRawLabel: document.getElementById('view-raw-label'),
+  viewAnalysisLabel: document.getElementById('view-analysis-label'),
   viewAnalysis: document.getElementById('view-analysis'),
   viewAnalysisButton: document.getElementById('view-analysis-button'),
   viewAnalysisName: document.getElementById('view-analysis-name'),
@@ -1712,7 +1714,7 @@ function reportAnalysis(headline, messages, tone) {
 
 function renderAnalysisList() {
   const info = state.analysis
-  elements.analysisList.replaceChildren(...branchRows(info).map((row) => {
+  elements.analysisList.replaceChildren(...branchRows(info, { dataset: isDatasetProject() }).map((row) => {
     const item = document.createElement('li')
     item.dataset.branch = row.name
     item.tabIndex = -1
@@ -1784,6 +1786,9 @@ function drawView() {
   const view = state.pendingView ? { ...known, show: true, offer: false, ...state.pendingView } : known
   const listChanged = state.view?.mode !== view.mode
   state.view = view
+  const words = viewWords(isDatasetProject())
+  elements.viewRawLabel.textContent = words.raw
+  elements.viewAnalysisLabel.textContent = words.analysis
   elements.filesShowRawLabel.hidden = view.mode !== 'analysis' || !view.show
   if (listChanged && state.fileListing) renderCurrentFileBrowser()
   if (view.show) {
@@ -1912,7 +1917,7 @@ elements.viewRaw.addEventListener('click', () => changeView(async () => {
     if (rawGoes === 'switch') await switchToBranch(state.analysis.rawBranch, null)
     return true
   }
-  if (rawGoes && !(await showingOpening('raw', 'the raw data', null, go))) return
+  if (rawGoes && !(await showingOpening('raw', isDatasetProject() ? 'the raw data' : 'the original', null, go))) return
   showHome()
   elements.viewRaw.focus()
 }))
@@ -1933,7 +1938,7 @@ const chooseAnalysis = (branch) => changeView(async () => {
     if (await fromRaw()) nameNewAnalysis()
     return
   }
-  await showingOpening('analysis', `the analysis: ${displayName(branch)}`, branch, async () => {
+  await showingOpening('analysis', `${isDatasetProject() ? 'derivatives' : 'the analysis'}: ${displayName(branch)}`, branch, async () => {
     if (await fromRaw()) await openAnalysisBranch(branch, null)
   })
   elements.viewAnalysisButton.focus()

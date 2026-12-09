@@ -2,13 +2,6 @@
 
 Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0.
 
-## Unreleased
-
-History is clearer, and saved files can be edited again.
-
-- **History: Undo this change and Use this version.** Each file of a save point has two buttons. **Undo this change** brings the file back as it was just before that save; **Use this version** brings it back as it was right after it. Press Save afterwards to keep the result. A button turns gray once it has been applied, and when the file is already the same you are told that nothing was restored.
-- **Saved files stay editable.** New files are added unlocked, so jamovi, Excel and other programs no longer say "permission denied" after a Save. History is unchanged: every version is still kept.
-
 ## 0.8.0
 
 Easier to find your way: choosing data, Sync, Setup and Run & record.

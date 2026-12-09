@@ -3,7 +3,7 @@
 import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, writeFile } from 'node:fs/promises'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -87,3 +87,17 @@ for (const path of ['sub-01', 'code/tools', spaced]) {
     for (const folder of [root, nested]) git(folder, 'fsck', '--no-dangling')
   })
 }
+
+// A nested folder that is not downloaded is an empty folder: git would find the parent there, so its branch is not the folder's.
+test('Save keeps the recorded version of a nested folder that is not downloaded', { skip }, async () => {
+  const { root, add } = await study()
+  const nested = await add(root, 'sub-01')
+  await writeFile(join(nested, 'a.txt'), 'a\n')
+  await save(root, 'a')
+  const before = git(root, 'rev-parse', 'main:sub-01')
+  await rename(nested, `${nested} away`)
+  await mkdir(nested)
+  await writeFile(join(root, 'notes.txt'), 'n\n')
+  await save(root, 'notes')
+  assert.equal(git(root, 'rev-parse', 'main:sub-01'), before)
+})

@@ -1,6 +1,6 @@
 // A git-annex bug, met on adjusted branches (Windows): a commit is copied down to the branch underneath, but the new
 // version of a nested dataset below a subfolder (derivatives/fs) is dropped. That branch is the one sent and cloned.
-import { mkdtemp, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
@@ -34,6 +34,10 @@ export async function repairNestedVersions(runner, repo, replaced = new Map()) {
     const below = await versions(`refs/heads/${base}`)
     // What belongs there: the branch underneath of the nested folder (the one that is sent), not git-annex's commit above it.
     const wanted = async (path, version) => {
+      // A folder that is not downloaded is empty: git would find this dataset there, whose branch is not the folder's.
+      if (!(await lstat(join(repo, path, '.git')).catch(() => null))) {
+        return version
+      }
       const nested = await runner.run('git', ['-C', join(repo, path), 'symbolic-ref', '-q', 'HEAD'])
       const base = nested.failed ? undefined : ADJUSTED_BRANCH_PATTERN.exec(nested.stdout.trim().replace(/^refs\/heads\//, ''))?.[1]
       if (!base) {

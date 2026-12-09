@@ -67,3 +67,13 @@ test('the workflow doc explains adding PRISM data to a downloaded BIDS project',
   assert.match(section, /participants\.tsv/)
   assert.match(section, /same subject IDs/i)
 })
+
+test('the docs explain Undo this change and Use this version in History, and the changelog lists the news', async () => {
+  assert.match(text.get('01-first-checkpoint.md'), /Undo this change/)
+  assert.match(text.get('01-first-checkpoint.md'), /Use this version/)
+  assert.match(await read(new URL('docs/product/researcher-workflow.md', root)), /Undo this change/)
+  const changelog = await read(new URL('CHANGELOG.md', root))
+  const unreleased = changelog.slice(changelog.indexOf('## Unreleased'), changelog.indexOf('## 0.8.0'))
+  assert.match(unreleased, /Undo this change/)
+  assert.match(unreleased, /stay editable/i)
+})

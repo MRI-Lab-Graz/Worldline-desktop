@@ -992,7 +992,7 @@ export class DataLadAdapter {
   // Checks the project and every installed nested dataset; file names come back relative to the project. A damaged
   // file in one does not stop the others.
   async #verify(root, runOptions, prefix = '', depth = 0, top = null) {
-    top ??= await realpath(root)
+    top ??= await realpath(root).catch(() => root) // a folder that is gone: git says so below
     const total = { command: 'git', args: [], exitCode: 0, stdout: '', stderr: '', failed: false, durationMs: 0 }
     const add = (next, stdout = next.stdout) => {
       total.stdout += stdout && !stdout.endsWith('\n') ? `${stdout}\n` : stdout ?? ''

@@ -11,7 +11,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
-import { BIDS_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
+import { BIDS_MARKER, PRISM_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
 import { foldersToSend } from './send-plan.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
@@ -128,6 +128,7 @@ export const CURATED_COMMANDS = new Set([
   'pushTags',
   'verify',
   'addRemote',
+  'fetchRemote',
   'run'
 ])
 // What `git init --bare` creates: the only things cleaned up after a failed folder-remote setup.
@@ -166,6 +167,9 @@ function isSafeName(name) {
 // A check of the server runs by itself: it must never wait for someone to type, nor long.
 const CHECK_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never' }
 const CHECK_TIMEOUT_MS = 20_000
+// A fetch never runs the folder's hooks, never asks for a password and never cleans up on its own.
+const SAFE_FETCH_SETTINGS = ['core.hooksPath=/dev/null', 'protocol.ext.allow=never', 'gc.auto=0', 'maintenance.auto=false', 'core.askPass=', 'credential.interactive=false']
+const FETCH_TIMEOUT_MS = 10 * 60_000 // a whole remote's history, started by a click
 
 function assertSafeRemoteName(name) {
   if (!isSafeName(name)) {
@@ -184,6 +188,9 @@ async function hasConflictMarkers(file) {
   return /^<{7}( |$)/m.test(content) && /^>{7}( |$)/m.test(content)
 }
 
+// PRISM.Version in a new project.json names the PRISM that added it: the validator the app ships
+// (build/prism-requirements.txt; a test keeps the two equal).
+const PRISM_MARKER_VERSION = '1.26.1'
 // Detection probes must answer promptly; a hung one falls back to the
 // .datalad/config marker instead of stalling project open. Kept below the e2e
 // driver's 60s openProject wait.
@@ -358,6 +365,21 @@ export class DataLadAdapter {
     return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length }
   }
 
+  // For the pre-publish list: License and Authors from dataset_description.json, and nothing else. null = no such
+  // file (a folder or a link there counts as none, never followed); { unreadable: true } = there, but unreadable or too big.
+  async readDatasetDescription(projectPath) {
+    const file = join(projectPath, 'dataset_description.json')
+    const info = await lstat(file).catch(() => null)
+    if (!info?.isFile()) return null
+    if (info.size > 1024 * 1024) return { unreadable: true }
+    try {
+      const { License, Authors } = JSON.parse((await readFile(file, 'utf8')).replace(/^\ufeff/, ''))
+      return { License, Authors }
+    } catch {
+      return { unreadable: true }
+    }
+  }
+
   // Makes a folder BIDS when the person says it is one: a new BIDS project, or the tick for a study folder. Writes
   // dataset_description.json, or adds the missing BIDSVersion to it. A file that already names a version, or cannot be
   // read, is left as it is.
@@ -372,8 +394,28 @@ export class DataLadAdapter {
     }
 
     const name = metadata.name?.trim() || basename(projectPath)
-    const content = `${JSON.stringify({ ...(fields ?? { Name: name }), BIDSVersion: '1.8.0' }, null, 2)}\n`
+    const content = `${JSON.stringify({ ...(fields ?? { Name: name, DatasetType: 'raw' }), BIDSVersion: '1.8.0' }, null, 2)}\n`
     await writeFile(markerPath, content, { encoding: 'utf8', flag: current === undefined ? 'wx' : 'w' })
+    return { created: true, markerPath }
+  }
+
+  // The least PRISM Studio's own new project.json holds (_create_project_metadata, new_marker), so a new folder is
+  // recognised and checkable as PRISM. Never overwrites ('wx'); a folder or link there is refused, never followed.
+  async ensurePrismMarker(projectPath, metadata = {}) {
+    const markerPath = join(projectPath, PRISM_MARKER)
+    const existing = await lstat(markerPath).catch(() => null)
+    if (existing) {
+      if (existing.isFile()) return { created: false, markerPath }
+      throw new Error(`${PRISM_MARKER} is a folder or a link, not a file. Nothing was written.`)
+    }
+    const project = {
+      name: metadata.name?.trim() || basename(projectPath),
+      paths: { sourcedata: 'sourcedata' },
+      governance: { funding: [], ethics_approvals: [], contacts: [], preregistration: '', data_access: '', notes: '' },
+      TaskDefinitions: {},
+      PRISM: { Version: PRISM_MARKER_VERSION }
+    }
+    await writeFile(markerPath, `${JSON.stringify(project, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
     return { created: true, markerPath }
   }
 
@@ -1244,8 +1286,13 @@ export class DataLadAdapter {
   }
 
   // After the first `push --to`, make that remote the branch's upstream so Update/Publish use it.
-  async trackRemote(projectPath, remoteName) {
+  // accepts: what to remember about sending there. 'yes' for a remote the person made and just sent to; 'no' for one
+  // that was only fetched (read only), which also must already have the branch: none is ever guessed.
+  async trackRemote(projectPath, remoteName, { accepts = 'yes' } = {}) {
     assertSafeRemoteName(remoteName)
+    if (accepts !== 'yes' && accepts !== 'no') {
+      throw new Error('The answer must be yes or no.')
+    }
     const current = this.#firstLine((await this.runner.run('git', ['-C', projectPath, 'branch', '--show-current'])).stdout)
     if (!current) {
       throw new Error('Not on a branch: switch to a branch first.')
@@ -1253,6 +1300,18 @@ export class DataLadAdapter {
     // Windows datasets sit on "adjusted/<branch>(unlocked)"; datalad pushes <branch> itself.
     const branch = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
     const upstream = `${remoteName}/${branch}`
+    if (accepts === 'no') {
+      // Read only never takes over a place for saves: go on only when git says plainly that none is set (exit 1).
+      for (const name of new Set([current, branch])) {
+        const set = await this.runner.run('git', ['-C', projectPath, 'config', '--get', `branch.${name}.merge`])
+        if (set.exitCode !== 1) {
+          throw new Error('This project already has a place for its saves, and that stays as it is.')
+        }
+      }
+    }
+    if (accepts === 'no' && (await this.runner.run('git', ['-C', projectPath, 'rev-parse', '--verify', '-q', `refs/remotes/${upstream}`])).failed) {
+      throw new Error(`${remoteName} has no branch called ${branch}.`)
+    }
     // The checked-out branch drives the app's status (@{u}); on an adjusted branch DataLad looks up the push
     // target on the base branch, so that one needs it too (otherwise a plain Publish finds no target).
     const targets = branch === current ? [[]] : [[], [branch]]
@@ -1262,8 +1321,12 @@ export class DataLadAdapter {
         throw new Error(`Could not connect the branch to ${upstream}: ${(result.stderr || result.stdout).trim()}`)
       }
     }
-    // A remote this app added itself is one the person made: they can publish to it.
-    await this.setSourceAccepts(projectPath, 'yes').catch(() => {})
+    if (accepts === 'no') {
+      await this.setSourceAccepts(projectPath, 'no') // read only: a failure here must not leave it looking writable
+    } else {
+      // A remote this app added itself is one the person made: they can publish to it.
+      await this.setSourceAccepts(projectPath, 'yes').catch(() => {})
+    }
     return { ok: true, upstream }
   }
 
@@ -2028,9 +2091,8 @@ export class DataLadAdapter {
     const upstream = await this.upstreamOf(projectPath)
     if (!upstream) return { ok: false, reason: 'No server is connected.' }
     const { remote, branch } = upstream
-    const settings = ['core.hooksPath=/dev/null', 'protocol.ext.allow=never', 'gc.auto=0', 'maintenance.auto=false', 'core.askPass=', 'credential.interactive=false']
     const result = await this.runner.run('git', [
-      '-C', projectPath, ...settings.flatMap((setting) => ['-c', setting]),
+      '-C', projectPath, ...SAFE_FETCH_SETTINGS.flatMap((setting) => ['-c', setting]),
       'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`
     ], { signal, timeoutMs: CHECK_TIMEOUT_MS, env: CHECK_ENV })
     if (!result.failed) return { ok: true }
@@ -2514,6 +2576,16 @@ export class DataLadAdapter {
           command: 'datalad',
           args: ['siblings', 'add', '-d', projectPath, '-s', remoteName, '--url', url],
           options: { cwd: projectPath }
+        }
+      }
+      case 'fetchRemote': {
+        const { projectPath, remoteName } = request
+        assertSafeRemoteName(remoteName)
+        return {
+          command: 'git',
+          args: ['-C', projectPath, ...SAFE_FETCH_SETTINGS.flatMap((setting) => ['-c', setting]),
+            'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', '--', remoteName, `+refs/heads/*:refs/remotes/${remoteName}/*`],
+          options: { cwd: projectPath, env: CHECK_ENV, timeoutMs: FETCH_TIMEOUT_MS }
         }
       }
       case 'disconnectRemote': {

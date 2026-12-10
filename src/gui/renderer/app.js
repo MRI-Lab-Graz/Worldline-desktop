@@ -17,20 +17,22 @@ import {
   runSelectedBatches, runStillCurrent, startSequence
 } from './data-actions.js'
 import { openNeuroRepoAddress } from './openneuro-url.js'
+import { placeAddress } from './known-places.js'
 import { deleteRefusedNote, describeDeletionRisk, describeFolderSize, projectNameMatches, withoutProject } from './delete-project-view.js'
 import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
-import { setupBadge, setupGroups } from './setup-badge.js'
-import { changeSignature, checkingElapsedText, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, notSentText } from './project-card.js'
+import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
+import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
-import { joinProjectPath, existingFolderProblem, describeFoundStudy, asksIfBids } from './project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
 import { summarizeFsck } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
+import { changeLabel, historyText } from './plain-words.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
 import {
   branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName, viewWords,
@@ -64,14 +66,25 @@ import {
 } from './project-health-chips.js'
 import { withSessionAnswer, isSourceRefusal, settingState, settingAction, REFUSED_PUBLISH_MESSAGE } from './source-accepts.js'
 import { formatAge } from './relative-age.js'
+import { createLastSaveRefresher } from './last-save.js'
+import { publishChecklist } from './publish-check.js'
 import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
-import { nextTabIndex } from './tab-keys.js'
+import { nextTabIndex, saveTabMarker, keepTabOrientation } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
 import { suggestMessage, vagueMessageNudge } from './message-suggestion.js'
 
 const api = window.worldlineDesktop
 
+const refreshLastCommitMeta = createLastSaveRefresher({
+  getLastCommit: (projectPath) => api.getLastCommit(projectPath),
+  show: (text, tone, tooltip) => setLastCommitMeta(text, tone, tooltip)
+})
+
+// What the environment and identity checks found so far; undefined means not known yet.
+const setupFacts = {}
+
 const state = {
+  addRemotePlace: null, // the quick choice picked in Add a Remote, or null for the ordinary form
   runFormProject: '', // the project the Run & record form was typed for
   currentBranch: null,
   detachedHead: false,
@@ -81,6 +94,7 @@ const state = {
   viewInfo: null, // what renderView was last given
   switching: false, // another folder is being opened: nothing is claimed, committed or sent
   pendingView: null, // what a click asked for, shown until it is there
+  saveTabNeeds: { mergeInProgress: false, unsent: false }, // what waits on the Save tab; set where the banner and the rows are drawn
   gitIdentity: null,
   rootProjectPath: null,
   rootProjectClassification: 'unknown',
@@ -88,7 +102,6 @@ const state = {
   fileListing: null,
   fileBrowserProject: null,
   fileOpenDirs: new Set(),
-  commitMetaRequestToken: 0,
   requestTokens: {
     datasets: 0,
     files: 0,
@@ -132,6 +145,8 @@ const state = {
   dataPanel: { project: null, files: [], selection: {}, unsafePaths: [], unsafeProject: null },
   rootProjectPrism: null,
   rootProjectCheck: null,
+  ownVersionCount: null, // versions this person marked; null = not known
+  projectDescription: null, // License and Authors from dataset_description.json; null = no such file
   rootProjectCheckedSignature: null,
   createProjectBidsCandidate: null,
   bidsChoicePath: null // the folder "This is a BIDS study" was offered for: a tick never carries over to another
@@ -157,8 +172,7 @@ const elements = {
   createSourceExistingRadio: document.getElementById('create-source-existing'),
   createProjectNameRow: document.getElementById('create-project-name-row'),
   createProjectPathLabel: document.getElementById('create-project-path-label'),
-  createProjectBids: document.getElementById('create-project-bids'),
-  createProjectBidsRow: document.getElementById('create-project-bids-row'),
+  createProjectKindRow: document.getElementById('create-project-kind-row'),
   createProjectFoundBids: document.getElementById('create-project-found-bids'),
   createProjectFoundBidsRow: document.getElementById('create-project-found-bids-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
@@ -221,13 +235,12 @@ const elements = {
   continueProjectError: document.getElementById('continue-project-error'),
   useSuggestionButton: document.getElementById('use-suggestion'),
   projectHome: document.getElementById('project-home'),
-  projectTools: document.getElementById('project-tools'),
-  openToolsButton: document.getElementById('open-tools'),
-  closeToolsButton: document.getElementById('close-tools'),
   attentionRows: document.getElementById('attention-rows'),
   lastActionDetails: document.getElementById('last-action-details'),
   projectNavTiles: Array.from(document.querySelectorAll('#project-nav-group .onboarding-tile')),
   projectNavTileSync: document.getElementById('project-nav-tile-sync'),
+  saveTabMarker: document.getElementById('save-tab-marker'),
+  saveTabMarkerText: document.getElementById('save-tab-marker-text'),
   projectHealthOutput: document.getElementById('project-health-output'),
   projectStatusLine: document.getElementById('project-status-line'),
   lastActionState: document.getElementById('last-action-state'),
@@ -252,6 +265,7 @@ const elements = {
   createBranchButton: document.getElementById('create-branch'),
   newBranchNameInput: document.getElementById('new-branch-name'),
   branchStatus: document.getElementById('branch-status'),
+  parallelWork: document.getElementById('parallel-work'),
   newAnalysisName: document.getElementById('new-analysis-name'),
   startAnalysisButton: document.getElementById('start-analysis'),
   analysisList: document.getElementById('analysis-list'),
@@ -260,8 +274,6 @@ const elements = {
   getRawDataButton: document.getElementById('get-raw-data'),
   viewBanner: document.getElementById('view-banner'),
   viewSwitch: document.getElementById('view-switch'),
-  viewOffer: document.getElementById('view-offer'),
-  viewOfferStart: document.getElementById('view-offer-start'),
   viewRaw: document.getElementById('view-raw'),
   viewRawLabel: document.getElementById('view-raw-label'),
   viewAnalysisLabel: document.getElementById('view-analysis-label'),
@@ -292,6 +304,8 @@ const elements = {
   syncRemoteLine: document.getElementById('sync-remote-line'),
   syncStatusLine: document.getElementById('sync-status-line'),
   syncCheckNow: document.getElementById('sync-check-now'),
+  publishChecklist: document.getElementById('publish-checklist'),
+  syncVersionOutput: document.getElementById('sync-version-output'),
   syncUpdateHelp: document.getElementById('sync-update-help'),
   syncUpdateCount: document.getElementById('sync-update-count'),
   syncPublishHelp: document.getElementById('sync-publish-help'),
@@ -345,6 +359,9 @@ const elements = {
   prismUpdateNow: document.getElementById('prism-update-now'),
   updateNotice: document.getElementById('update-notice'),
   prismEnvInstall: document.getElementById('prism-env-install'),
+  startNotice: document.getElementById('start-notice'),
+  startNoticeText: document.getElementById('start-notice-text'),
+  startNoticeButton: document.getElementById('start-notice-button'),
   prismEnvCancel: document.getElementById('prism-env-cancel'),
   prismEnvTechnical: document.getElementById('prism-env-technical'),
   prismEnvTechnicalText: document.getElementById('prism-env-technical-text'),
@@ -394,6 +411,12 @@ const elements = {
   remoteInfo: document.getElementById('remote-info'),
   addRemote: document.getElementById('add-remote'),
   addRemoteModeFolder: document.getElementById('add-remote-mode-folder'),
+  addRemoteModeUrl: document.getElementById('add-remote-mode-url'),
+  addRemotePlaceOpenNeuro: document.getElementById('add-remote-place-openneuro'),
+  addRemotePlaceFields: document.getElementById('add-remote-place-fields'),
+  addRemoteDatasetId: document.getElementById('add-remote-dataset-id'),
+  addRemoteDatasetMessage: document.getElementById('add-remote-dataset-message'),
+  addRemoteAccessWrite: document.getElementById('add-remote-access-write'),
   addRemoteLocation: document.getElementById('add-remote-location'),
   addRemoteBrowse: document.getElementById('add-remote-browse'),
   addRemoteName: document.getElementById('add-remote-name'),
@@ -420,6 +443,13 @@ await seedWorkspacePath()
 // Project" should be visible until the user explicitly opens, clones, or
 // picks a recent one — every other card stays hidden until then.
 elements.commandProjectPath.value = ''
+// Wired before the first header render below: it selects the Save tab.
+const selectOnboardingTile = wireTileGroup(elements.onboardingTiles, 'onboardingTarget')
+const selectProjectTile = wireTileGroup(elements.projectNavTiles, 'navTarget', { required: true })
+const DEFAULT_TOOL = 'project-home'
+// The tabs are a row below 980 px (the same width as the layout rule in styles.css).
+keepTabOrientation(document.querySelector('#project-nav-group [role="tablist"]'), window.matchMedia('(max-width: 980px)'))
+
 setCurrentProjectHeader('', 'unknown')
 updateSaveButtonState()
 api.getAppVersion().then((version) => {
@@ -665,13 +695,41 @@ elements.commandOutput.addEventListener('click', (event) => {
 
 // Red number on Setup when a basic tool is missing. Best-effort: a failed check shows nothing.
 // The titles of the folded Setup groups say how things stand.
-const setupFacts = {}
 function renderSetupGroups() {
   const groups = setupGroups(setupFacts)
   elements.setupYouState.textContent = groups.you.state
   elements.setupToolsState.textContent = groups.tools.state
+  renderStartNotice()
   return groups
 }
+
+// The calm line on the start page and under the project line. A button press is the only thing that acts.
+function renderStartNotice() {
+  const notice = startNotice({
+    toolsMissing: setupFacts.toolsMissing,
+    validatorReady: setupFacts.validatorReady,
+    projectIsBidsOrPrism: Boolean(state.rootProjectPath && (state.rootProjectIsBids || state.rootProjectPrism)),
+    identityComplete: setupFacts.identity?.complete
+  })
+  state.startNoticeAction = notice?.action ?? null
+  elements.startNotice.hidden = !notice
+  if (!notice) return
+  elements.startNoticeText.textContent = notice.text
+  const busy = notice.action === 'install-validator' && state.installingValidator
+  elements.startNoticeButton.disabled = busy
+  elements.startNoticeButton.textContent = busy ? 'Installing…' : notice.button
+}
+
+elements.startNoticeButton.addEventListener('click', () => {
+  if (state.startNoticeAction === 'open-setup-tools') {
+    elements.openSettingsButton.click()
+    elements.setupTools.open = true
+  } else if (state.startNoticeAction === 'install-validator') {
+    elements.openSettingsButton.click()
+    elements.setupTools.open = true
+    elements.prismEnvInstall.click()
+  }
+})
 
 function showSetupBadge(report) {
   const { count, label } = setupBadge(report)
@@ -690,14 +748,17 @@ async function refreshPrismEnvStatus() {
   elements.prismEnvInstall.hidden = status.ready
 }
 
-elements.prismEnvInstall.addEventListener('click', async () => {
+async function installValidator() {
+  if (state.installingValidator) return // one install at a time, whichever button was pressed
   const runId = `prism-env-${Date.now()}`
-  elements.prismEnvInstall.hidden = true
-  elements.prismEnvCancel.hidden = false
-  elements.prismEnvCancel.onclick = () => api.cancelCommand(runId)
-  elements.prismEnvStatus.textContent = 'Installing…'
   let installed = false
   try {
+    state.installingValidator = true // inside the try: whatever throws, finally frees the guard
+    renderStartNotice()
+    elements.prismEnvInstall.hidden = true
+    elements.prismEnvCancel.hidden = false
+    elements.prismEnvCancel.onclick = () => api.cancelCommand(runId)
+    elements.prismEnvStatus.textContent = 'Installing…'
     const result = await api.ensureManagedEnv(runId)
     elements.prismEnvTechnical.hidden = !result.technical
     elements.prismEnvTechnicalText.textContent = result.technical ?? ''
@@ -712,8 +773,11 @@ elements.prismEnvInstall.addEventListener('click', async () => {
   } finally {
     elements.prismEnvCancel.hidden = true
     elements.prismEnvInstall.hidden = installed
+    state.installingValidator = false
+    renderStartNotice()
   }
-})
+}
+elements.prismEnvInstall.addEventListener('click', installValidator)
 
 elements.environmentOutput.addEventListener('click', (event) => {
   const closeButton = event.target.closest('[data-close-environment-output]')
@@ -789,34 +853,27 @@ function wireTileGroup(tiles, datasetKey, { required = false } = {}) {
   return select
 }
 
-const selectOnboardingTile = wireTileGroup(elements.onboardingTiles, 'onboardingTarget')
-const selectProjectTile = wireTileGroup(elements.projectNavTiles, 'navTarget', { required: true })
-const DEFAULT_TOOL = 'files-panel'
 
+// The Save tab: merge banner, unsent saves, Save card.
 function showHome({ focus = false } = {}) {
-  elements.projectTools.hidden = true
-  elements.projectHome.hidden = false
-  elements.openToolsButton.setAttribute('aria-expanded', 'false')
+  selectProjectTile(DEFAULT_TOOL)
   if (focus) {
-    elements.openToolsButton.focus()
+    elements.projectNavTiles[0].focus()
   }
 }
 
-function showTools(target = DEFAULT_TOOL) {
-  elements.projectHome.hidden = true
-  elements.projectTools.hidden = false
-  elements.openToolsButton.setAttribute('aria-expanded', 'true')
+// The dot on the Save tab, drawn from the same renders as the merge banner and the unsent-saves row, so it shows from every tab.
+function updateSaveTabMarker() {
+  const marker = saveTabMarker(state.saveTabNeeds)
+  elements.saveTabMarker.hidden = !marker?.show
+  elements.saveTabMarkerText.textContent = marker?.label ?? ''
+  elements.saveTabMarker.title = marker?.label ?? ''
+}
+
+function showTab(target) {
   selectProjectTile(target)
   elements.projectNavTiles.find((tile) => tile.dataset.navTarget === target)?.focus()
-  if (target === 'sync-data-section') void checkServer()
-  if (target === 'time-machine-zone') {
-    // Always refresh: a save on Home since the last visit must show up in the full history.
-    refreshTimeMachineHistory(readProjectPath())
-  }
 }
-
-elements.openToolsButton.addEventListener('click', () => (elements.projectTools.hidden ? showTools() : showHome({ focus: true })))
-elements.closeToolsButton.addEventListener('click', () => showHome({ focus: true }))
 
 // Validation messages go to #command-output too, so a collapsed details must open when anything is written.
 new MutationObserver(() => {
@@ -851,7 +908,7 @@ function updateCreateProjectSourceMode() {
   const mode = createMode()
   elements.createRemoteSourcePanel.hidden = mode !== 'remote'
   elements.createProjectNameRow.hidden = mode === 'existing'
-  elements.createProjectBidsRow.hidden = mode !== 'new'
+  elements.createProjectKindRow.hidden = mode !== 'new'
   elements.createProjectPathLabel.textContent = mode === 'existing' ? 'Study folder' : 'Location'
   elements.createProjectButton.textContent = mode === 'existing' ? 'Set Up This Folder' : 'Create Project'
   elements.createProjectPath.placeholder = mode === 'existing' ? '/path/to/my-study' : '/path/to/parent-folder'
@@ -1118,11 +1175,22 @@ async function openCreated(targetPath) {
 }
 
 async function runCreateNewProject(targetPath) {
-  const bids = elements.createProjectBids.checked
-  if (!(await runCreateCommand(bids ? { targetPath, procedure: BIDS_PROCEDURE } : { targetPath }))) return
-  // Without the marker nothing could recognise the empty project as BIDS afterwards.
-  if (bids) await api.ensureBidsMarker(targetPath).catch(() => {})
+  const kind = document.querySelector('input[name="create-project-kind"]:checked')?.value ?? 'plain'
+  if (!(await runCreateCommand(kind !== 'plain' ? { targetPath, procedure: BIDS_PROCEDURE } : { targetPath }))) return
+  // Without the markers nothing could recognise the empty project as BIDS or PRISM afterwards. PRISM is BIDS too.
+  let failure = ''
+  try {
+    if (kind !== 'plain') await api.ensureBidsMarker(targetPath)
+    if (kind === 'prism') await api.ensurePrismMarker(targetPath)
+  } catch (error) {
+    failure = markerFailedNote(kind, error)
+  }
   await openCreated(targetPath)
+  if (failure) {
+    elements.createProjectOutput.hidden = false
+    elements.createProjectOutput.insertAdjacentText('beforeend', ` ${failure}`)
+    setLastActionState(failure, 'error')
+  }
 }
 
 // The study folder the person already has becomes a project where it is. Nothing of theirs is saved: they press Save.
@@ -1538,6 +1606,49 @@ elements.publishProjectButton.addEventListener('click', async () => {
   }
 })
 
+// Quick choice: the address is made from the dataset number only, and shown read-only so it cannot be changed.
+function syncAddRemotePlace() {
+  const place = state.addRemotePlace
+  const datasetId = elements.addRemoteDatasetId.value.trim()
+  const address = place ? placeAddress(place, datasetId) : null
+  elements.addRemoteLocation.readOnly = Boolean(place)
+  if (place) elements.addRemoteLocation.value = address ?? ''
+  elements.addRemoteDatasetMessage.textContent = place && datasetId && !address
+    ? 'A dataset number is "ds" and six digits, for example ds000001.'
+    : ''
+  const label = place && !elements.addRemoteAccessWrite.checked ? 'Connect' : 'Connect and send my saves'
+  // While busy the button says "Working…"; the label it gets back afterwards must fit the choice made now.
+  if (elements.addRemoteConnect.dataset.idleLabel) elements.addRemoteConnect.dataset.idleLabel = label
+  else elements.addRemoteConnect.textContent = label
+}
+
+function setAddRemotePlace(place) {
+  state.addRemotePlace = place
+  elements.addRemotePlaceOpenNeuro.setAttribute('aria-pressed', String(place === 'openneuro'))
+  elements.addRemotePlaceFields.hidden = !place
+  elements.addRemoteBrowse.hidden = Boolean(place)
+  if (place) {
+    elements.addRemoteModeFolder.checked = false
+    elements.addRemoteModeUrl.checked = false
+    elements.addRemoteName.value = place
+  } else {
+    if (!elements.addRemoteModeUrl.checked) elements.addRemoteModeFolder.checked = true
+    elements.addRemoteLocation.value = ''
+    if (elements.addRemoteName.value === 'openneuro') elements.addRemoteName.value = 'backup'
+  }
+  syncAddRemotePlace()
+}
+
+elements.addRemotePlaceOpenNeuro.addEventListener('click', () => {
+  setAddRemotePlace(state.addRemotePlace === 'openneuro' ? null : 'openneuro')
+  if (state.addRemotePlace) elements.addRemoteDatasetId.focus()
+})
+elements.addRemoteDatasetId.addEventListener('input', syncAddRemotePlace)
+for (const radio of document.querySelectorAll('input[name="add-remote-access"]')) radio.addEventListener('change', syncAddRemotePlace)
+for (const radio of [elements.addRemoteModeFolder, elements.addRemoteModeUrl]) {
+  radio.addEventListener('change', () => { if (state.addRemotePlace) setAddRemotePlace(null) })
+}
+
 elements.addRemoteBrowse.addEventListener('click', async () => {
   const picked = await api.pickDirectory({ title: 'Choose an empty folder for the copy' })
   if (picked) {
@@ -1553,16 +1664,29 @@ function setSetupRemoteNote(text, projectPath) {
 }
 
 // The remote is only useful once Send my saves worked and the branch tracks it: otherwise remove it again, so
-// the name is free for a retry (Disconnect is disabled while no upstream exists).
+// the name is free for a retry (Disconnect is disabled while no upstream exists). false when that did not work: then
+// no note may say that nothing was kept.
 async function undoAddedRemote(projectPath, remoteName) {
-  await api.runCommand('disconnectRemote', { projectPath, remoteName }, createRunId())
+  const result = await api.runCommand('disconnectRemote', { projectPath, remoteName }, createRunId()).catch(() => null)
+  return result?.ok === true
 }
 
-elements.addRemoteConnect.addEventListener('click', async () => {
+async function connectAddRemote() {
   const projectPath = readProjectPath()
-  const location = elements.addRemoteLocation.value.trim()
+  const place = state.addRemotePlace
+  // SECURITY: a quick choice rebuilds the address from the dataset number now, never from the field. Only an
+  // explicit "read and write" sends anything; anything else (the default) never pushes.
+  const location = place ? placeAddress(place, elements.addRemoteDatasetId.value.trim()) : elements.addRemoteLocation.value.trim()
+  const readOnly = Boolean(place) && elements.addRemoteAccessWrite.checked !== true
+  // A read-only remote only takes over when there is no place for saves yet. Read before anything runs; a snapshot
+  // of another project (or none yet) counts as "has one": fail closed, nothing existing is touched.
+  const keepUpstream = state.projectHealthSnapshot?.projectPath !== projectPath || state.projectHealthSnapshot.hasUpstream === true
   const remoteName = elements.addRemoteName.value.trim()
   if (!projectPath) {
+    return
+  }
+  if (place && !location) {
+    setSetupRemoteNote('Enter a dataset number such as ds000001 first.', projectPath)
     return
   }
   if (!location || !remoteName) {
@@ -1572,8 +1696,10 @@ elements.addRemoteConnect.addEventListener('click', async () => {
   }
 
   setSetupRemoteNote('', projectPath)
+  const notRemoved = `The remote ${remoteName} could not be removed again.`
+  let leftOver = 'Nothing was connected.'
   try {
-    if (elements.addRemoteModeFolder.checked) {
+    if (!place && elements.addRemoteModeFolder.checked) {
       await api.prepareFolderRemote(projectPath, remoteName, location)
     }
     const added = await runWorkflowCommand('addRemote', { projectPath, remoteName, url: location }, elements.addRemoteConnect)
@@ -1581,16 +1707,43 @@ elements.addRemoteConnect.addEventListener('click', async () => {
       setSetupRemoteNote('Could not connect to that location. Details are in the output on the Home view.', projectPath)
       return
     }
+    if (readOnly) {
+      if (keepUpstream) {
+        const kept = `Connected to ${remoteName} for downloading. Your existing place for saves is unchanged.`
+        setLastActionState(kept, 'success')
+        setSetupRemoteNote(kept, projectPath)
+        return
+      }
+      const fetched = await runWorkflowCommand('fetchRemote', { projectPath, remoteName }, elements.addRemoteConnect)
+      if (!fetched?.ok) {
+        const failed = (await undoAddedRemote(projectPath, remoteName)) ? `Could not download from ${remoteName}, so nothing was connected.` : `Could not download from ${remoteName}. ${notRemoved}`
+        setSetupRemoteNote(`${failed} Details are in the output on the Home view.`, projectPath)
+        return
+      }
+      try {
+        await api.trackRemote(projectPath, remoteName, 'no')
+      } catch (error) {
+        if (!(await undoAddedRemote(projectPath, remoteName))) leftOver = notRemoved
+        const why = String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+        setLastActionState(`${why} ${leftOver}`, 'error')
+        setSetupRemoteNote(`${why} ${leftOver}`, projectPath)
+        return
+      }
+      const text = `Connected to ${remoteName}, only to download. You can now press Get updates; your saves stay on this computer.`
+      setLastActionState(text, 'success')
+      setSetupRemoteNote(text, projectPath)
+      return
+    }
     const pushed = await runWorkflowCommand('push', { projectPath, remoteName }, elements.addRemoteConnect)
     if (!pushed?.ok) {
-      await undoAddedRemote(projectPath, remoteName)
-      setSetupRemoteNote('Sending your saves did not work, so the remote was not kept. Details are in the output on the Home view.', projectPath)
+      const failed = (await undoAddedRemote(projectPath, remoteName)) ? 'Sending your saves did not work, so the remote was not kept.' : `Sending your saves did not work. ${notRemoved}`
+      setSetupRemoteNote(`${failed} Details are in the output on the Home view.`, projectPath)
       return
     }
     try {
       await api.trackRemote(projectPath, remoteName)
     } catch (error) {
-      await undoAddedRemote(projectPath, remoteName)
+      if (!(await undoAddedRemote(projectPath, remoteName))) leftOver = notRemoved
       throw error
     }
     setLastActionState(`Connected to ${remoteName} and sent your saves.`, 'success')
@@ -1598,11 +1751,12 @@ elements.addRemoteConnect.addEventListener('click', async () => {
   } catch (error) {
     elements.commandOutput.textContent = String(error.message)
     setLastActionState('Add a Remote failed.', 'error')
-    setSetupRemoteNote('Add a Remote failed. Nothing was connected.', projectPath)
+    setSetupRemoteNote(`Add a Remote failed. ${leftOver}`, projectPath)
   } finally {
     await refreshProjectHealth(projectPath, { fresh: true })
   }
-})
+}
+elements.addRemoteConnect.addEventListener('click', connectAddRemote)
 
 elements.disconnectRemoteButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
@@ -1797,13 +1951,14 @@ function drawView() {
     delete document.body.dataset.view
     elements.viewAnalysis.open = false
   }
-  elements.viewBanner.hidden = elements.viewSwitch.hidden = !view.show
+  // Without an analysis (offer) the buttons are there too, only without a colour or a line at the top.
+  elements.viewSwitch.hidden = !(view.show || view.offer)
+  elements.viewBanner.hidden = !view.show
   elements.saveView.hidden = !view.show || !view.saveLabel // only a warning: the line at the top names the side
-  elements.viewOffer.hidden = !view.offer
   elements.viewBanner.textContent = view.banner
   elements.saveView.textContent = view.saveLabel
   // On another branch of the raw data folder a click still goes somewhere, so it is not "here".
-  elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw' && !view.rawGoes))
+  elements.viewRaw.setAttribute('aria-current', String(Boolean(view.offer) || (view.mode === 'raw' && !view.rawGoes)))
   elements.viewAnalysisButton.setAttribute('aria-current', String(view.mode === 'analysis'))
   elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : ''
   const entry = (label, data) => {
@@ -1820,6 +1975,12 @@ function drawView() {
   // ponytail: an analysis folder lists what it knows; ones started later appear after going to Raw data.
   elements.viewAnalysisList.replaceChildren(
     ...view.choices.map((branch) => entry(displayName(branch), { branch })), entry('New analysis…', { new: '' }))
+  if (view.choices.length === 0) {
+    const hint = document.createElement('li')
+    hint.className = 'hint-inline'
+    hint.textContent = 'You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.'
+    elements.viewAnalysisList.prepend(hint)
+  }
 }
 
 function setSwitching(switching) {
@@ -1827,6 +1988,12 @@ function setSwitching(switching) {
   document.body.toggleAttribute('data-opening', switching)
   drawView()
   updateSaveButtonState()
+  if (!switching && !state.pendingView) clearWaitNotice() // a click that is still opening keeps its notice
+}
+
+// A "Wait:" notice is only true while the project opens; it must not outlive that.
+function clearWaitNotice() {
+  if (elements.lastActionState.textContent.startsWith('Wait:')) setLastActionState('', 'idle')
 }
 
 // Colour and words change with the click, before the other folder is there. Nothing is saved or sent meanwhile.
@@ -1841,6 +2008,7 @@ async function showingOpening(mode, what, chosen, task) {
     state.pendingView = before
     drawView()
     updateSaveButtonState()
+    clearWaitNotice()
   }
 }
 
@@ -1849,7 +2017,7 @@ async function showingOpening(mode, what, chosen, task) {
 // drawn: what the window showed at the click; a redraw while something else was awaited must not count as seen.
 async function viewStillHolds(projectPath, drawn = state.viewInfo) {
   if (state.pendingView) {
-    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    setLastActionState('Wait: your project is still opening.', 'warning')
     return false
   }
   if (state.rootProjectClassification === 'unknown') return true // no repository: nothing to tell apart
@@ -1923,11 +2091,9 @@ elements.viewRaw.addEventListener('click', () => changeView(async () => {
 }))
 
 const nameNewAnalysis = () => {
-  showTools('project-setup-zone')
+  showTab('project-setup-zone')
   elements.newAnalysisName.focus()
 }
-elements.viewOfferStart.addEventListener('click', nameNewAnalysis)
-
 // branch undefined: a new one.
 const chooseAnalysis = (branch) => changeView(async () => {
   elements.viewAnalysisButton.focus()
@@ -1949,13 +2115,12 @@ elements.viewAnalysisList.addEventListener('click', (event) => {
   if (button) void chooseAnalysis(button.dataset.branch)
 })
 
-// One click where there is nothing to choose; the pull-down only with several, or inside an analysis.
+// One click with exactly one analysis; otherwise the pull-down (with none it says what an analysis is).
 elements.viewAnalysisButton.addEventListener('click', (event) => {
   const { mode, choices } = state.view
-  if (mode === 'analysis' || choices.length > 1) return
+  if (mode === 'analysis' || choices.length !== 1) return
   event.preventDefault()
-  if (choices.length === 0) nameNewAnalysis()
-  else void chooseAnalysis(choices[0])
+  void chooseAnalysis(choices[0])
 })
 
 elements.viewAnalysis.addEventListener('keydown', (event) => {
@@ -2121,7 +2286,7 @@ elements.getRawDataButton.addEventListener('click', async () => {
     void refreshLastCommitMeta(projectPath)
     void refreshProjectHealth(projectPath, { fresh: true })
     if (result.conflicts) {
-      showHome({ focus: true }) // the banner lives on the project page, not in Tools
+      showHome({ focus: true }) // the banner lives on the Save tab
     }
   } catch (error) {
     reportAnalysis('New raw data was not brought in.', [friendlyIpcError(error)], 'error')
@@ -2155,7 +2320,7 @@ elements.mergeBranchButton.addEventListener('click', async () => {
   if (result.conflicts) {
     setBranchStatus('Merge stopped: some files changed on both branches. Decide each one in the list above Files To Save.', 'error')
     setLastActionState('Merge stopped: decide each file in the Merge banner.', 'warning')
-    showHome({ focus: true }) // the banner lives on the project page, not in Tools
+    showHome({ focus: true }) // the banner lives on the Save tab
   } else if (/already up to date/i.test(result.stdout ?? '')) {
     setBranchStatus(`Nothing to merge: this branch already has everything from ${branchName}.`, 'idle')
   } else {
@@ -2399,14 +2564,21 @@ elements.timeMachineBranchFromHereButton.addEventListener('click', async () => {
 
 elements.timeMachineMarkVersionButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
-  const commitHash = state.timeMachineSelectedHash
-  const tagName = elements.timeMachineVersionName.value.trim()
-  if (!projectPath || !commitHash) {
+  if (!projectPath) {
     return
   }
+  const out = elements.syncVersionOutput
+  const tagName = elements.timeMachineVersionName.value.trim()
   if (!tagName) {
-    elements.timeMachineActionOutput.textContent = 'Enter a version name first.'
-    elements.timeMachineActionOutput.hidden = false
+    out.textContent = 'Enter a version name first.'
+    out.hidden = false
+    return
+  }
+  // The save picked in History, else the latest one.
+  const commitHash = state.timeMachineSelectedHash ?? (await api.getLastCommit(projectPath).catch(() => null))?.commitHash
+  if (!commitHash) {
+    out.textContent = 'There is no save to mark yet. Save your work first.'
+    out.hidden = false
     return
   }
 
@@ -2416,15 +2588,14 @@ elements.timeMachineMarkVersionButton.addEventListener('click', async () => {
     elements.timeMachineMarkVersionButton
   )
   if (result?.ok) {
-    elements.timeMachineActionOutput.innerHTML =
-      `<p>Marked save <code>${escapeHtml(commitHash)}</code> as version <strong>${escapeHtml(tagName)}</strong>. ` +
-      'Send my saves to share it.</p>'
+    out.textContent = `Marked save ${commitHash} as version ${tagName}. Send my saves to share it.`
     elements.timeMachineVersionName.value = ''
     await refreshTimeMachineHistory(projectPath)
+    void refreshPublishFacts(projectPath)
   } else if (result) {
-    elements.timeMachineActionOutput.textContent = result.userError?.message ?? 'The version could not be created.'
+    out.textContent = result.userError?.message ?? 'The version could not be created.'
   }
-  elements.timeMachineActionOutput.hidden = false
+  out.hidden = false
 })
 
 elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
@@ -2906,6 +3077,7 @@ elements.deleteProjectForm.addEventListener('submit', async (event) => {
       renderView(null)
       setProjectDependentSectionsVisible(false)
       setOnboardingExpanded(true)
+      renderStartNotice()
     }
     elements.deleteProjectNote.textContent = ''
     setLastActionState(`Deleted "${target.name}" from this computer.`, 'success')
@@ -3173,7 +3345,7 @@ async function detectProjectType(projectPath) {
 
 function readProjectPath() {
   if (state.switching) {
-    setLastActionState('Wait: the other folder is still opening.', 'warning')
+    setLastActionState('Wait: your project is still opening.', 'warning')
     return null
   }
   const path = elements.commandProjectPath.value.trim()
@@ -3295,7 +3467,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
   if (state.switching || (state.pendingView && commandName !== 'switchBranch')) {
     // These change no history and send nothing; a download started before keeps going.
     if (!['get', 'drop', 'verify', 'cloneInstall', 'createProject'].includes(commandName)) {
-      setLastActionState('Wait: the other folder is still opening.', 'warning')
+      setLastActionState('Wait: your project is still opening.', 'warning')
       return null
     }
   }
@@ -3534,13 +3706,13 @@ function renderIgnoreRulesScope() {
   if (nestedDatasets.length === 0) {
     elements.ignoreRulesScopeTree.innerHTML =
       '<p class="hint-inline">Choose a project to manage ignore rules.</p>'
-    elements.ignoreRulesScopeSummaryLabel.textContent = 'Choose specific nested datasets'
+    elements.ignoreRulesScopeSummaryLabel.textContent = 'Choose parts'
     elements.ignoreRulesScopeSelectAllButton.disabled = datasets.length === 0
     elements.ignoreRulesScopeSelectNoneButton.disabled = datasets.length === 0
   } else {
     const tree = buildIgnoreRulesScopeTree(nestedDatasets)
     elements.ignoreRulesScopeTree.innerHTML = renderIgnoreRulesScopeTreeNode(tree, 0)
-    elements.ignoreRulesScopeSummaryLabel.textContent = `Choose specific nested datasets (${nestedDatasets.length})`
+    elements.ignoreRulesScopeSummaryLabel.textContent = `Choose parts (${nestedDatasets.length})`
     elements.ignoreRulesScopeSelectAllButton.disabled = false
     elements.ignoreRulesScopeSelectNoneButton.disabled = false
   }
@@ -3630,11 +3802,11 @@ elements.ignoreRulesApplyButton.addEventListener('click', async () => {
     const results = await api.addIgnorePatterns(projectPath, scopePaths, patterns)
     elements.ignoreRulesOutput.innerHTML = renderIgnoreRulesResult(results)
     elements.ignoreRulesPatterns.value = ''
-    setLastActionState('Updated .gitignore for the selected scope.', 'success')
+    setLastActionState('Ignore rules added.', 'success')
     await refreshWorkingTreeStatus(elements.commandProjectPath.value.trim() || projectPath)
   } catch (error) {
     elements.ignoreRulesOutput.textContent = String(error.message)
-    setLastActionState('Could not update .gitignore.', 'error')
+    setLastActionState('Could not add the ignore rules.', 'error')
   } finally {
     updateIgnoreRulesApplyState()
   }
@@ -3997,11 +4169,10 @@ function renderTimeMachineHistory() {
         `data-hash="${escapeHtml(hash)}" role="button" tabindex="0" ` +
         `aria-pressed="${isSelected ? 'true' : 'false'}">` +
         '<div class="history-item-head">' +
-        `<span class="history-hash">${escapeHtml(hash)}</span>` +
-        `<span class="history-age">${escapeHtml(age)}</span>` +
+        `<span class="history-age" title="Save ID: ${escapeHtml(hash)}">${escapeHtml(age)}</span>` +
         '</div>' +
         `<div class="history-subject">${isRunCommit(subject) ? '<span class="run-chip">recorded run</span> ' : ''}` +
-        `${escapeHtml(subject.replace('[DATALAD RUNCMD] ', ''))}</div>` +
+        `${escapeHtml(historyText(subject.replace('[DATALAD RUNCMD] ', '')))}</div>` +
         (entry.tags?.length
           ? `<div class="history-tags">${entry.tags.map((t) => `<span class="tag-chip">${escapeHtml(t)}</span>`).join('')}</div>`
           : '') +
@@ -4110,11 +4281,10 @@ function renderTimeMachineDetail() {
 
   elements.timeMachineDetailOutput.innerHTML =
     '<div class="tm-detail-meta">' +
-    `<span class="history-hash">${escapeHtml(details.commitHash ?? '')}</span>` +
-    `<span class="tm-detail-date">${escapeHtml(date)}</span>` +
+    `<span class="tm-detail-date" title="Save ID: ${escapeHtml(details.commitHash ?? '')}">${escapeHtml(date)}</span>` +
     `<span class="tm-detail-author">${escapeHtml(details.author ?? '')}</span>` +
     '</div>' +
-    `<p class="tm-detail-subject">${escapeHtml(details.subject ?? '')}</p>` +
+    `<p class="tm-detail-subject">${escapeHtml(historyText(details.subject ?? ''))}</p>` +
     bodyHtml +
     runHtml +
     statHtml +
@@ -4292,10 +4462,6 @@ function renderWorkingTreeSummary(overrideMessage = null) {
     elements.workingTreeSummary.innerHTML =
       '<div class="working-tree-grid">' +
       '<span class="status-chip status-chip-good">Clean</span>' +
-      '<span class="status-chip">Staged 0</span>' +
-      '<span class="status-chip">Unstaged 0</span>' +
-      '<span class="status-chip">Untracked 0</span>' +
-      '<span class="status-chip">Conflicts 0</span>' +
       '</div>'
     return
   }
@@ -4303,18 +4469,14 @@ function renderWorkingTreeSummary(overrideMessage = null) {
   const conflictsClass = snapshot.conflictCount > 0 ? ' status-chip-urgent' : ''
   elements.workingTreeSummary.innerHTML =
     '<div class="working-tree-grid">' +
-    `<span class="status-chip">Changed ${snapshot.totalChanged}</span>` +
-    `<span class="status-chip">Staged ${snapshot.stagedCount}</span>` +
-    `<span class="status-chip">Unstaged ${snapshot.unstagedCount}</span>` +
-    `<span class="status-chip">Untracked ${snapshot.untrackedCount}</span>` +
-    `<span class="status-chip${conflictsClass}">Conflicts ${snapshot.conflictCount}</span>` +
+    `<span class="status-chip">${snapshot.totalChanged} ${snapshot.totalChanged === 1 ? 'change' : 'changes'}</span>` +
+    `<span class="status-chip">New ${snapshot.untrackedCount}</span>` +
+    `<span class="status-chip${conflictsClass}">Both changed ${snapshot.conflictCount}</span>` +
     '</div>'
 }
 
 function renderChangedFileItem(entry, isNested = false) {
   const checked = state.selectedChangedPaths.has(entry.path) ? ' checked' : ''
-  const stagedBadge = entry.staged ? '<span class="status-chip">staged</span>' : ''
-  const conflictedBadge = entry.conflicted ? '<span class="status-chip status-chip-urgent">conflict</span>' : ''
   const submoduleBadge = entry.isSubmodule ? '<span class="status-chip">subdataset</span>' : ''
   const nestedFiles = entry.isSubmodule ? entry.nestedFiles ?? [] : []
   const nestedList = nestedFiles.length
@@ -4348,7 +4510,7 @@ function renderChangedFileItem(entry, isNested = false) {
     `<input type="checkbox" class="changed-file-toggle" data-changed-path="${escapeHtml(entry.path)}"${checked} />` +
     `<span class="changed-file-path" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}</span>` +
     '</label>' +
-    `<span>${renderGitStatusBadge(entry.status)}${stagedBadge}${conflictedBadge}${submoduleBadge}${diffButton}${discardButton}</span>` +
+    `<span>${renderGitStatusBadge(entry.conflicted ? 'conflict' : entry.status)}${submoduleBadge}${diffButton}${discardButton}</span>` +
     diffContainer +
     nestedList +
     '</li>'
@@ -4535,6 +4697,8 @@ function renderMergeBranchSelect() {
 function renderMergeBanner() {
   const model = rawDataBanner(mergeBannerModel(state.workingTreeSnapshot, state.currentBranch), state.workingTreeSnapshot, state.analysis)
   elements.mergeBanner.hidden = !model.visible
+  state.saveTabNeeds.mergeInProgress = model.visible
+  updateSaveTabMarker()
   if (!model.visible) {
     return
   }
@@ -4819,6 +4983,10 @@ function actionLabel(commandName) {
     return 'Add a Remote'
   }
 
+  if (commandName === 'fetchRemote') {
+    return 'Download from the Remote'
+  }
+
   if (commandName === 'verify') {
     return 'Check Data Integrity'
   }
@@ -4901,7 +5069,7 @@ function setCurrentProjectHeader(projectPath, classification) {
   void refreshLastCommitMeta(projectPath)
   setOnboardingExpanded(!projectPath)
   setProjectDependentSectionsVisible(Boolean(projectPath))
-  // Only a different project sends us Home; re-rendering the same one (e.g. Convert to subdataset) must not close Tools.
+  // Only a different project goes back to the Save tab; re-rendering the same one (e.g. Convert to subdataset) keeps the tab.
   if (projectPath !== state.headerProjectPath) {
     state.headerProjectPath = projectPath
     // The colour and the claim belong to the project that was open; a late answer about it is dropped.
@@ -4925,8 +5093,16 @@ function setCurrentProjectHeader(projectPath, classification) {
   setBidsBadge(projectPath)
 }
 
-function setBidsBadge(projectPath) {
-  elements.currentProjectBidsBadge.hidden = !projectPath || !state.rootProjectIsBids
+function setBidsBadge() {
+  renderKindBadges()
+  renderStartNotice()
+}
+
+// The one place that decides which kind badge shows: BIDS or PRISM, never both (PRISM is a BIDS dataset with extras).
+function renderKindBadges() {
+  const shown = badgeVisibility(projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }))
+  elements.currentProjectBidsBadge.hidden = !shown.bids
+  elements.currentProjectPrismBadge.hidden = !shown.prism
 }
 
 // Why a project that looks like BIDS is not checked. Holds only the app's own words.
@@ -4945,11 +5121,12 @@ async function refreshPrismInspect(projectPath) {
   } catch {
     state.rootProjectPrism = null
   }
-  elements.currentProjectPrismBadge.hidden = state.rootProjectPrism?.kind !== 'prism'
+  renderKindBadges()
   renderValidity() // the PRISM version is part of the badge
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
+  renderStartNotice()
 }
 
 // The "valid / not valid" badges. Display only: Save runs its own check. Runs on open and after each Save; a newer
@@ -4978,15 +5155,19 @@ async function refreshValidity(projectPath, { fresh = false } = {}) {
   // ponytail: edits made while the check is running are not detected; Save checks again itself.
   state.rootProjectCheckedSignature = state.workingTreeSnapshot ? changeSignature(state.workingTreeSnapshot.files) : null
   renderValidity()
+  renderStartNotice()
 }
+
+const PRISM_BADGE_TITLE = 'PRISM project (a BIDS dataset with a PRISM project.json).'
 
 function renderValidity() {
   const check = state.rootProjectCheck
+  renderPublishChecklist()
   const version = state.rootProjectPrism?.version
   for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, version ? `PRISM ${version}` : 'PRISM']]) {
     const out = describeValidity({ label, check })
     badge.textContent = out.text
-    badge.title = out.title
+    badge.title = badge === elements.currentProjectPrismBadge ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title
     badge.classList.toggle('badge-ok', out.tone === 'ok')
     badge.classList.toggle('badge-bad', out.tone === 'bad')
     badge.classList.toggle('badge-wait', out.tone === 'wait')
@@ -5035,7 +5216,7 @@ function renderSaveValidity() {
 for (const badge of [elements.currentProjectBidsBadge, elements.currentProjectPrismBadge]) {
   badge.addEventListener('click', () => {
     if (elements.saveStepValid.hidden) return
-    if (!elements.projectTools.hidden) showHome()
+    showHome()
     elements.saveStepValid.scrollIntoView({ block: 'center' })
     elements.saveValidityRecheck.focus()
   })
@@ -5098,9 +5279,8 @@ function setOnboardingExpanded(expanded) {
 // Until a project is actually opened, only "Latest Projects" / "Open Project"
 // (the onboarding group) should be visible — every other card reads as
 // confusing noise for a project nobody has chosen yet. Once a project opens,
-// the Home view (Save, status, recent history) shows, and every other section
-// lives behind the Tools button (see showTools); each time a project is opened
-// or switched we land back on Home.
+// the project tabs show (Save first); each time a project is opened or
+// switched we land back on the Save tab.
 function setProjectDependentSectionsVisible(visible) {
   elements.projectStrip.hidden = !visible
   updateContinueButton()
@@ -5144,6 +5324,7 @@ async function refreshProjectHealth(projectPath, { fresh = false } = {}) {
 
       state.projectHealthSnapshot = health
       renderProjectHealth()
+      void refreshPublishFacts(projectPath)
       // The rows show Free up space only with a remote: redraw them if that answer arrived late or changed.
       if (state.fileRowsHaveRemote !== undefined && state.fileRowsHaveRemote !== Boolean(health.hasUpstream)) {
         void refreshFileBrowser(projectPath)
@@ -5169,6 +5350,41 @@ async function refreshProjectHealth(projectPath, { fresh = false } = {}) {
   return promise
 }
 
+// Before you publish. Display only: it never enables or blocks anything.
+function renderPublishChecklist() {
+  const tree = state.workingTreeSnapshot
+  const health = state.projectHealthSnapshot
+  const items = publishChecklist({
+    unsaved: tree ? (tree.totalChanged ?? tree.files?.length ?? null) : null,
+    hasUpstream: Boolean(health?.hasUpstream),
+    ahead: health?.ahead ?? null,
+    kind: projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }),
+    check: state.rootProjectCheck,
+    versions: state.ownVersionCount,
+    description: state.projectDescription
+  })
+  elements.publishChecklist.replaceChildren(
+    ...items.map((item) => {
+      const li = document.createElement('li')
+      li.className = item.ok ? 'publish-done' : 'publish-todo'
+      li.textContent = `${item.ok ? '✓ Done' : 'To do'}: ${item.text}`
+      return li
+    })
+  )
+}
+
+// The two answers the list needs from disk. An answer for another project is dropped.
+async function refreshPublishFacts(projectPath) {
+  const [tags, description] = await Promise.all([
+    api.listOwnTags(projectPath).catch(() => null),
+    api.readDatasetDescription(projectPath).catch(() => null)
+  ])
+  if (projectPath !== state.rootProjectPath) return
+  state.ownVersionCount = Array.isArray(tags) ? tags.length : null
+  state.projectDescription = description
+  renderPublishChecklist()
+}
+
 function renderSyncCards(health) {
   const view = describeSync(health)
   elements.syncRemoteLine.textContent = view.remoteLine
@@ -5183,7 +5399,7 @@ function renderSyncCards(health) {
 
 // The last check of the server belongs to one project and the place it was connected to then.
 const checkKey = (health) => (health?.hasUpstream ? `${health.projectPath}\n${health.upstream}\n${health.remoteUrl}` : '')
-const syncShown = () => !elements.projectTools.hidden && !document.getElementById('sync-data-section').hidden
+const syncShown = () => !elements.projectNavGroup.hidden && !document.getElementById('sync-data-section').hidden
 
 function renderServerState(health) {
   const key = checkKey(health)
@@ -5194,6 +5410,7 @@ function renderServerState(health) {
   elements.syncStatusLine.className = `sync-state sync-state-${view.tone}`
   if (!view.trusted && health?.behind === 0) elements.syncUpdateCount.textContent = 'not checked'
   elements.syncCheckNow.disabled = view.tone === 'busy'
+  renderPublishChecklist()
   // Sync was opened before the project had been read: ask now.
   if (key && !check && syncShown()) void checkServer()
 }
@@ -5315,7 +5532,8 @@ function openRemoteSettings({ openForm = false } = {}) {
   elements.setupRemoteHeading.scrollIntoView({ block: 'start' })
   if (openForm) {
     elements.addRemote.open = true
-    elements.addRemoteLocation.focus()
+    if (state.addRemotePlace) elements.addRemoteDatasetId.focus() // the address is read-only then
+    else elements.addRemoteLocation.focus()
   } else {
     elements.setupRemoteHeading.focus()
   }
@@ -5380,6 +5598,8 @@ function syncAttentionRowGating() {
 
 function renderAttentionRows(health) {
   const rows = computeAttentionRows(health)
+  state.saveTabNeeds.unsent = rows.some((row) => row.kind === 'publish')
+  updateSaveTabMarker()
   elements.attentionRows.hidden = rows.length === 0
   elements.attentionRows.innerHTML = rows
     .map((row) => {
@@ -5518,54 +5738,10 @@ function setBranchStatus(text, tone) {
   }
 
   elements.branchStatus.textContent = text
+  // The status sits inside the folded "work in parallel" box; an error must not stay hidden there.
+  if (tone === 'error') elements.parallelWork.open = true
 }
 
-
-async function refreshLastCommitMeta(projectPath) {
-  const nextToken = state.commitMetaRequestToken + 1
-  state.commitMetaRequestToken = nextToken
-
-  if (!projectPath) {
-    setLastCommitMeta('Select a project to see the last save.', 'idle')
-    return
-  }
-
-  try {
-    const lastCommit = await api.getLastCommit(projectPath)
-    if (state.commitMetaRequestToken !== nextToken) {
-      return
-    }
-
-    if (!lastCommit?.hasCommit) {
-      if (lastCommit?.reason === 'no-commits') {
-        setLastCommitMeta('No saves yet in this project.', 'alert')
-        return
-      }
-
-      if (lastCommit?.reason === 'not-git') {
-        setLastCommitMeta('Selected folder is not a git repository yet.', 'idle')
-        return
-      }
-
-      setLastCommitMeta('Last save status unavailable.', 'idle')
-      return
-    }
-
-    const ageMs = Math.max(0, Date.now() - Number(lastCommit.timestamp) * 1000)
-    const relativeAge = formatAge(ageMs)
-    const suffix = lastCommit.commitHash ? ` (${lastCommit.commitHash})` : ''
-    const commitMessage = (lastCommit.message ?? '').trim()
-    const commitSubject = (lastCommit.subject ?? '').trim()
-    const tooltipSource = commitMessage || commitSubject
-    const tooltip = tooltipSource ? `Last save message:\n${tooltipSource}` : ''
-    setLastCommitMeta(`Last saved ${relativeAge}${suffix}.`, 'reminder', tooltip)
-  } catch {
-    if (state.commitMetaRequestToken !== nextToken) {
-      return
-    }
-    setLastCommitMeta('Last save status unavailable.', 'idle')
-  }
-}
 
 function setLastCommitMeta(text, tone, tooltip = '') {
   elements.lastCommitMeta.classList.remove(
@@ -6069,17 +6245,7 @@ function renderGitStatusBadge(gitStatus) {
     return ''
   }
 
-  const labels = {
-    modified: 'Modified',
-    added: 'Added',
-    deleted: 'Deleted',
-    renamed: 'Renamed',
-    untracked: 'Untracked',
-    conflict: 'Conflict',
-    changed: 'Changed'
-  }
-
-  const label = labels[gitStatus] ?? 'Changed'
+  const label = changeLabel({ status: gitStatus })
   return `<span class="file-status file-status-${escapeHtml(gitStatus)}">${escapeHtml(label)}</span>`
 }
 

@@ -50,7 +50,7 @@ keeps the first save scientifically auditable.
 5. Verify the project opens. The project card shows the project name, its folder and a line such as
    "Project check finished: DataLad project." A plain Git folder (no DataLad) gets a **Git** badge instead.
 
-   ![The new project open, with the project card, the Save area and the Work on this project button](../_static/screenshots/03-project-open.png)
+   ![The new project open, with the project card, the Save area and the project tabs](../_static/screenshots/03-project-open.png)
 
 6. Add an initial `README.md` line in the project folder.
 7. Return to the app, review the changed-file list, and Save with message:

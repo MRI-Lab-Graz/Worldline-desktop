@@ -32,9 +32,9 @@ async function until(check, what) {
   throw new Error(`timed out waiting for ${what}; app says: ${seen}; git status: ${git('status', '--porcelain')}`)
 }
 const openBranches = async () => {
-  if (await app.page.isVisible('#new-branch-name')) return // already on Tools -> Branches & Ignore
-  if (!(await app.page.isVisible('[data-nav-target="project-setup-zone"]'))) await app.page.click('#open-tools')
+  if (await app.page.isVisible('#new-branch-name')) return // already open
   await app.page.click('[data-nav-target="project-setup-zone"]')
+  await app.page.evaluate(() => { document.getElementById('parallel-work').open = true }) // Advanced: work in parallel; a click would close it when open
   await app.page.waitForSelector('#new-branch-name', { state: 'visible', timeout: SLOW })
 }
 async function createBranch(name) {
@@ -50,9 +50,9 @@ async function switchTo(name) {
   await app.page.click('#switch-branch')
   await until(() => branch() === name, `switch to ${name}`)
 }
-// A student edits a file, goes back to the project and clicks Save.
+// A student edits a file, goes back to the Save tab and clicks Save.
 async function editAndSave(file, content, message) {
-  await app.page.click('#close-tools')
+  await app.page.click('[data-nav-target="project-home"]')
   const full = join(project, ...file.split('/'))
   await mkdir(join(full, '..'), { recursive: true })
   await writeFile(full, content)

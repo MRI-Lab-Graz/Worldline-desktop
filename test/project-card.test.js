@@ -86,7 +86,7 @@ test('Switch Project is the first button in the header, left of Setup', () => {
   assert.ok(!/<section id="project-strip"[\s\S]*?id="switch-project"[\s\S]*?<\/section>/.test(html), 'no longer in the project card')
 })
 
-test('the project card has a "project" part and a "right now" part, with Tools as a main button', () => {
+test('the project card has a "project" part and a "right now" part', () => {
   const strip = /<section id="project-strip"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ''
   const about = strip.indexOf('id="project-strip-about"')
   const now = strip.indexOf('id="project-strip-now"')
@@ -97,11 +97,6 @@ test('the project card has a "project" part and a "right now" part, with Tools a
   for (const id of ['project-status-line', 'last-commit-meta', 'last-action-state']) {
     assert.ok(strip.indexOf(`id="${id}"`) > now, `${id} is in the right-now part`)
   }
-  const tools = /<button id="open-tools"[^>]*>[\s\S]*?<\/button>/.exec(strip)?.[0] ?? ''
-  assert.match(tools, /Work on this project/)
-  assert.match(tools, /button-primary/)
-  assert.match(tools, /work-bar/)
-  assert.match(tools, /aria-controls="project-tools"[^>]*aria-expanded="false"|aria-expanded="false"[^>]*aria-controls="project-tools"/)
 })
 
 test('the BIDS and PRISM badges are buttons; their problem list and Check again live in the Save area', () => {
@@ -110,18 +105,13 @@ test('the BIDS and PRISM badges are buttons; their problem list and Check again 
   assert.doesNotMatch(html, /id="validity-details"/)
 })
 
-test('"Work on this project" comes first, directly under the header, above the project facts', () => {
-  const strip = /<section id="project-strip"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? ''
-  assert.match(strip, /^\s*<button id="open-tools"/)
-})
-
 test('the project block is compact: facts share lines, no "Right now" heading, "Current project" only read aloud', () => {
   assert.match(html, /<p id="current-project-title" class="sr-only">Current Project<\/p>/)
   assert.doesNotMatch(html, />Right now</i)
   assert.match(html, /<div class="strip-facts">\s*<p id="current-project-path"[^>]*>[^<]*<\/p>\s*<p id="current-project-nested-info"[^>]*><\/p>\s*<p id="current-project-check-note"[^>]*><\/p>\s*<\/div>/)
   assert.match(html, /<div class="strip-saved">\s*<p id="project-status-line"[^>]*>[^<]*<\/p>\s*<p id="last-commit-meta"[^>]*>[^<]*<\/p>\s*<\/div>/)
   const css = readFileSync(new URL('../src/gui/renderer/styles.css', import.meta.url), 'utf8')
-  for (const selector of ['.strip-facts', '.strip-saved', '.work-bar']) {
+  for (const selector of ['.strip-facts', '.strip-saved']) {
     const rule = new RegExp(`\\n\\${selector}(?: |,[^{]*)\\{([^}]*)\\}`).exec(css.replace(/\r\n/g, '\n'))?.[1] ?? ''
     assert.match(rule, /flex-wrap:\s*wrap/, `${selector} puts things side by side and wraps`)
     assert.doesNotMatch(rule, /flex-direction:\s*column/, selector)
@@ -145,4 +135,37 @@ test('moreProblemsLine: says how many problems are not listed, singular for one,
   assert.equal(moreProblemsLine(11, 10), '... and 1 more problem not shown here')
   assert.equal(moreProblemsLine(113, 10), '... and 103 more problems not shown here')
   for (const [c, l] of [[10, 10], [3, 10], [12.5, 10], [Infinity, 10], [NaN, 10], [undefined, 10], ['13', 10]]) assert.equal(moreProblemsLine(c, l), null)
+})
+
+test('projectKind: a project is flat, BIDS or PRISM, and PRISM implies BIDS', async () => {
+  const { projectKind } = await import('../src/gui/renderer/project-card.js')
+  assert.equal(projectKind({ isBids: false, prism: null }), 'flat')
+  assert.equal(projectKind({ isBids: false }), 'flat')
+  assert.equal(projectKind({}), 'flat')
+  assert.equal(projectKind(), 'flat')
+  assert.equal(projectKind({ isBids: true, prism: null }), 'bids')
+  assert.equal(projectKind({ isBids: true, prism: { kind: 'bids' } }), 'bids')
+  assert.equal(projectKind({ isBids: true, prism: { kind: 'prism' } }), 'prism')
+  assert.equal(projectKind({ isBids: false, prism: { kind: 'prism' } }), 'prism')
+  assert.equal(projectKind({ isBids: undefined, prism: { kind: 'prism' } }), 'prism')
+})
+
+test('badgeVisibility: never both badges, a flat project has none', async () => {
+  const { badgeVisibility } = await import('../src/gui/renderer/project-card.js')
+  assert.deepEqual(badgeVisibility('flat'), { bids: false, prism: false })
+  assert.deepEqual(badgeVisibility('bids'), { bids: true, prism: false })
+  assert.deepEqual(badgeVisibility('prism'), { bids: false, prism: true })
+  assert.deepEqual(badgeVisibility('nonsense'), { bids: false, prism: false })
+})
+
+test('app.js decides badge visibility in one place', () => {
+  assert.equal((app.match(/currentProjectBidsBadge\.hidden\s*=/g) ?? []).length, 1)
+  assert.equal((app.match(/currentProjectPrismBadge\.hidden\s*=/g) ?? []).length, 1)
+  assert.match(app, /function renderKindBadges\(/)
+  assert.match(app, /badgeVisibility\(projectKind\(/)
+})
+
+test('the PRISM badge keeps saying it is a BIDS dataset with PRISM extras, also after a check result', () => {
+  assert.match(html, /id="current-project-prism-badge"[^>]*title="PRISM project \(a BIDS dataset/)
+  assert.match(app, /PRISM_BADGE_TITLE/)
 })

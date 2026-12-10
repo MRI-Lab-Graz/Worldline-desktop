@@ -21,6 +21,7 @@ import { guardedHandler } from './ipc-guard.js'
 import { findExecVectors, findRemoteVectors, localPath, localRemotePaths } from './folder-trust.js'
 import { createTrustStore } from './trust-store.js'
 import { createTrustGate, describeTrustPrompt, folderState, isEmptyOrMissing } from './trust-gate.js'
+import { isAllowedExternalUrl } from './external-links.js'
 import { launchProjectPath } from './launch-path.js'
 import { createLatestLineThrottle, createLineBatcher, createRunRegistry } from './run-registry.js'
 import { withCommandLog } from '../datalad/command-log.js'
@@ -247,23 +248,19 @@ function createMainWindow() {
   mainWindow.loadURL(APP_RENDERER_URL)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      void shell.openExternal(url)
-      return { action: 'deny' }
+    if (isAllowedExternalUrl(url)) {
+      void shell.openExternal(new URL(url).href)
     }
 
     return { action: 'deny' }
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      event.preventDefault()
-      void shell.openExternal(url)
-      return
-    }
-
     if (url !== APP_RENDERER_URL) {
       event.preventDefault()
+      if (isAllowedExternalUrl(url)) {
+        void shell.openExternal(new URL(url).href)
+      }
     }
   })
 }
@@ -301,6 +298,16 @@ handle('adapter:ensureBidsMarker', async (_event, payload = {}) => {
   return adapter.ensureBidsMarker(payload.projectPath, payload.metadata)
 })
 
+handle('adapter:readDatasetDescription', async (_event, projectPath) => {
+  requireAuthorizedRoot(projectPath)
+  return adapter.readDatasetDescription(projectPath)
+})
+
+handle('adapter:ensurePrismMarker', async (_event, payload = {}) => {
+  requireAuthorizedRoot(payload.projectPath)
+  return adapter.ensurePrismMarker(payload.projectPath, payload.metadata)
+})
+
 handle('adapter:findUnnestedBidsCandidates', async (_event, projectPath, options) => {
   requireAuthorizedRoot(projectPath)
   const at = ['open', 'save'].includes(options?.at) ? options.at : undefined
@@ -326,6 +333,8 @@ handle('adapter:resolveConflict', async (_event, payload = {}) => {
 const COMMANDS_CREATING_A_NEW_PROJECT = new Set(['cloneInstall', 'createProject'])
 // Everything that writes to a remote: a local-path remote runs its own hooks, so trust is re-checked first.
 const PUSHES = new Set(['push', 'pushTags'])
+// A fetch runs with the project's own git settings and reads a local-path remote: both are judged first, like a push.
+const FETCHES = new Set(['fetchRemote'])
 
 // The one check of the server that is running; Get updates and Send stop it, so that two fetches never meet.
 let serverCheck = null
@@ -360,7 +369,7 @@ handle('adapter:checkRemote', async (event, projectPath, ask) => {
 })
 
 handle('adapter:runCommand', async (event, payload) => {
-  if (PUSHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
+  if (PUSHES.has(payload.commandName) || FETCHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
   const target = payload.request?.targetPath
   let createdEmpty = false
   let recheckTrust = async () => {}
@@ -376,6 +385,12 @@ handle('adapter:runCommand', async (event, payload) => {
         await trustGate().require(payload.request.projectPath, { event })
       }
       if (PUSHES.has(payload.commandName)) {
+        for (const remote of await localRemotePaths(toolRunner, payload.request.projectPath)) {
+          await trustGate().require(remote.path, { kind: 'remote', event })
+        }
+      }
+      if (FETCHES.has(payload.commandName)) {
+        await trustGate().require(payload.request.projectPath, { event })
         for (const remote of await localRemotePaths(toolRunner, payload.request.projectPath)) {
           await trustGate().require(remote.path, { kind: 'remote', event })
         }
@@ -778,7 +793,11 @@ handle('adapter:prepareSubjectRemotes', async (event, payload = {}) => {
 
 handle('adapter:trackRemote', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
-  return adapter.trackRemote(payload.projectPath, payload.remoteName)
+  const accepts = payload.accepts ?? 'yes'
+  if (accepts !== 'yes' && accepts !== 'no') {
+    throw new Error('The answer must be yes or no.')
+  }
+  return adapter.trackRemote(payload.projectPath, payload.remoteName, { accepts })
 })
 
 // Wording only (see adapter.getSourceAccepts): the answer never gates Publish.

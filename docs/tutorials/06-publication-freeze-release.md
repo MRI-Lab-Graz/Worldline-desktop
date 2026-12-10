@@ -31,7 +31,7 @@ clear provenance, and a controlled path for urgent corrections.
 2. Run final review of project status and changed files.
 3. Save final release metadata update with message:
    - `release: freeze paper-v1 with reproducibility runbook`
-4. Send `release/paper-v1` with **Send my saves** (Work on this project → Sync).
+4. Send `release/paper-v1` with **Send my saves** (Sync tab).
 5. Simulate discovery of a small numeric typo.
 6. Create `hotfix/paper-v1-erratum` from release branch.
 7. Apply typo fix and Save with message:
@@ -39,16 +39,16 @@ clear provenance, and a controlled path for urgent corrections.
 8. Save all changes first; Merge refuses to start with unsaved changes.
    - Switch to the release branch and merge the hotfix with **Merge Into Current Branch** and **Merge**.
    - Then switch to `main` and merge the release branch the same way.
-   - If the same file changed on both branches in either merge, the merge banner (it reads "Merging … into …") appears above **What changed**. For each file choose **Keep this branch's version**, **Keep `<branch>`'s version**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
-9. If the paper's numbers come from a script, record the final analysis with **Work on this project → Run & record** (Save your changes first): the result is saved together with the exact command, so the version you mark can be repeated.
+   - If the same file changed on both branches in either merge, the merge banner (it reads "Merging … into …") appears above **What changed**. For each file choose **Keep the version on `<this branch>`**, **Keep the version from `<other branch>`**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
+9. If the paper's numbers come from a script, record the final analysis with the **Run & record** tab (Save your changes first): the result is saved together with the exact command, so the version you mark can be repeated.
 
    ![Run & record: the command, its inputs and outputs, and a message](../_static/screenshots/10-run-and-record.png)
 
-   On the release branch, open **Work on this project → History** and use **Mark As Version** on the submitted state (for example `paper-v1`).
+   On the release branch, open the **Sync** tab, type a name such as `paper-v1` under **Mark as version** and click **Mark**. This names your latest save. To name an older one, pick it in the **History** tab first.
 
    ![History: the save history, newest first](../_static/screenshots/06-time-machine.png)
 
-10. Send the updated branches with **Send my saves**.
+10. Send the updated branches with **Send my saves**. The **Before you publish** list under it shows what is still open: everything saved, everything sent, the data check (BIDS and PRISM projects), a marked version, and a license and authors in `dataset_description.json` (when that file exists). **Where to publish** says in one line each when to choose OpenNeuro, Zenodo or OSF.
 
     ![Sync: Get updates and Send my saves, with where your saves are shared above](../_static/screenshots/11-sync.png)
 

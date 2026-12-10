@@ -97,7 +97,7 @@ test('createProject into an empty target ignores force, so a folder filled in be
 // folder, or a documented read-only exception. Otherwise this test fails until someone decides.
 test('every IPC handler is classified', () => {
   const handlers = [...main.matchAll(/handle\('([^']+)'/g)].map((m) => m[1])
-  const guarded = ['adapter:ensureBidsMarker', 'adapter:findUnnestedBidsCandidates', 'adapter:linkSubdatasetSource', 'adapter:resolveConflict', 'prism:inspect', 'prism:check', 'adapter:listDatasets', 'adapter:ignoreOsNoiseFiles', 'adapter:readGitignore', 'adapter:addIgnorePatterns', 'adapter:listBranches', 'adapter:getLastCommit', 'adapter:getWorkingTreeStatus', 'adapter:listRecentCommits', 'adapter:getCommitDetails', 'adapter:getFileDiff', 'adapter:listChangesSince', 'adapter:listDataFiles', 'adapter:getProjectHealth', 'adapter:clearRepositoryLock', 'adapter:listOwnTags', 'watch:setActiveProject', 'fs:listEntries', 'fs:revealPath', 'adapter:trackRemote', 'adapter:setSourceAccepts', 'adapter:clearSourceAccepts', 'adapter:getDeletionPreview', 'adapter:deleteProject', 'analysis:info', 'analysis:start', 'analysis:mark', 'analysis:open', 'analysis:openRaw', 'analysis:getRaw', 'adapter:checkRemote']
+  const guarded = ['adapter:ensureBidsMarker', 'adapter:ensurePrismMarker', 'adapter:findUnnestedBidsCandidates', 'adapter:linkSubdatasetSource', 'adapter:resolveConflict', 'prism:inspect', 'prism:check', 'adapter:listDatasets', 'adapter:ignoreOsNoiseFiles', 'adapter:readGitignore', 'adapter:addIgnorePatterns', 'adapter:listBranches', 'adapter:getLastCommit', 'adapter:getWorkingTreeStatus', 'adapter:listRecentCommits', 'adapter:getCommitDetails', 'adapter:getFileDiff', 'adapter:listChangesSince', 'adapter:listDataFiles', 'adapter:getProjectHealth', 'adapter:clearRepositoryLock', 'adapter:listOwnTags', 'adapter:readDatasetDescription', 'watch:setActiveProject', 'fs:listEntries', 'fs:revealPath', 'adapter:trackRemote', 'adapter:setSourceAccepts', 'adapter:clearSourceAccepts', 'adapter:getDeletionPreview', 'adapter:deleteProject', 'analysis:info', 'analysis:start', 'analysis:mark', 'analysis:open', 'analysis:openRaw', 'analysis:getRaw', 'adapter:checkRemote']
   const gated = ['adapter:detectProject', 'dialog:pickDirectory', 'adapter:runCommand', 'adapter:prepareSubjectRemotes']
   const noFolder = ['adapter:checkEnvironment', 'adapter:cancelCommand', 'env:status', 'app:version', 'env:ensure', 'app:capabilities', 'identity:get', 'identity:set', 'app:getWorkspaceRoot', 'updates:status', 'updates:validator-now', 'updates:skip', 'ssh:listFolders', 'launch:takePending']
   const readOnlyException = ['adapter:inspectBidsCandidate'] // lists marker names in a typed folder before it is authorized; runs no git
@@ -174,15 +174,19 @@ test('every command that writes to a remote is re-checked in main.js', async () 
   }
   const pushes = []
   const addsRemote = []
+  const fetches = []
   for (const name of CURATED_COMMANDS) {
     let args = []
     const runner = { run: async (_command, a) => ((args = a), { command: 'x', args: a, exitCode: 0, stdout: '', stderr: '', failed: false }) }
     await new DataLadAdapter({ runner }).runCommand(name, request)
     if (args.includes('push')) pushes.push(name)
     if (args.includes('siblings') && args.includes('add')) addsRemote.push(name)
+    if (args.includes('fetch')) fetches.push(name)
   }
   assert.deepEqual(pushes.sort(), ['push', 'pushTags'], 'a new command that pushes must join PUSHES in main.js')
   assert.deepEqual(addsRemote, ['addRemote'], 'a new command that adds a remote needs its own re-check in main.js')
+  assert.deepEqual(fetches, ['fetchRemote'], 'a new command that fetches must join FETCHES in main.js')
+  assert.match(main, /const FETCHES = new Set\(\['fetchRemote'\]\)/)
 
   const listed = /const PUSHES = new Set\(\[([^\]]*)\]\)/.exec(main)[1].match(/'([^']+)'/g).map((n) => n.slice(1, -1))
   assert.deepEqual(listed.sort(), pushes.sort())
@@ -208,4 +212,19 @@ test('setting up subject folders on the server (it writes to a remote) is author
   assert.ok(root !== -1 && root < gate && gate < call, 'authorized root, then trust gate, then the adapter')
   assert.match(body, /Array\.isArray\(payload\.favorites\)[\s\S]*?\.length <= 500[\s\S]*?slice\(0, 50\)/)
   assert.match(body, /runSsh/)
+})
+
+test('a fetch re-checks the project and every local-path remote right before the command', () => {
+  const body = block("handle('adapter:runCommand'")
+  const recheck = body.slice(body.indexOf('recheckTrust = async'), body.indexOf('} else {'))
+  assert.match(recheck, /if \(FETCHES\.has\(payload\.commandName\)\) \{\s*await trustGate\(\)\.require\(payload\.request\.projectPath, \{ event \}\)\s*for \(const remote of await localRemotePaths\(toolRunner, payload\.request\.projectPath\)\) \{\s*await trustGate\(\)\.require\(remote\.path, \{ kind: 'remote', event \}\)/)
+})
+
+test('trackRemote passes only yes or no on, and keeps yes when nothing is said', () => {
+  const body = block("handle('adapter:trackRemote'")
+  assert.match(body, /const accepts = payload\.accepts \?\? 'yes'/)
+  assert.match(body, /accepts !== 'yes' && accepts !== 'no'/)
+  assert.match(body, /adapter\.trackRemote\(payload\.projectPath, payload\.remoteName, \{ accepts \}\)/)
+  const preload = readFileSync(new URL('../src/gui/preload.js', import.meta.url), 'utf8')
+  assert.match(preload, /trackRemote: \(projectPath, remoteName, accepts\) => ipcRenderer\.invoke\('adapter:trackRemote', \{ projectPath, remoteName, accepts \}\)/)
 })

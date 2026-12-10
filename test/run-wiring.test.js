@@ -30,9 +30,9 @@ test('capabilities tell the page whether Run & record is available', () => {
 })
 
 test('Run & record has its own tool tile after History, hidden until the app says running is allowed', () => {
-  const nav = html.slice(html.indexOf('aria-label="Project tools"'), html.indexOf('class="tools-panels"'))
+  const nav = html.slice(html.indexOf('aria-label="Project"'), html.indexOf('class="tools-panels"'))
   const order = [...nav.matchAll(/data-nav-target="([^"]+)"/g)].map((match) => match[1])
-  assert.deepEqual(order, ['files-panel', 'sync-data-section', 'time-machine-zone', 'run-record-section', 'project-health-panel', 'project-setup-zone'])
+  assert.deepEqual(order, ['project-home', 'files-panel', 'sync-data-section', 'time-machine-zone', 'run-record-section', 'project-health-panel', 'project-setup-zone'])
   assert.match(nav, /id="project-nav-tile-run"[^>]*aria-controls="run-record-section"[^>]*\bhidden\b/)
   assert.match(app, /api\.getCapabilities\(\)\.then\(\(capabilities\) => \{\s*elements\.projectNavTileRun\.hidden = !capabilities\.run/)
 })

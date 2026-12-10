@@ -54,7 +54,6 @@ test('a file with a space in its name opens its diff too', async () => {
 
 test('Compare with now in History lists the changed files and opens a diff', async () => {
   await app.page.evaluate(() => {
-    if (document.getElementById('project-tools').hidden) document.getElementById('open-tools').click()
     document.querySelector('[data-nav-target="time-machine-zone"]').click()
   })
   await app.page.waitForSelector('.tm-commit-item', { timeout: 30_000 })

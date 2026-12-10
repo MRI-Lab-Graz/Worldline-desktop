@@ -28,3 +28,17 @@ export function nextTabIndex(current, key, hidden) {
       return -1
   }
 }
+
+// The dot on the Save tab: what is waiting there while another tab is shown. null when nothing is.
+export function saveTabMarker({ mergeInProgress, unsent } = {}) {
+  const parts = [mergeInProgress && 'Merge in progress', unsent && 'Saves not sent yet'].filter(Boolean)
+  if (parts.length === 0) return null
+  return { show: true, label: parts.length === 2 ? 'Merge in progress and saves not sent yet' : parts[0] }
+}
+
+// The tab list reads top to bottom, except where the layout makes it a row (query: the narrow-window rule).
+export function keepTabOrientation(list, query) {
+  const set = () => list.setAttribute('aria-orientation', query.matches ? 'horizontal' : 'vertical')
+  set()
+  query.addEventListener('change', set)
+}

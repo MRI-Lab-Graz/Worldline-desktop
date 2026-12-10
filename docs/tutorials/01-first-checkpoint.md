@@ -34,7 +34,7 @@ changes in the newly created project and make a clean first save.
 3. The **Save** area has the message box on top. Below it, **What changed** lists the changed and untracked files.
    Click **Show changes** next to a file to see exactly what changed in it before you save. If a file you just edited is not listed yet, press **Refresh**.
 
-   ![The Files view (open it with Work on this project → Files), with changed items badged](../_static/screenshots/05-files.png)
+   ![The Files view (open the Files tab), with changed items badged](../_static/screenshots/05-files.png)
 
 4. Every changed file starts ticked. Keep the ticks on the research files
    (`README.md`, `data/raw/participants.tsv`).
@@ -46,20 +46,20 @@ changes in the newly created project and make a clean first save.
 
 7. Click **Save this step**. In a BIDS or PRISM project the **Is it valid?** box next to **What changed** shows the check result; a fresh "not valid" result holds the save back until you fix it. When nothing is left to save, the button turns gray and says why.
 8. Re-check the list of changed files. The saved files are gone from it, and
-   only `notes/todo.txt` is left. Open **Work on this project → History** to see your new
+   only `notes/todo.txt` is left. Open the **History** tab to see your new
    save at the top.
 
 ## Failure injection
 
 - Tick `notes/todo.txt` and Save it once, as if by mistake.
 - The app saves the file like any other: it is now part of the project's
-  history. Open **Work on this project → History** and select that save to see which files
+  history. Open the **History** tab and select that save to see which files
   it contains. The app has no button that takes one file out of an earlier
-  save. To keep scratch files out in future, add a rule under **Work on this project → Branches & Ignore → Ignore Rules** before they are saved, or leave them unticked as above.
+  save. To keep scratch files out in future, add a rule under the **Branches & Ignore** tab → **Ignore Rules** before they are saved, or leave them unticked as above.
 
 ## Go back to an earlier version of a file
 
-1. Open **Work on this project → History** and click the save that changed the file.
+1. Open the **History** tab and click the save that changed the file.
 2. Next to the file, click **Undo this change** to get the file back as it was just before that save. (**Use this version** brings back the file as it was right after that save, which is what you want when you pick an older save.)
 3. Check the file, then click **Save this step** to keep it. Your other files stay untouched, and nothing is lost: the earlier versions stay in History.
 

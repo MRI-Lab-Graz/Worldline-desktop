@@ -138,8 +138,8 @@ test('the raw data folder offers Open for the analysis and leaves it out of Swit
 
   // Show the panel: only what is visible can hold the keyboard.
   await app.page.evaluate(() => {
-    document.getElementById('open-tools').click()
     document.querySelector('[data-nav-target="project-setup-zone"]').click()
+    document.getElementById('parallel-work').open = true // the branch list is folded; a hidden box cannot take focus
   })
 
   await app.page.evaluate(() => document.querySelector('#analysis-list input[data-branch="idea"]').click())
@@ -187,6 +187,16 @@ const pixel = (selector, property) => app.page.evaluate(([s, p]) => {
   context.fillRect(0, 0, 1, 1)
   return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]
 }, [selector, property])
+// A colour that fades (CSS transition) is read once it has arrived; the assert on the result stays strict.
+const settledPixel = async (selector, property, expected) => {
+  await app.page.waitForFunction(([s, p, e]) => {
+    const context = document.createElement('canvas').getContext('2d')
+    context.fillStyle = getComputedStyle(document.querySelector(s))[p]
+    context.fillRect(0, 0, 1, 1)
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)].join() === e.join()
+  }, [selector, property, expected], { timeout: 3_000 }).catch(() => {}) // timed out: the assert shows the colour
+  return pixel(selector, property)
+}
 const exists = (path) => access(path).then(() => true, () => false)
 
 test('an analysis folder is blue and says so; a save there stays out of the raw data; Raw data goes back', async () => {
@@ -198,13 +208,13 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   })
   assert.deepEqual(await pixel('#view-banner', 'backgroundColor'), [47, 111, 143])
   assert.deepEqual(await pixel('#view-banner', 'color'), [255, 255, 255])
-  assert.deepEqual(await pixel('#open-tools', 'backgroundColor'), [47, 111, 143], '"Work on this project" is blue')
+  assert.deepEqual(await settledPixel('[data-nav-target="project-home"]', 'borderTopColor', [47, 111, 143]), [47, 111, 143], 'the chosen tab is blue')
   const [r, , b] = await pixel('.project-strip-icon', 'borderTopColor')
   assert.ok(r > b, `the rest of the page changed colour: ${r} ${b}`)
-  // The banner stays while Tools is open.
-  await click('#open-tools')
+  // The banner stays on every tab.
+  await click('[data-nav-target="files-panel"]')
   assert.equal(await app.page.isVisible('#view-banner'), true)
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
 
   await writeFile(join(folder, 'result.tsv'), 'result\n')
   await click('#changed-files-refresh')
@@ -286,7 +296,7 @@ test('switched to an analysis outside the app, the raw data folder says so, and 
   assert.match(seen.banner, /^This is the original folder, but it is on an analysis: analysis\/first\./)
   assert.match(seen.save, /cannot tell/)
   assert.deepEqual(seen.buttons, ['false', 'false'])
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   await click('#view-raw')
   await until(() => document.getElementById('view-banner').textContent === 'You are working on the original')
   assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
@@ -294,7 +304,6 @@ test('switched to an analysis outside the app, the raw data folder says so, and 
 
 test('Switch keeps the keyboard in the list, and the open branch cannot be marked', async () => {
   git(project, 'branch', 'side') // never marked: 'idea' was, so the raw data folder no longer switches to it
-  await click('#open-tools')
   await click('[data-nav-target="project-setup-zone"]')
   await click('#refresh-branches')
   await listed('side')
@@ -308,7 +317,7 @@ test('Switch keeps the keyboard in the list, and the open branch cannot be marke
   await until(() => /branch: side/.test(document.getElementById('view-banner').textContent))
   // On another branch Raw data is not "where you are": clicking it goes there.
   assert.equal((await view()).buttons[0], 'false')
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   await click('#view-raw')
   await until(() => document.getElementById('view-banner').textContent === 'You are working on the original')
   assert.equal(git(project, 'symbolic-ref', '--short', 'HEAD'), 'main')
@@ -316,7 +325,7 @@ test('Switch keeps the keyboard in the list, and the open branch cannot be marke
 
 // Something to save, with the Save button ready.
 const readyToSave = async (name) => {
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   await writeFile(join(project, name), `${name}\n`)
   await click('#changed-files-refresh')
   await until((n) => document.getElementById('changed-files-output').textContent.includes(n), name)
@@ -368,12 +377,13 @@ test('Save stops when the branch changed outside the app since the window was dr
 
 test('a project without analyses keeps its look and is told about them; BIDS shows the two buttons', async () => {
   await app.openProject(plain)
-  assert.deepEqual(await view(), { view: null, banner: null, save: null, buttons: null })
-  await until(() => !document.getElementById('view-offer').hidden)
-  assert.match(await text('view-offer'), /keep results apart from your data/)
-  await click('#view-offer-start')
+  await until(() => !document.getElementById('view-switch').hidden)
+  assert.deepEqual(await view(), { view: null, banner: null, save: null, buttons: ['true', 'false'] })
+  await click('#view-analysis-button')
+  assert.match(await text('view-analysis-list'), /keep results apart from your data/)
+  await click('#view-analysis-list button[data-new]')
   await until(() => document.activeElement?.id === 'new-analysis-name')
-  await click('#close-tools')
+  await click('[data-nav-target="project-home"]')
   assert.equal(await app.page.inputValue('#new-analysis-name'), 'analysis/')
   // Today's browns, unchanged.
   const [r, g, b] = await pixel('.project-strip-icon', 'borderTopColor')
@@ -384,7 +394,6 @@ test('a project without analyses keeps its look and is told about them; BIDS sho
   assert.doesNotMatch(await text('last-action-state'), /Wait:/)
   await shows('raw')
   assert.deepEqual((await view()).buttons, ['true', 'false'])
-  assert.equal(await app.page.evaluate(() => document.getElementById('view-offer').hidden), true)
   assert.deepEqual([await text('view-raw-label'), await text('view-analysis-label')], ['Raw data', 'Derivatives'])
   assert.equal(await text('view-analysis-name'), '')
   await click('#view-analysis-list button[data-new]')

@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
   inspectBidsCandidate: (folderPath) => ipcRenderer.invoke('adapter:inspectBidsCandidate', folderPath),
   ensureBidsMarker: (projectPath, metadata) =>
     ipcRenderer.invoke('adapter:ensureBidsMarker', { projectPath, metadata }),
+  ensurePrismMarker: (projectPath, metadata) =>
+    ipcRenderer.invoke('adapter:ensurePrismMarker', { projectPath, metadata }),
   listDataFiles: (projectPath) => ipcRenderer.invoke('adapter:listDataFiles', projectPath),
   findUnnestedBidsCandidates: (projectPath, options) => ipcRenderer.invoke('adapter:findUnnestedBidsCandidates', projectPath, options),
   linkSubdatasetSource: (projectPath, relativePath) =>
@@ -86,6 +88,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
     ipcRenderer.invoke('adapter:getCommitDetails', { projectPath, commitHash }),
   getFileDiff: (projectPath, request) => ipcRenderer.invoke('adapter:getFileDiff', { projectPath, request }),
   listChangesSince: (projectPath, commitHash) => ipcRenderer.invoke('adapter:listChangesSince', { projectPath, commitHash }),
+  readDatasetDescription: (projectPath) => ipcRenderer.invoke('adapter:readDatasetDescription', projectPath),
   listOwnTags: (projectPath) => ipcRenderer.invoke('adapter:listOwnTags', projectPath),
   getProjectHealth: (projectPath) => ipcRenderer.invoke('adapter:getProjectHealth', projectPath),
   clearRepositoryLock: (projectPath) => ipcRenderer.invoke('adapter:clearRepositoryLock', projectPath),
@@ -93,7 +96,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
     ipcRenderer.invoke('adapter:prepareFolderRemote', { projectPath, remoteName, folderPath }),
   prepareSubjectRemotes: (projectPath, remoteName, favorites) =>
     ipcRenderer.invoke('adapter:prepareSubjectRemotes', { projectPath, remoteName, favorites }),
-  trackRemote: (projectPath, remoteName) => ipcRenderer.invoke('adapter:trackRemote', { projectPath, remoteName }),
+  trackRemote: (projectPath, remoteName, accepts) => ipcRenderer.invoke('adapter:trackRemote', { projectPath, remoteName, accepts }),
   setSourceAccepts: (projectPath, value) => ipcRenderer.invoke('adapter:setSourceAccepts', { projectPath, value }),
   clearSourceAccepts: (projectPath) => ipcRenderer.invoke('adapter:clearSourceAccepts', projectPath),
   getWorkspaceRoot: () => ipcRenderer.invoke('app:getWorkspaceRoot'),

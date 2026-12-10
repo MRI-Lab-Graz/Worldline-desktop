@@ -61,7 +61,7 @@ test('the banner names both branches, counts the files to decide and labels each
   assert.equal(model.title, 'Merging feature into main')
   assert.equal(model.summary, '2 files to decide')
   assert.equal(model.canFinish, false)
-  assert.deepEqual(model.conflicts[0], { path: 'a.txt', oursLabel: "Keep this branch's version", theirsLabel: "Keep feature's version" })
+  assert.deepEqual(model.conflicts[0], { path: 'a.txt', oursLabel: 'Keep the version on main', theirsLabel: 'Keep the version from feature' })
   assert.equal(model.conflicts[1].theirsLabel, 'Keep it deleted')
   assert.equal(model.conflicts.length, 2)
 })
@@ -80,8 +80,8 @@ test('one file reads as singular', () => {
 
 test('a conflict without sides defaults to the keep-version wording', () => {
   const model = mergeBannerModel({ mergeInProgress: true, mergeBranch: 'x', conflicts: [{ path: 'a' }] }, 'main')
-  assert.equal(model.conflicts[0].oursLabel, "Keep this branch's version")
-  assert.equal(model.conflicts[0].theirsLabel, "Keep x's version")
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from x')
 })
 
 test('friendlyIpcError strips the Electron prefix and accepts non-Errors', () => {
@@ -90,4 +90,33 @@ test('friendlyIpcError strips the Electron prefix and accepts non-Errors', () =>
   assert.equal(friendlyIpcError(new Error('plain')), 'plain')
   assert.equal(friendlyIpcError('oops'), 'oops')
   assert.equal(friendlyIpcError(null), 'Could not resolve that file.')
+})
+
+test('the keep buttons name the branch, not the adjusted wrapper', () => {
+  const model = mergeBannerModel({ mergeInProgress: true, mergeBranch: 'adjusted/feature(unlocked)', conflicts: [{ path: 'a', sides: { ours: true, theirs: true } }] }, 'adjusted/main(unlocked)')
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature')
+})
+
+const mergeOf = (branch, current) =>
+  mergeBannerModel({ mergeInProgress: true, mergeBranch: branch, conflicts: [{ path: 'a', sides: { ours: true, theirs: true } }] }, current)
+
+test('the banner title and buttons name plain branches as they are', () => {
+  const model = mergeOf('feature', 'main')
+  assert.equal(model.title, 'Merging feature into main')
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature')
+})
+
+test('a branch that only looks like an adjusted one stays as it is', () => {
+  const model = mergeOf('feature/adjusted-view', 'main')
+  assert.equal(model.title, 'Merging feature/adjusted-view into main')
+  assert.equal(model.conflicts[0].theirsLabel, 'Keep the version from feature/adjusted-view')
+})
+
+test('an adjusted branch (Windows) is named by the branch underneath, in the title and the buttons', () => {
+  const model = mergeOf('feature', 'adjusted/main(unlocked)')
+  assert.equal(model.title, 'Merging feature into main')
+  assert.equal(model.conflicts[0].oursLabel, 'Keep the version on main')
+  assert.equal(mergeOf('adjusted/feature(unlocked)', 'adjusted/main(unlocked)').title, 'Merging feature into main')
 })

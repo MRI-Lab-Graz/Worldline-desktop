@@ -77,7 +77,7 @@ test('only an ordinary folder with subject folders is asked whether it is a BIDS
 
 test('Create Project offers three plain choices and no longer talks about looking like BIDS', () => {
   const html = read('index.html')
-  for (const text of ['Start a new, empty project', 'Use a study folder I already have', 'Copy a project from a server or website', 'This will be a BIDS study']) assert.ok(html.includes(text), text)
+  for (const text of ['Start a new, empty project', 'Use a study folder I already have', 'Copy a project from a server or website']) assert.ok(html.includes(text), text)
   assert.doesNotMatch(html + read('app.js'), /If it looks like a BIDS/)
 })
 

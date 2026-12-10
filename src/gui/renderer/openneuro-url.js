@@ -9,6 +9,10 @@ export function openNeuroRepoAddress(text) {
     return null
   }
   if (url.protocol !== 'https:' || !['openneuro.org', 'www.openneuro.org'].includes(url.hostname)) return null
-  const id = /^\/datasets\/(ds\d{6})(?:\/|$)/i.exec(url.pathname)?.[1]
-  return id ? `https://github.com/OpenNeuroDatasets/${id.toLowerCase()}` : null
+  return openNeuroRepoAddressFromId(/^\/datasets\/(ds\d{6})(?:\/|$)/i.exec(url.pathname)?.[1])
+}
+
+// The one rule: only an exact dataset number such as ds000001 (no spaces, no path, no address) makes an address.
+export function openNeuroRepoAddressFromId(id) {
+  return typeof id === 'string' && /^ds\d{6}$/i.test(id) ? `https://github.com/OpenNeuroDatasets/${id.toLowerCase()}` : null
 }

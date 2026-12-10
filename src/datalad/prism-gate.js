@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile, readlink, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-const PRISM_MARKER = 'project.json'
+export const PRISM_MARKER = 'project.json'
 export const BIDS_MARKER = 'dataset_description.json'
 const MAX_MARKER_BYTES = 5 * 1024 * 1024
 const MAX_VERSION_SHOWN = 20

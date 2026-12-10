@@ -42,7 +42,6 @@ test('opening Sync notices a save somebody else sent; Check now says when the se
   const server = git(mine, 'remote', 'get-url', 'origin')
   await app.openProject(mine)
 
-  await app.page.click('#open-tools')
   await app.page.click('#project-nav-tile-sync')
   assert.match(await waitForTone('good'), /Everything is synced\. Checked at /)
 
@@ -60,4 +59,18 @@ test('opening Sync notices a save somebody else sent; Check now says when the se
   await rename(server, `${server}.gone`)
   await app.page.click('#sync-check-now')
   assert.match(await waitForTone('unknown'), /Could not check the server: .*Last successful check: /)
+})
+
+test('the Sync tab lists what is left before publishing, and Mark as version is next to Send', async () => {
+  const mine = await createGitRepoWithRemote(root)
+  await app.openProject(mine)
+  await app.page.click('#project-nav-tile-sync')
+  const items = () => app.page.$$eval('#publish-checklist li', (nodes) => nodes.map((n) => n.textContent))
+  await app.page.waitForFunction(() => /No version is marked/.test(document.getElementById('publish-checklist').textContent), null, { timeout: 30_000 })
+  assert.match((await items()).join('\n'), /Done: Everything is saved/)
+  assert.match((await items()).join('\n'), /To do: No version is marked/)
+  await app.page.fill('#tm-version-name', 'v1.0')
+  await app.page.click('#tm-mark-version')
+  await app.page.waitForFunction(() => /Done: A version is marked/.test(document.getElementById('publish-checklist').textContent), null, { timeout: 30_000 })
+  assert.match(git(mine, 'tag', '-l'), /v1\.0/)
 })

@@ -1,4 +1,4 @@
-// The navigation and "Work on this project" take the colour of what is worked on; the rest of the page keeps its
+// The navigation and the project tabs take the colour of what is worked on; the rest of the page keeps its
 // colours. Text on those colours must stay readable (WCAG 4.5:1).
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,7 +22,7 @@ const contrast = (a, b) => {
 }
 
 const root = vars(':root')
-const parts = ':is(.view-switch, .work-bar, .tools-nav, .save-view)'
+const parts = ':is(.view-switch, .tools-nav, .save-view)'
 const names = ['raw', 'analysis', 'unknown']
 const body = Object.fromEntries(names.map((view) => [view, vars(`body[data-view='${view}']`)]))
 const views = Object.fromEntries(names.map((view) => [view, { ...body[view], ...vars(`body[data-view='${view}'] ${parts}`) }]))
@@ -35,7 +35,7 @@ test('each view has its own colour: warm brown, blue #2f6f8f, grey', () => {
   for (const view of Object.values(views)) assert.equal(view['--teal'], 'var(--view-accent)')
 })
 
-test('only the navigation and "Work on this project" change: the page keeps its colours', () => {
+test('only the navigation and the project tabs change: the page keeps its colours', () => {
   for (const name of names) assert.deepEqual(Object.keys(body[name]), ['--view-accent'], name)
   assert.doesNotMatch(css, /body\[data-view[^{]*::after/, 'no frame around the window')
   for (const [, selector] of css.matchAll(/\n(body\[data-view[^{\n]*) \{/g)) {
@@ -82,4 +82,30 @@ test('browns follow the view inside those parts, and stay as written everywhere 
   assert.equal(views.raw['--view-h'], undefined, 'raw data keeps the browns as they are')
   assert.equal(views.analysis['--view-h'], '232')
   assert.equal(views.unknown['--view-c'], '0')
+})
+
+// WCAG 1.4.11: the dot on the Save tab must stand out 3:1 from every background a tab can have.
+test('the Save tab dot reaches 3:1 on the tab in every state and view', () => {
+  const rule = (selector) => {
+    const at = css.indexOf(`\n${selector} {`)
+    assert.ok(at !== -1, `${selector} is missing`)
+    return css.slice(at, css.indexOf('\n}', at))
+  }
+  const token = /background:\s*var\((--[\w-]+)\);/.exec(rule('.tab-marker-dot'))?.[1]
+  const dot = root[token]
+  assert.ok(dot, 'the dot takes its colour from a :root token')
+  const hex = (rgb) => '#' + rgb.map((n) => Number(n).toString(16).padStart(2, '0')).join('')
+  // A plain tab (hover changes only its border): its gradient stops, taken as fully opaque, the darker case.
+  const plain = [...rule('.onboarding-tile').matchAll(/rgba\((\d+), (\d+), (\d+), [\d.]+\)/g)].map((m) => hex(m.slice(1, 4)))
+  assert.doesNotMatch(rule('.onboarding-tile:hover'), /background/)
+  // The chosen tab starts at --teal-soft, which each view sets for the tabs.
+  const chosen = [root['--teal-soft'], ...names.map((name) => views[name]['--teal-soft'])]
+  for (const background of [...plain, ...chosen]) {
+    assert.ok(contrast(dot, background) >= 3, `the dot ${dot} on ${background} is only ${contrast(dot, background).toFixed(2)}:1`)
+  }
+})
+
+test('before there is an analysis the buttons are still readable: they have a colour without data-view', () => {
+  const plain = root['--view-accent'] ?? ''
+  assert.ok(contrast(plain, '#ffffff') >= 4.5, `no readable colour for the selected button: "${plain}"`)
 })

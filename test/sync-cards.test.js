@@ -134,7 +134,7 @@ test('markup: the Remote subsection in Setup holds the moved controls in order; 
   assert.match(setup, /<h4[^>]*id="setup-remote-heading"[^>]*tabindex="-1"[^>]*>Remote<\/h4>/)
   assert.match(setup, /id="setup-remote-line"/)
   assert.match(setup, /<p id="setup-remote-note"[^>]*role="status"[^>]*aria-live="polite"/)
-  assert.match(setup, /Adding a remote makes it the place Get updates and Send my saves use from now on\./)
+  assert.match(setup, /A remote you add becomes the place Get updates and Send my saves use from now on\. Only download is the exception/)
   const at = (id) => setup.indexOf(`id="${id}"`)
   for (const id of ['setup-remote-line', 'add-remote', 'add-remote-mode-folder', 'add-remote-mode-url', 'add-remote-location', 'add-remote-browse', 'add-remote-name', 'add-remote-connect', 'disconnect-remote']) {
     assert.ok(at(id) > 0, `${id} in Setup`)
@@ -160,9 +160,9 @@ test('wiring: the remote block renders from remoteSettingsState on Setup open an
 
 test('wiring: Add a Remote and Disconnect also write their outcome into #setup-remote-note with textContent', () => {
   const app = read('../src/gui/renderer/app.js')
-  const add = app.slice(app.indexOf("elements.addRemoteConnect.addEventListener('click'"), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
+  const add = app.slice(app.indexOf('async function connectAddRemote'), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
   assert.match(add, /setSetupRemoteNote\(`Connected to \$\{remoteName\} and sent your saves\.`, projectPath\)/)
-  assert.match(add, /setSetupRemoteNote\('Add a Remote failed[^']*', projectPath\)/)
+  assert.match(add, /setSetupRemoteNote\(`Add a Remote failed[^`]*`, projectPath\)/)
   assert.match(add, /runWorkflowCommand\('addRemote'/)
   assert.match(app, /function setSetupRemoteNote\(text, projectPath\) \{[\s\S]*?elements\.setupRemoteNote\.textContent = shown/)
   const dis = app.slice(app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"), app.indexOf("elements.refreshBranchesButton.addEventListener"))
@@ -180,7 +180,7 @@ test('wiring: the Sync link and the Home bar button open Setup at the Remote sub
   assert.match(app, /openRemoteSettingsButton\.addEventListener\('click', \(\) => openRemoteSettings\(\)\)/)
   const row = app.slice(app.indexOf("closest('button[data-add-remote]')"), app.indexOf("closest('button[data-add-remote]')") + 200)
   assert.match(row, /openRemoteSettings\(\{ openForm: true \}\)/)
-  assert.doesNotMatch(row, /showTools/)
+  assert.doesNotMatch(row, /showTab|showTools/)
 })
 
 test('noteIfCurrent: a result is shown only while the project it belongs to is still open', () => {
@@ -206,7 +206,7 @@ test('wiring: Disconnect is project-bound, gated while commands run, and re-sync
 test('wiring: the Setup note is only written for the open project and cleared when the project changes', () => {
   const app = read('../src/gui/renderer/app.js')
   assert.match(app, /function setSetupRemoteNote\(text, projectPath\) \{[\s\S]*noteIfCurrent\(projectPath, readProjectPath\(\), text\)/)
-  const add = app.slice(app.indexOf("elements.addRemoteConnect.addEventListener('click'"), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
+  const add = app.slice(app.indexOf('async function connectAddRemote'), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
   assert.doesNotMatch(add, /setSetupRemoteNote\([^)]*\)(?<!projectPath\))\n/)
   for (const call of add.match(/setSetupRemoteNote\(.*\)\n/g)) assert.match(call, /projectPath\)/, call)
   assert.match(app.slice(app.indexOf('function resetDataPanel'), app.indexOf('function resetDataPanel') + 300), /setupRemoteNote\.textContent = ''/)
@@ -282,7 +282,8 @@ test('wiring: opening Sync and Check now ask the server; only Check now may show
   assert.match(html, /<p id="sync-status-line" class="sync-state[^"]*" role="status">/)
   assert.match(html, /<button id="sync-check-now"[^>]*>Check now<\/button>/)
   assert.match(app, /syncCheckNow\.addEventListener\('click', \(\) => void checkServer\(\{ ask: true \}\)\)/)
-  assert.match(app, /target === 'sync-data-section'[\s\S]{0,80}checkServer\(\)/)
+  // Opening the Sync tab asks the server, without the trust question (no ask).
+  assert.match(app, /^document\.getElementById\('project-nav-tile-sync'\)\.addEventListener\('click', \(\) => void checkServer\(\)\)$/m)
   assert.match(app, /state\.pendingCommands\.delete\(commandName\)[\s\S]{0,900}\['update', 'push'\]\.includes\(commandName\) && syncShown\(\)/)
   assert.match(read('../src/gui/preload.js'), /checkRemote: \(projectPath, ask\) => ipcRenderer\.invoke\('adapter:checkRemote', projectPath, ask\)/)
   const handler = main.slice(main.indexOf("handle('adapter:checkRemote'"), main.indexOf("handle('adapter:checkRemote'") + 900)
@@ -294,4 +295,12 @@ test('wiring: opening Sync and Check now ask the server; only Check now may show
   // Get updates and Send stop a running check before they start.
   const run = main.slice(main.indexOf("handle('adapter:runCommand'"), main.indexOf("handle('adapter:runCommand'") + 600)
   assert.match(run, /await stopServerCheck\(\)/)
+})
+
+test('a click-started download from one remote (fetchRemote) also stops a running check, so two fetches never meet', () => {
+  const main = read('../src/gui/main.js')
+  const stops = /^ {2}if \((.*)\) await stopServerCheck\(\)$/m.exec(main.slice(main.indexOf("handle('adapter:runCommand'")))?.[1] ?? ''
+  for (const commandName of ['push', 'pushTags', 'update', 'fetchRemote']) {
+    assert.equal(new Function('PUSHES', 'FETCHES', 'payload', `return ${stops}`)(new Set(['push', 'pushTags']), new Set(['fetchRemote']), { commandName }), true, commandName)
+  }
 })

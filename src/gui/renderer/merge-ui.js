@@ -1,7 +1,11 @@
 // Pure logic behind the Merge controls and the merge banner. DOM wiring is in app.js.
+import { mergeChoiceLabels } from './plain-words.js'
 
 // git-annex's own "adjusted/<branch>(unlocked)" branches (Windows) are internal; merging one is never what is meant.
 const ADJUSTED = /^adjusted\/(.+)\(\w+\)$/
+
+// The name the researcher knows: adjusted/main(unlocked) is just main.
+const plainBranch = (name) => (name ? (ADJUSTED.exec(name)?.[1] ?? name) : name)
 
 // On an adjusted branch the branch underneath is the same work: merging it in would do nothing.
 export function mergeCandidates(branches, currentBranch) {
@@ -36,11 +40,13 @@ export function mergeBannerModel(snapshot, currentBranch) {
   if (!snapshot?.mergeInProgress) {
     return { visible: false }
   }
-  const other = snapshot.mergeBranch ?? 'the other branch'
+  const ours = plainBranch(currentBranch)
+  const theirs = plainBranch(snapshot.mergeBranch)
+  const { keepOurs, keepTheirs } = mergeChoiceLabels({ ours, theirs })
   const conflicted = snapshot.conflicts ?? []
   return {
     visible: true,
-    title: `Merging ${snapshot.mergeBranch ?? 'the other branch'} into ${currentBranch ?? 'this branch'}`,
+    title: `Merging ${theirs ?? 'the other branch'} into ${ours ?? 'this branch'}`,
     summary:
       conflicted.length === 0
         ? 'Everything is decided. Finish the merge to save it.'
@@ -48,8 +54,8 @@ export function mergeBannerModel(snapshot, currentBranch) {
     canFinish: conflicted.length === 0,
     conflicts: conflicted.map((file) => ({
       path: file.path,
-      oursLabel: file.sides?.ours === false ? 'Keep it deleted' : "Keep this branch's version",
-      theirsLabel: file.sides?.theirs === false ? 'Keep it deleted' : `Keep ${other}'s version`
+      oursLabel: file.sides?.ours === false ? 'Keep it deleted' : keepOurs,
+      theirsLabel: file.sides?.theirs === false ? 'Keep it deleted' : keepTheirs
     }))
   }
 }

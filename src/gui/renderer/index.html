@@ -86,14 +86,17 @@
             <button id="identity-open" class="button button-ghost button-inline" type="button">Set…</button>
           </div>
           <h4 class="setup-subtitle">Connection favorites</h4>
-          <p class="lede-small">Give a place you use often a short name, such as your lab server or OpenNeuro. You then pick it by name when you create a project. This only remembers the address on this computer; set up the server connection (ssh) beforehand.</p>
+          <p class="lede-small">Give a place you use often a short name, such as your lab server or OpenNeuro. You then pick it by name when you create a project. This only remembers the address on this computer.</p>
           <ul id="favorites-list" class="favorites-list"></ul>
           <div class="field-row favorites-form">
             <input id="favorites-name" type="text" maxlength="40" placeholder="Name, e.g. Lab server" aria-label="Favorite name" autocomplete="off" />
-            <input id="favorites-address" type="text" maxlength="500" placeholder="Address, e.g. ssh://lab-server/data/projects/" aria-label="Favorite address" autocomplete="off" spellcheck="false" />
+            <input id="favorites-address" type="text" maxlength="500" placeholder="Address, e.g. \\server\share\projects  or  https://openneuro.org" aria-label="Favorite address" autocomplete="off" spellcheck="false" />
             <button id="favorites-add" class="button button-ghost button-inline" type="button">Add</button>
           </div>
           <p id="favorites-note" class="lede-small" role="status"></p>
+          <details class="advanced-ssh"><summary>Server with an SSH login (advanced)</summary>
+            <p class="lede-small">You can also save a server you log in to with a key, for example <code>ssh://lab-server/data/projects/</code>. Set up the login on this computer first (try <code>ssh your-server</code> in a terminal). Then paste the address above and press Add. When you create a project, pick the server by name, and press Browse to click through its folders.</p>
+          </details>
         </details>
 
         <details class="setup-section" id="setup-project">
@@ -126,18 +129,34 @@
           <p class="lede-small">A remote is the other place your saves are shared with, such as a USB drive, a network share or an online repository.</p>
           <p id="setup-remote-line" class="sync-remote-line"></p>
           <p id="setup-remote-reason" class="lede-small"></p>
-          <p class="lede-small">Adding a remote makes it the place Get updates and Send my saves use from now on.</p>
+          <p class="lede-small">A remote you add becomes the place Get updates and Send my saves use from now on. Only download is the exception: nothing is ever sent there, and a remote you already have stays in charge.</p>
           <fieldset id="setup-remote-fieldset" class="remote-fieldset" aria-describedby="setup-remote-reason">
             <legend class="sr-only">Add a Remote</legend>
             <details id="add-remote" class="branch-details">
               <summary>Add a Remote</summary>
               <p class="lede-small">
                 Keep a second copy on a USB drive or network share, or connect an empty repository you created on
-                GIN, GitHub or GitLab. The first time, all your saves are sent.
+                GIN, GitHub or GitLab. When you choose to send, all your saves are sent the first time.
               </p>
+              <div class="quick-choices" role="group" aria-labelledby="add-remote-quick-label">
+                <span id="add-remote-quick-label">Quick choices</span>
+                <button id="add-remote-place-openneuro" class="button button-ghost button-inline" type="button" aria-pressed="false">OpenNeuro</button>
+              </div>
+              <div id="add-remote-place-fields" hidden>
+                <label class="field">
+                  <span>Dataset number</span>
+                  <input id="add-remote-dataset-id" type="text" placeholder="ds000001" autocomplete="off" spellcheck="false" aria-describedby="add-remote-dataset-message" />
+                </label>
+                <p id="add-remote-dataset-message" class="lede-small" role="status" aria-live="polite"></p>
+                <fieldset class="remote-access">
+                  <legend>What do you want to do with it?</legend>
+                  <label><input type="radio" name="add-remote-access" id="add-remote-access-read" value="read" checked /> Only download (read)</label>
+                  <label><input type="radio" name="add-remote-access" id="add-remote-access-write" value="write" /> Download and send my saves (read and write)</label>
+                </fieldset>
+              </div>
               <div class="get-remote-mode-row">
                 <label><input type="radio" name="add-remote-mode" id="add-remote-mode-folder" value="folder" checked /> Folder</label>
-                <label><input type="radio" name="add-remote-mode" id="add-remote-mode-url" value="url" /> Repository URL</label>
+                <label><input type="radio" name="add-remote-mode" id="add-remote-mode-url" value="url" /> Web address of a repository</label>
               </div>
               <label class="field">
                 <span>Location</span>
@@ -350,7 +369,10 @@
                     <button id="pick-get-remote-network-path" class="button button-ghost button-inline" type="button">Browse</button>
                   </div>
                 </label>
-                <p class="hint-inline">UNC paths (\\server\share), smb:// URLs, any locally-mounted network folder, or a server you log in to with ssh (ssh://server/folder, then Browse).</p>
+                <p class="hint-inline">UNC paths (\\server\share), smb:// URLs, any locally-mounted network folder.</p>
+                <details class="advanced-ssh"><summary>Server with an SSH login (advanced)</summary>
+                  <p class="hint-inline">Type the address as <code>ssh://server/folder</code> in the box above, then press Browse to click through the server's folders. The login must already work on this computer.</p>
+                </details>
               </div>
             </div>
 
@@ -376,10 +398,24 @@
               This is a BIDS study
             </label>
 
-            <label class="power-toggle-wrap" id="create-project-bids-row" for="create-project-bids">
-              <input type="checkbox" id="create-project-bids" />
-              This will be a BIDS study
-            </label>
+            <fieldset class="remote-access" id="create-project-kind-row">
+              <legend>Kind of project</legend>
+              <label class="get-remote-mode-option">
+                <input type="radio" name="create-project-kind" id="create-kind-plain" value="plain" checked />
+                Ordinary folder
+              </label>
+              <p class="hint-inline">Any files, in any folders you like.</p>
+              <label class="get-remote-mode-option">
+                <input type="radio" name="create-project-kind" id="create-kind-bids" value="bids" />
+                BIDS study
+              </label>
+              <p class="hint-inline">Brain-imaging data in the BIDS layout. Each Save checks that it follows BIDS.</p>
+              <label class="get-remote-mode-option">
+                <input type="radio" name="create-project-kind" id="create-kind-prism" value="prism" />
+                PRISM study
+              </label>
+              <p class="hint-inline">A BIDS study that also holds surveys and other measures. From the second Save on, the app checks it with PRISM. Open the project in PRISM Studio to add authors and keywords first.</p>
+            </fieldset>
 
             <p class="hint-inline" id="create-project-path-hint">
               A new, empty folder with this name is made inside the location.
@@ -395,15 +431,6 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
-        <button id="open-tools" class="button button-primary work-bar" type="button" aria-controls="project-tools" aria-expanded="false">
-          <span class="work-bar-main">
-            <span class="work-bar-open">Work on this project <span aria-hidden="true">▸</span></span>
-            <span class="work-bar-close">Hide tools <span aria-hidden="true">▾</span></span>
-          </span>
-          <span class="work-bar-hint">Files, Sync, History, Run &amp; record, Health, Branches &amp; Ignore</span>
-        </button>
-        <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
-          <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">
           <div class="project-strip-identity">
             <span id="current-project-icon" class="project-strip-icon" aria-hidden="true">📁</span>
@@ -428,7 +455,7 @@
           <div class="strip-state-group">
             <span id="current-project-badge" class="badge badge-unknown">Unknown</span>
             <button id="current-project-bids-badge" class="badge badge-bids badge-button" type="button" hidden>BIDS</button>
-            <button id="current-project-prism-badge" class="badge badge-bids badge-button" type="button" hidden>PRISM</button>
+            <button id="current-project-prism-badge" class="badge badge-bids badge-button" type="button" title="PRISM project (a BIDS dataset with a PRISM project.json)" hidden>PRISM</button>
           </div>
         </div>
         <div id="project-strip-now" class="project-strip-part project-strip-now">
@@ -447,10 +474,51 @@
         </div>
       </section>
 
+      <p id="start-notice" class="hint-inline start-notice" role="status" hidden>
+        <span id="start-notice-text"></span>
+        <button id="start-notice-button" type="button" class="button button-ghost button-inline"></button>
+      </p>
+
       <section id="running-commands" class="card running-commands" role="status" aria-label="Running commands" hidden></section>
 
       <section id="project-nav-group" class="onboarding-group" hidden>
-        <div id="project-home">
+          <div class="tools-layout">
+          <div class="onboarding-picker project-nav-picker tools-nav" role="tablist" aria-orientation="vertical" aria-label="Project">
+            <button type="button" class="onboarding-tile" id="project-nav-tile-save" data-nav-target="project-home" role="tab" aria-selected="true" aria-controls="project-home">
+              <span class="onboarding-tile-icon" aria-hidden="true">💾</span>
+              <span class="onboarding-tile-label">Save</span>
+              <span class="tab-marker" id="save-tab-marker" hidden>
+                <span class="tab-marker-dot" aria-hidden="true"></span>
+                <span class="sr-only" id="save-tab-marker-text"></span>
+              </span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="files-panel" role="tab" aria-selected="false" aria-controls="files-panel">
+              <span class="onboarding-tile-icon" aria-hidden="true">🗂️</span>
+              <span class="onboarding-tile-label">Files</span>
+            </button>
+            <button type="button" class="onboarding-tile" id="project-nav-tile-sync" data-nav-target="sync-data-section" role="tab" aria-selected="false" aria-controls="sync-data-section" hidden>
+              <span class="onboarding-tile-icon" aria-hidden="true">🔄</span>
+              <span class="onboarding-tile-label">Sync</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="time-machine-zone" role="tab" aria-selected="false" aria-controls="time-machine-zone">
+              <span class="onboarding-tile-icon" aria-hidden="true">⏳</span>
+              <span class="onboarding-tile-label">History</span>
+            </button>
+            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
+              <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
+              <span class="onboarding-tile-label">Run &amp; record</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="project-health-panel" role="tab" aria-selected="false" aria-controls="project-health-panel">
+              <span class="onboarding-tile-icon" aria-hidden="true">🩺</span>
+              <span class="onboarding-tile-label">Health</span>
+            </button>
+            <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
+              <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
+              <span class="onboarding-tile-label">Branches &amp; Ignore</span>
+            </button>
+          </div>
+            <div class="tools-panels">
+        <div id="project-home" role="tabpanel" aria-labelledby="project-nav-tile-save">
           <section id="merge-banner" class="card status-box" aria-labelledby="merge-banner-title" hidden>
             <div class="section-head branch-head">
               <h3 id="merge-banner-title">Merge in progress</h3>
@@ -545,36 +613,6 @@
           </details>
         </section>
         </div>
-        <div id="project-tools" hidden>
-          <button id="close-tools" class="button button-ghost button-inline" type="button"><span aria-hidden="true">←</span> Back to project</button>
-          <div class="tools-layout">
-          <div class="onboarding-picker project-nav-picker tools-nav" role="tablist" aria-orientation="vertical" aria-label="Project tools">
-            <button type="button" class="onboarding-tile" data-nav-target="files-panel" role="tab" aria-selected="false" aria-controls="files-panel">
-              <span class="onboarding-tile-icon" aria-hidden="true">🗂️</span>
-              <span class="onboarding-tile-label">Files</span>
-            </button>
-            <button type="button" class="onboarding-tile" id="project-nav-tile-sync" data-nav-target="sync-data-section" role="tab" aria-selected="false" aria-controls="sync-data-section" hidden>
-              <span class="onboarding-tile-icon" aria-hidden="true">🔄</span>
-              <span class="onboarding-tile-label">Sync</span>
-            </button>
-            <button type="button" class="onboarding-tile" data-nav-target="time-machine-zone" role="tab" aria-selected="false" aria-controls="time-machine-zone">
-              <span class="onboarding-tile-icon" aria-hidden="true">⏳</span>
-              <span class="onboarding-tile-label">History</span>
-            </button>
-            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
-              <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
-              <span class="onboarding-tile-label">Run &amp; record</span>
-            </button>
-            <button type="button" class="onboarding-tile" data-nav-target="project-health-panel" role="tab" aria-selected="false" aria-controls="project-health-panel">
-              <span class="onboarding-tile-icon" aria-hidden="true">🩺</span>
-              <span class="onboarding-tile-label">Health</span>
-            </button>
-            <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
-              <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
-              <span class="onboarding-tile-label">Branches &amp; Ignore</span>
-            </button>
-          </div>
-            <div class="tools-panels">
 
         <section id="sync-data-section" class="card reveal" aria-labelledby="sync-data-title" role="tabpanel" hidden>
           <div class="section-head">
@@ -601,6 +639,25 @@
             </div>
             <p id="sync-update-help" class="sr-only"></p>
             <p id="sync-publish-help" class="sr-only"></p>
+          </div>
+          <label class="field">
+            <span>Mark as version</span>
+            <div class="field-row">
+              <input id="tm-version-name" type="text" placeholder="v1.0-submission" />
+              <button id="tm-mark-version" class="button button-ghost button-inline" type="button">Mark</button>
+            </div>
+          </label>
+          <p class="hint-inline">
+            Gives your latest save (or the one picked in History) a permanent name you can cite in a paper. Send my saves sends it to your remote.
+          </p>
+          <p id="sync-version-output" class="lede-small" role="status" hidden></p>
+          <h3>Before you publish</h3>
+          <ul id="publish-checklist" class="publish-checklist"></ul>
+          <h3>Where to publish</h3>
+          <div class="publish-guide">
+            <p><strong>OpenNeuro</strong>: choose it for brain imaging data in the BIDS format that you want others to reuse. <a href="https://openneuro.org/" target="_blank" rel="noopener noreferrer">Open OpenNeuro</a></p>
+            <p><strong>Zenodo</strong>: choose it when you need a permanent citation (a DOI) for data or results of any kind. <a href="https://zenodo.org/" target="_blank" rel="noopener noreferrer">Open Zenodo</a></p>
+            <p><strong>OSF</strong>: choose it to share a whole project with your team, and to make it public later if you wish. <a href="https://osf.io/" target="_blank" rel="noopener noreferrer">Open OSF</a></p>
           </div>
           <p id="sync-actions-quiet" class="lede-small" hidden></p>
           <p id="remote-info" class="lede-small" hidden></p>
@@ -667,43 +724,6 @@
           <div class="section-head">
             <h2 id="setup-zone-title">Branches &amp; Ignore Rules</h2>
           </div>
-          <section class="branch-box" aria-labelledby="branch-management-title">
-            <div class="section-head branch-head">
-              <h3 id="branch-management-title">Branch</h3>
-              <button id="refresh-branches" class="button button-ghost button-inline" type="button">Refresh</button>
-            </div>
-
-            <label class="field">
-              <span>Switch To Branch</span>
-              <div class="field-row">
-                <select id="branch-select"></select>
-                <button id="switch-branch" class="button button-ghost button-inline" type="button">Switch</button>
-              </div>
-            </label>
-
-            <label class="field">
-              <span>New Branch Name</span>
-              <div class="field-row">
-                <input id="new-branch-name" type="text" placeholder="feature/my-analysis" />
-                <button id="create-branch" class="button button-ghost button-inline" type="button">Create</button>
-              </div>
-            </label>
-
-            <label class="field">
-              <span>Merge Into Current Branch</span>
-              <div class="field-row">
-                <select id="merge-branch-select"></select>
-                <button id="merge-branch" class="button button-ghost button-inline" type="button">Merge</button>
-              </div>
-            </label>
-
-            <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
-            <p id="analysis-folder-note" class="hint-inline analysis-text" hidden>
-              This folder is for one analysis and stays on it. To switch, merge or start another analysis, open the raw data
-              folder.
-            </p>
-          </section>
-
           <section class="status-box" aria-labelledby="analysis-title">
             <div class="section-head branch-head">
               <h3 id="analysis-title">New analysis</h3>
@@ -721,9 +741,53 @@
               </div>
             </label>
             <p id="analysis-status" class="hint-inline analysis-text" role="status"></p>
-            <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
-            <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
           </section>
+
+          <p id="analysis-folder-note" class="hint-inline analysis-text" hidden>
+            This folder is for one analysis and stays on it. To switch, merge or start another analysis, open the raw data
+            folder.
+            </p>
+
+          <details id="parallel-work" class="branch-details">
+            <summary>Advanced: work in parallel</summary>
+            <section class="branch-box" aria-labelledby="branch-management-title">
+              <div class="section-head branch-head">
+                <h3 id="branch-management-title">Branch</h3>
+                <button id="refresh-branches" class="button button-ghost button-inline" type="button">Refresh</button>
+              </div>
+
+              <label class="field">
+                <span>Switch To Branch</span>
+                <div class="field-row">
+                  <select id="branch-select"></select>
+                  <button id="switch-branch" class="button button-ghost button-inline" type="button">Switch</button>
+                </div>
+              </label>
+
+              <label class="field">
+                <span>New Branch Name</span>
+                <div class="field-row">
+                  <input id="new-branch-name" type="text" placeholder="feature/my-analysis" />
+                  <button id="create-branch" class="button button-ghost button-inline" type="button">Create</button>
+                </div>
+              </label>
+
+              <label class="field">
+                <span>Merge Into Current Branch</span>
+                <div class="field-row">
+                  <select id="merge-branch-select"></select>
+                  <button id="merge-branch" class="button button-ghost button-inline" type="button">Merge</button>
+                </div>
+              </label>
+
+              <p id="branch-status" class="branch-status branch-status-idle">Choose a project to manage branches.</p>
+            </section>
+
+              <section class="status-box" aria-label="Branches">
+              <h4 id="analysis-list-heading" class="setup-subtitle">Branches</h4>
+              <ul id="analysis-list" class="analysis-list" aria-labelledby="analysis-list-heading"></ul>
+              </section>
+          </details>
 
           <section class="status-box" aria-labelledby="ignore-rules-title">
             <div class="section-head branch-head">
@@ -736,24 +800,24 @@
             </div>
             <p class="lede-small">
               Some files should never be tracked or saved — like macOS <code>.DS_Store</code> files, editor
-              caches, or temporary outputs. Adding them to <code>.gitignore</code> keeps them out of "Files To
-              Save" for good. Nested datasets are separate repositories, so a pattern only takes effect in the
-              dataset(s) you apply it to below.
+              caches, or temporary outputs. Listing them here keeps them out of "Files To
+              Save" for good. Parts of a project are separate, so a pattern only takes effect in the
+              parts you apply it to below.
             </p>
             <div class="ignore-rules-scope-summary">
               <label class="ignore-rules-scope-option">
                 <input type="checkbox" id="ignore-rules-scope-root" data-scope-path="." />
-                <span>Root dataset only</span>
+                <span>This project only</span>
               </label>
               <button id="ignore-rules-scope-select-all" class="button button-ghost button-inline" type="button">
-                All datasets
+                Every part
               </button>
               <button id="ignore-rules-scope-select-none" class="button button-ghost button-inline" type="button">
                 None
               </button>
             </div>
             <details id="ignore-rules-scope-details" class="branch-details">
-              <summary id="ignore-rules-scope-summary-label">Choose specific nested datasets</summary>
+              <summary id="ignore-rules-scope-summary-label">Choose parts</summary>
               <div id="ignore-rules-scope-tree" class="ignore-rules-scope-tree">
                 <p class="hint-inline">Choose a project to manage ignore rules.</p>
               </div>
@@ -769,7 +833,7 @@
             </label>
             <div class="action-strip">
               <button id="ignore-rules-apply" class="button button-primary" type="button" disabled>
-                Add To .gitignore
+                Ignore these files
               </button>
             </div>
             <div id="ignore-rules-output" class="panel panel-muted panel-compact">
@@ -858,15 +922,8 @@
               <p class="hint-inline">
                 Creates a new branch starting at this save point. Your current work stays untouched.
               </p>
-              <label class="field">
-                <span>Mark As Version</span>
-                <div class="field-row">
-                  <input id="tm-version-name" type="text" placeholder="v1.0-submission" />
-                  <button id="tm-mark-version" class="button button-ghost button-inline" type="button">Mark</button>
-                </div>
-              </label>
               <p class="hint-inline">
-                Gives this save point a permanent name you can cite in a paper. Send my saves sends it to your remote.
+                To give a save point a permanent name you can cite in a paper, use Mark as version on the Sync tab.
               </p>
             </div>
 
@@ -875,7 +932,6 @@
         </section>
             </div>
           </div>
-        </div>
       </section>
 
       <details id="command-log" class="card command-log" hidden>

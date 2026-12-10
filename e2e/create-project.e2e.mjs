@@ -1,7 +1,13 @@
-// Real Electron. Create Project: the placeholder asks for the right folder, and saved servers are one click away.
+// Real Electron. Create Project: the placeholder asks for the right folder, saved servers are one click away, and a new
+// project is an ordinary folder, a BIDS or a PRISM study, chosen once, showing one badge.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { launchApp } from './electron-driver.mjs'
+import { createTempRoot } from './fixtures.mjs'
 
 let app
 const run = (fn, arg) => app.page.evaluate(fn, arg)
@@ -50,4 +56,98 @@ test('saved servers are icons under Network Folder, web addresses under Remote U
   assert.equal(await run(() => document.getElementById('get-remote-source-url').value), 'https://github.com/OpenNeuroDatasets/')
   await click('#favorites-list button')
   assert.deepEqual(await icons('network-favorites'), ['Share'])
+})
+
+// Creates `name` in a fresh location with the chosen kind and waits until the app has opened it.
+let root
+const create = async (name, kind) => {
+  root ??= await createTempRoot()
+  await click('#create-source-new')
+  await run(([location, n, k]) => {
+    const set = (id, value) => {
+      const input = document.getElementById(id)
+      input.value = value
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    set('create-project-path', location)
+    set('create-project-name', n)
+    document.getElementById(`create-kind-${k}`).click()
+    document.getElementById('create-project').click()
+  }, [root, name, kind])
+  const path = join(root, name)
+  await app.page.waitForFunction((p) => document.getElementById('current-project-path').textContent === p, path, { timeout: 90_000 })
+  return path
+}
+// Detection arrives asynchronously: wait until the badges show what is expected, then check that they stay so.
+const badgesMatch = (e) => {
+  const shown = (id) => !document.getElementById(id).hidden
+  return shown('current-project-bids-badge') === e.bids && shown('current-project-prism-badge') === e.prism
+}
+const badges = async (expected) => {
+  await app.page.waitForFunction(badgesMatch, expected, { timeout: 30_000 })
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assert.equal(await run(badgesMatch, expected), true, JSON.stringify(expected))
+}
+const save = async (message) => {
+  await app.page.waitForFunction(() => !document.getElementById('save-project').disabled, undefined, { timeout: 30_000 })
+  await run((m) => {
+    document.getElementById('command-output').textContent = ''
+    const input = document.getElementById('message')
+    input.value = m
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    document.getElementById('save-project').click()
+  }, message)
+}
+const said = (text) => app.page.waitForFunction((t) => document.getElementById('command-output').textContent.includes(t), text, { timeout: 90_000 })
+const tracked = (path) => execFileSync('git', ['-C', path, 'ls-tree', '--name-only', 'HEAD'], { encoding: 'utf8' })
+
+test('the Create form asks one question, Ordinary folder by default', async () => {
+  await click('#create-source-new')
+  assert.equal(await run(() => document.getElementById('create-project-kind-row').hidden), false)
+  assert.equal(await run(() => document.querySelector('input[name="create-project-kind"]:checked').value), 'plain')
+  await click('#create-source-existing')
+  assert.equal(await run(() => document.getElementById('create-project-kind-row').hidden), true, 'only for a new project')
+})
+
+test('an ordinary project gets no marker and no badge', async () => {
+  const path = await create('plain one', 'plain')
+  await badges({ bids: false, prism: false })
+  assert.equal(existsSync(join(path, 'dataset_description.json')), false)
+  assert.equal(existsSync(join(path, 'project.json')), false)
+})
+
+test('a BIDS project gets its marker and only the BIDS badge', async () => {
+  const path = await create('bids one', 'bids')
+  await badges({ bids: true, prism: false })
+  assert.equal(existsSync(join(path, 'project.json')), false)
+})
+
+test('a PRISM project gets both markers and only the PRISM badge; its first Save passes without a validator', async () => {
+  const path = await create('prism one', 'prism')
+  await badges({ bids: false, prism: true })
+  assert.equal(JSON.parse(await readFile(join(path, 'dataset_description.json'), 'utf8')).BIDSVersion, '1.8.0')
+  assert.match(JSON.parse(await readFile(join(path, 'project.json'), 'utf8')).PRISM.Version, /^\d+\.\d+\.\d+$/)
+  await save('first save')
+  await said('Saved')
+  assert.match(tracked(path), /project\.json/)
+  await writeFile(join(path, 'notes.txt'), 'x')
+  await save('second save') // now checked: no validator, so the app says what to do
+  await said('Open Setup and click Install under PRISM Validator')
+  assert.doesNotMatch(tracked(path), /notes\.txt/)
+})
+
+const skip = process.platform === 'win32' ? 'fake validator is a shell script' : false
+test('with the validator saying valid, a new PRISM project saves the first and the second time', { skip }, async () => {
+  const bin = join(app.userDataDir, 'env', 'bin')
+  await mkdir(bin, { recursive: true })
+  await writeFile(join(bin, 'prism-validator'), `#!/bin/sh\necho '{"valid":true,"issues":[],"summary":{"errors":0}}'\n`)
+  await chmod(join(bin, 'prism-validator'), 0o755)
+  const path = await create('prism two', 'prism')
+  await badges({ bids: false, prism: true })
+  await save('first save')
+  await said('Saved')
+  await writeFile(join(path, 'notes.txt'), 'x')
+  await save('second save')
+  await said('Saved')
+  assert.match(tracked(path), /notes\.txt/)
 })

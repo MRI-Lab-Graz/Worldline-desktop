@@ -51,10 +51,11 @@ test.after(async () => {
   await app?.close()
 })
 
-test('Home shows Save with no navigation; Tools is closed', async () => {
+test('an opened project shows the Save tab; the other tabs wait', async () => {
   const visible = (id) => app.page.evaluate((elementId) => document.getElementById(elementId).offsetParent !== null, id)
   assert.equal(await visible('save-project'), true)
-  assert.equal(await visible('project-tools'), false)
+  assert.equal(await visible('files-panel'), false)
+  assert.equal(await app.page.getAttribute('[data-nav-target="project-home"]', 'aria-selected'), 'true')
 })
 
 test('Add a Remote creates an annex-ready folder copy and publishes the data to it', async () => {
@@ -95,7 +96,6 @@ test('Free up space on the file row removes the local copy now that the backup h
   const dropButton = '[data-data-action="drop"][data-data-path="data.bin"]'
   await app.page.evaluate(() => {
     window.confirm = () => true
-    if (document.getElementById('project-tools').hidden) document.getElementById('open-tools').click() // Tools ▸ toggles
     document.querySelector('[data-nav-target="files-panel"]').click()
   })
   await app.page.waitForSelector(dropButton)
@@ -148,7 +148,6 @@ test('a version marked in git reaches the remote on Publish', async () => {
 
 test('Time Machine marks the datalad run commit and shows its command', async () => {
   await app.page.evaluate(() => {
-    if (document.getElementById('project-tools').hidden) document.getElementById('open-tools').click() // Tools ▸ toggles
     document.querySelector('[data-nav-target="time-machine-zone"]').click()
   })
   await app.page.waitForSelector('.run-chip', { timeout: 30_000 })

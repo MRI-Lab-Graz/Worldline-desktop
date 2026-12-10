@@ -1,4 +1,5 @@
 :root {
+  --view-accent: #9f680a; /* the switch at the top, before there is an analysis (no data-view yet) */
   --header-control-height: 2.5rem; /* header buttons and the small logo share one height */
   --bg-warm: #ffffff;
   --bg-accent: #f6f6f6;
@@ -11,6 +12,7 @@
   --orange: #b06d2d;
   --yellow: #ffa200;
   --pink: #ff6584;
+  --pink-strong: #c42b52; /* --pink darkened to 3:1 on every tab background: the Save tab dot */
   --mono: 'SFMono-Regular', 'Cascadia Mono', 'Aptos Mono', 'Avenir Next Mono', ui-monospace, Menlo, monospace;
   --display: 'Avenir Next', 'Segoe UI Variable', 'Aptos', 'Helvetica Neue', sans-serif;
   --shadow: 0 10px 32px rgba(61, 42, 9, 0.14);
@@ -385,37 +387,6 @@ body {
   color: var(--ink-soft);
 }
 
-.work-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  column-gap: 14px;
-  row-gap: 2px;
-  width: 100%;
-  min-height: 3.25rem;
-  font-size: 1.15rem;
-  font-weight: 700;
-}
-
-.work-bar-hint {
-  font-size: 0.85rem;
-  font-weight: 400;
-  opacity: 0.85;
-}
-
-.work-bar-close {
-  display: none;
-}
-
-.work-bar[aria-expanded="true"] .work-bar-open {
-  display: none;
-}
-
-.work-bar[aria-expanded="true"] .work-bar-close {
-  display: inline;
-}
-
 .strip-state-group {
   display: flex;
   align-items: center;
@@ -536,16 +507,11 @@ a.button {
   letter-spacing: 0.01em;
 }
 
-.hero-meta-idle {
+.hero-meta-idle,
+.hero-meta-reminder {
   color: oklch(from #716145 l var(--view-c, c) var(--view-h, h));
   background: oklch(from rgba(245, 239, 228, 0.84) l var(--view-c, c) var(--view-h, h));
   border-color: oklch(from rgba(167, 147, 112, 0.34) l var(--view-c, c) var(--view-h, h));
-}
-
-.hero-meta-reminder {
-  color: #5f1423;
-  background: rgba(239, 213, 218, 0.9);
-  border-color: rgba(121, 27, 46, 0.34);
 }
 
 .hero-meta-alert {
@@ -768,6 +734,30 @@ h2 {
   align-items: center;
   margin-bottom: 12px;
   flex-wrap: wrap;
+}
+
+.quick-choices {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.quick-choices button[aria-pressed='true'] {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+  font-weight: 600;
+}
+
+.remote-access {
+  border: 0;
+  margin: 0 0 12px 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .get-remote-mode-option {
@@ -1129,13 +1119,6 @@ h2 {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-}
-
-.history-hash {
-  font-family: var(--mono);
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: oklch(from #846228 l var(--view-c, c) var(--view-h, h));
 }
 
 .history-age {
@@ -2217,12 +2200,30 @@ select:disabled {
 }
 
 .tools-nav .onboarding-tile {
+  position: relative;
   grid-auto-flow: column;
   justify-content: start;
   justify-items: start;
   align-items: center;
   padding: 10px 14px;
   border-radius: 12px;
+}
+
+/* A dot, out of the layout: it cannot widen the tab or the page. The words for it are in the .sr-only text. */
+.tab-marker {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+}
+
+.tab-marker-dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pink-strong);
+  border: 2px solid #fff;
+  box-sizing: content-box;
 }
 
 .tools-nav .onboarding-tile-icon {
@@ -2239,9 +2240,14 @@ select:disabled {
   min-width: 0;
 }
 
-@media (max-width: 800px) {
+/* Narrow window: the tab column becomes a row above the panel, so it never widens the page. */
+@media (max-width: 980px) {
   .tools-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .onboarding-picker.project-nav-picker.tools-nav {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   }
 }
 
@@ -2603,6 +2609,28 @@ select:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Before you publish: the tick or "To do" starts every line, so colour is never the only sign. */
+.publish-checklist {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.publish-checklist li {
+  overflow-wrap: anywhere;
+}
+
+.publish-checklist .publish-todo {
+  color: #6b4a05;
+}
+
+.publish-guide p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
 #remote-info {
   display: none;
 }
@@ -2739,7 +2767,7 @@ select:disabled {
   color: var(--muted, inherit);
 }
 
-/* Raw data or analysis: the line at the top, the switch, "Work on this project", the tool navigation and a warning
+/* Raw data or analysis: the line at the top, the switch, the project tabs and a warning
    in the Save area take a colour, and the top line says it in words (describeView in analysis-view.js). The rest of the page keeps
    its colours. Set only for projects with an analysis. --view-h and --view-c turn the browns written above as
    oklch(from <brown> l var(--view-c, c) var(--view-h, h)): unset, they stay as written. Same lightness, so text
@@ -2748,7 +2776,7 @@ body[data-view='raw'] {
   --view-accent: #9f680a;
 }
 
-body[data-view='raw'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
+body[data-view='raw'] :is(.view-switch, .tools-nav, .save-view) {
   --teal: var(--view-accent);
   --teal-soft: #f7ecd9;
 }
@@ -2757,7 +2785,7 @@ body[data-view='analysis'] {
   --view-accent: #2f6f8f;
 }
 
-body[data-view='analysis'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
+body[data-view='analysis'] :is(.view-switch, .tools-nav, .save-view) {
   --view-h: 232;
   --teal: var(--view-accent);
   --teal-soft: #dcecf5;
@@ -2768,7 +2796,7 @@ body[data-view='unknown'] {
   --view-accent: #55524e;
 }
 
-body[data-view='unknown'] :is(.view-switch, .work-bar, .tools-nav, .save-view) {
+body[data-view='unknown'] :is(.view-switch, .tools-nav, .save-view) {
   --view-c: 0;
   --teal: var(--view-accent);
   --teal-soft: #e6e6e6;

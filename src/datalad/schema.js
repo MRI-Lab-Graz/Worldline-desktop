@@ -92,6 +92,10 @@ export const COMMAND_SCHEMAS = Object.freeze({
     required: ['projectPath', 'relativePath'],
     optional: ['procedure']
   },
+  fetchRemote: {
+    required: ['projectPath', 'remoteName'],
+    optional: []
+  },
   disconnectRemote: {
     required: ['projectPath', 'remoteName'],
     optional: []
@@ -118,6 +122,7 @@ const LEADING_DASH_FIELDS = Object.freeze({
   nestSubdataset: ['procedure'],
   nestSubdatasets: ['procedure'],
   disconnectRemote: ['remoteName'],
+  fetchRemote: ['remoteName'],
   run: ['message', 'command']
 })
 

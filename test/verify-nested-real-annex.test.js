@@ -31,6 +31,9 @@ async function nestedProject() {
   await writeFile(join(dir, 'sub-01', 'anat', 'T1w ü.nii'), binary('brain'))
   const nested = await adapter().runCommand('nestSubdataset', { projectPath: dir, relativePath: 'sub-01', procedure: 'text2git' })
   assert.equal(nested.ok, true, nested.stderr)
+  const inside = (...args) => git(join(dir, 'sub-01'), '-c', 'core.quotepath=false', ...args)
+  const annexed = inside('annex', 'find', '--anything')
+  assert.match(annexed, /T1w/, `the nested file is not annexed\n--- annex find\n${annexed}\n--- ls-files -s\n${inside('ls-files', '-s')}\n--- branch\n${inside('branch', '-a')}\n--- nesting said\n${nested.stderr}`)
   return dir
 }
 
@@ -46,7 +49,7 @@ test('verify checks the files of nested datasets too, under their full path', { 
   const dir = await nestedProject()
   const result = await adapter().runCommand('verify', { projectPath: dir })
   assert.equal(result.ok, true, result.stderr)
-  assert.deepEqual(summarizeFsck(result.stdout), { checked: 2, damaged: [] })
+  assert.deepEqual(summarizeFsck(result.stdout), { checked: 2, damaged: [] }, `${result.stdout}\n${result.stderr}`)
 })
 
 test('verify finds a damaged file inside a nested dataset', { skip }, async () => {

@@ -39,7 +39,8 @@ async function project({ x = { 'result.txt': 'from x\n' }, main = {}, on = 'anal
   }
   git('checkout', '-q', 'main')
   const folder = join(root, 'folder')
-  execFileSync('git', ['clone', '-q', '-b', on, raw, folder])
+  // Set while cloning: Git for Windows would otherwise check out CRLF, and every file then counts as changed.
+  execFileSync('git', ['clone', '-q', '-c', 'core.autocrlf=false', '-b', on, raw, folder])
   const inFolder = gitAt(folder)
   settle(inFolder)
   inFolder('config', 'worldline.rawfolder', raw)

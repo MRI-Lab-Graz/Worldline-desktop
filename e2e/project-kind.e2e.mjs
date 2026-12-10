@@ -13,7 +13,9 @@ const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x.io', 
 const make = async (root, name, files) => {
   const path = join(root, name)
   execFileSync('datalad', ['create', path], { stdio: 'ignore', env })
-  for (const file of files) await writeFile(join(path, file), '{"Name":"x","BIDSVersion":"1.9.0"}\n')
+  // PRISM is recognised from what project.json says, not from the file being there.
+  const says = { 'dataset_description.json': '{"Name":"x","BIDSVersion":"1.9.0"}\n', 'project.json': '{"PRISM":{"Version":"1.0"}}\n' }
+  for (const file of files) await writeFile(join(path, file), says[file])
   if (files.length) execFileSync('datalad', ['-C', path, 'save', '-m', 'add'], { stdio: 'ignore', env })
   return path
 }

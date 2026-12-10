@@ -5167,7 +5167,7 @@ function renderValidity() {
   for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, version ? `PRISM ${version}` : 'PRISM']]) {
     const out = describeValidity({ label, check })
     badge.textContent = out.text
-    badge.title = label === 'PRISM' ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title
+    badge.title = badge === elements.currentProjectPrismBadge ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title
     badge.classList.toggle('badge-ok', out.tone === 'ok')
     badge.classList.toggle('badge-bad', out.tone === 'bad')
     badge.classList.toggle('badge-wait', out.tone === 'wait')

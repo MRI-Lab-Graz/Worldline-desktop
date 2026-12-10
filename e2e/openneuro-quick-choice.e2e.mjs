@@ -42,11 +42,14 @@ test.before(async () => {
   const standIns = {
     ds000001: bare(projectPath, 'ds000001.git'), ds000002: bare(ownBackup, 'ds000002.git'), ds000003: bare(wrongBranch, 'ds000003.git'), ds000004: sendsStandIn
   }
-  git(standIns.ds000003, 'branch', '-m', git(wrongBranch, 'branch', '--show-current'), 'elsewhere')
+  git(standIns.ds000003, 'branch', '-m', baseBranch(wrongBranch), 'elsewhere')
   const backup = bare(ownBackup, 'backup.git')
   git(ownBackup, 'remote', 'add', 'backup', backup)
   git(ownBackup, 'fetch', '-q', 'backup')
-  git(ownBackup, 'branch', `--set-upstream-to=backup/${git(ownBackup, 'branch', '--show-current')}`)
+  // Like the app: on Windows' adjusted branch the one underneath follows the place for saves too.
+  for (const name of new Set([git(ownBackup, 'branch', '--show-current'), baseBranch(ownBackup)])) {
+    git(ownBackup, 'branch', `--set-upstream-to=backup/${baseBranch(ownBackup)}`, name)
+  }
 
   const noNet = 'http://127.0.0.1:9'
   const rewrites = Object.entries(standIns).flatMap(([id, dir], i) => [
@@ -139,6 +142,12 @@ test('pressing the badge again brings back the ordinary form', async () => {
   assert.equal(await text('add-remote-connect'), 'Connect and send my saves')
 })
 
+// Windows datasets sit on "adjusted/<branch>(unlocked)"; the app works with <branch>.
+function baseBranch(dir) {
+  const current = git(dir, 'branch', '--show-current')
+  return ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
+}
+
 async function connectReadOnly(dir, datasetId, access = 'read') {
   const page = app.page
   await app.openProject(dir)
@@ -174,7 +183,7 @@ test('with a place for saves already, Only download adds the remote but leaves t
 })
 
 test('when OpenNeuro has no branch of the same name, nothing is guessed and the remote is removed again', async () => {
-  const branch = git(wrongBranch, 'branch', '--show-current')
+  const branch = baseBranch(wrongBranch)
   const note = await connectReadOnly(wrongBranch, 'ds000003')
   assert.equal(note, `openneuro has no branch called ${branch}. Nothing was connected.`)
   assert.doesNotMatch(git(wrongBranch, 'remote'), /openneuro/)
@@ -190,8 +199,7 @@ test('Download and send my saves adds the remote, sends the saves there, and the
   const log = await text('command-log-output')
   assert.ok(log.search(/siblings add .*openneuro/) !== -1 && log.search(PUSH_RAN) > log.search(/siblings add .*openneuro/), 'added, then sent')
   // Windows datasets sit on adjusted/<branch>(unlocked); DataLad sends <branch> itself.
-  const current = git(sends, 'branch', '--show-current')
-  const branch = ADJUSTED_BRANCH_PATTERN.exec(current)?.[1] ?? current
+  const branch = baseBranch(sends)
   assert.equal(git(sendsStandIn, 'rev-parse', branch), git(sends, 'rev-parse', branch))
   assert.equal(git(sends, 'rev-parse', '--abbrev-ref', '@{upstream}'), `openneuro/${branch}`)
   assert.equal(git(sends, 'config', '--local', 'worldline.sourceAccepts'), 'yes')

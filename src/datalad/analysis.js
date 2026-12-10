@@ -1110,7 +1110,69 @@ async function ownCopies(runner, top, current) {
   return listed.split(/\r?\n/).filter((ref) => ref === `refs/heads/synced/${current}` || names.includes(/^refs\/remotes\/[^/]+\/(.+)$/.exec(ref)?.[1]))
 }
 
-// Finishing commits the index. Only two merges may be finished: new raw data, and this analysis's own other copy.
+export const MAIN_ANALYSIS = 'analysis/main'
+
+// Is `commit` the sent state of another analysis, with a label that says so?
+async function isAnalysisTip(runner, top, commit) {
+  const listed = await must(runner, top, 'for-each-ref', '--format=%(refname)', `--points-at=${commit}`, 'refs/remotes/origin')
+  for (const ref of listed.split(/\r?\n/).filter(Boolean)) {
+    const name = ref.slice('refs/remotes/origin/'.length)
+    if (name === MAIN_ANALYSIS || !isAnalysisBranchName(name)) continue
+    const shown = await gitIn(runner, top)('show', `${ref}:${LABEL_FILE}`)
+    if (!shown.failed && parseLabel(shown.stdout, name)) return true
+  }
+  return false
+}
+
+// Brings the sent saves of one analysis into the main analysis. The folder is the main analysis's own copy.
+// Refuses without a change when anything is in doubt; the same file changed on both sides is left to the person.
+// ponytail: not yet on adjusted branches (Windows); refused there until that path has its own real-annex test.
+export async function bringInAnalysis(runner, repo, { name }) {
+  const git = gitIn(runner, repo)
+  const info = await analysisInfo(runner, repo)
+  const own = await git('config', '--local', '--get', 'worldline.rawfolder')
+  if (info.current !== MAIN_ANALYSIS || info.kind !== 'analysis' || own.failed) {
+    return refuse('Open the main analysis first: only it takes other analyses in.')
+  }
+  if ((await checkedOut(runner, repo)).adjusted) {
+    return refuse('Bringing in an analysis does not work on Windows folders yet.')
+  }
+  if ((await must(runner, repo, 'status', '--porcelain')).trim() !== '') {
+    return refuse('Save your changes here first.')
+  }
+  const open = await unfinished(git, repo)
+  if (!open?.heads || open.heads.length > 0 || open.picks?.length !== 0) {
+    return refuse('Finish or cancel the open merge first.')
+  }
+  if ((await git('fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin')).failed) {
+    return refuse('The original folder could not be read.')
+  }
+  const ref = `refs/remotes/origin/${name}`
+  const tip = isAnalysisBranchName(name) ? await git('rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`) : null
+  if (!tip || tip.failed || !(await isAnalysisTip(runner, repo, tip.stdout.trim()))) {
+    return refuse('This is not an analysis that has been sent.')
+  }
+  const base = await rawBase(runner, repo, ref, await rawRefs(runner, repo, info.rawBranch))
+  const incoming = new Set(await names(runner, repo, `HEAD...${ref}`))
+  const files = await addRawFiles(new Map(), runner, repo, base)
+  if ((await committedViolations(runner, repo, files, base, ref)).some((path) => incoming.has(path))) {
+    return refuse('This analysis changed the raw data, so it cannot be brought in.')
+  }
+  const merged = await git('merge', '--no-ff', '--no-commit', '--quiet', ref)
+  if ((await git('rev-parse', '-q', '--verify', 'MERGE_HEAD')).failed) {
+    return merged.failed ? refuse('The analysis could not be brought in.') : { ok: true, conflicts: [] }
+  }
+  // Every analysis carries its own label under one name: ours stays.
+  await must(runner, repo, 'checkout', 'HEAD', '--', LABEL_FILE)
+  const conflicts = await names(runner, repo, '--diff-filter=U')
+  if (conflicts.length === 0) {
+    await must(runner, repo, 'commit', '--quiet', '-m', `Bring in ${name}`)
+  }
+  return { ok: true, conflicts }
+}
+
+// Finishing commits the index. Only these merges may be finished: new raw data, this analysis's own other copy, and,
+// in the main analysis, another analysis.
 async function finishRefusal(runner, top, heads, refs, current) {
   const tip = `refs/heads/${current}`
   const staged = await names(runner, top, '--cached', 'HEAD')
@@ -1120,8 +1182,12 @@ async function finishRefusal(runner, top, heads, refs, current) {
   }
   const [{ ref: head }] = heads
   const raw = heads.length === 1 && await partOfAny(runner, top, head, refs)
-  if (!raw && !(heads.length === 1 && await partOfAny(runner, top, head, await ownCopies(runner, top, current)))) {
+  const brought = !raw && heads.length === 1 && current === MAIN_ANALYSIS && await isAnalysisTip(runner, top, head)
+  if (!raw && !brought && !(heads.length === 1 && await partOfAny(runner, top, head, await ownCopies(runner, top, current)))) {
     return noMerge('Only new raw data or this analysis itself can be merged here. Cancel this merge.')
+  }
+  if (brought && staged.includes(LABEL_FILE)) {
+    return noMerge('The label of the main analysis must stay as it is. Cancel this merge.')
   }
   const { adjusted } = await checkedOut(runner, top)
   const base = await rawBase(runner, top, tip, raw ? [head] : refs)

@@ -9,7 +9,7 @@ authors:
     orcid: "https://orcid.org/0000-0001-6234-0498"
     affiliation: "University of Graz"
 license: MIT
-version: 0.8.0
-date-released: "2026-12-05"
+version: 0.9.0
+date-released: "2026-12-10"
 repository-code: "https://github.com/MRI-Lab-Graz/Worldline-desktop"
 url: "https://worldline-desktop.readthedocs.io/"

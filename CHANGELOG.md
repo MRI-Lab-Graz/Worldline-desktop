@@ -1,6 +1,21 @@
 # Changelog
 
-Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0.
+Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0, v0.9.0.
+
+## 0.9.0
+
+Easier first steps, and an easier way back to an earlier version.
+
+- **The project tabs are always visible**, with **Save** first. The "Work on this project" button is gone.
+- **The switch at the top starts analyses.** It reads **Raw data | Derivatives** in BIDS and PRISM projects and **Original | Analysis** in other projects, and offers **New analysis…**.
+- **Plain words** instead of Git words, and a status line without commit IDs.
+- **History: Undo this change and Use this version.** Each file of a save has both buttons: the file as it was just before that save, or right after it. Press Save to keep the result. If the file is already the same, you are told that nothing was restored.
+- **Saved files stay editable.** jamovi, Excel and other programs no longer say "permission denied" after a Save. Files saved with an earlier version stay read-only until you unlock them once. An editable file needs room for a second copy on most disks.
+- **New project: one Kind of project choice**, ordinary, BIDS or PRISM. For an existing folder, BIDS and PRISM are recognised from what the files say, and the app asks before calling a folder BIDS.
+- **OpenNeuro:** enter the dataset number and choose to only download, or to download and send your saves.
+- **Before you publish:** a checklist and a guide to where you can publish.
+- **A notice on first start** when a tool or the data checker is missing.
+- **Fixed:** saving inside a nested folder that sits in another nested folder now records the new version in all of them (adjusted branches, as on Windows).
 
 ## 0.8.0
 

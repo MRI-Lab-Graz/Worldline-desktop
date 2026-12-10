@@ -28,7 +28,7 @@ import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders,
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
-import { summarizeFsck } from './integrity.js'
+import { summarizeFsck, integrityHeadline } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
@@ -1510,11 +1510,11 @@ elements.verifyDataButton.addEventListener('click', async () => {
   }
   // fsck exits non-zero when it finds damage, so read the summary even for a "failed" result.
   const { checked, damaged } = summarizeFsck(result.stdout)
-  if (checked === 0 && !result.ok) {
-    return // a real failure; runWorkflowCommand already rendered it
+  if (damaged.length === 0 && !result.ok) {
+    return // the check did not finish (already shown): claim nothing, even if some folders passed
   }
   elements.verifyOutput.innerHTML = damaged.length === 0
-    ? `<p>All ${checked} downloaded file(s) are intact.</p>`
+    ? `<p>${integrityHeadline(checked)}</p>`
     : `<p><strong>${damaged.length} of ${checked} file(s) are damaged.</strong> The damaged copies were set aside; ` +
       'use Get Data to fetch a good copy from your remote or backup.</p>' +
       `<ul>${damaged.map((f) => `<li><code>${escapeHtml(f)}</code></li>`).join('')}</ul>`
@@ -1522,7 +1522,7 @@ elements.verifyDataButton.addEventListener('click', async () => {
   if (damaged.length > 0) {
     setLastActionState(`${damaged.length} damaged file(s) found.`, 'error')
   } else {
-    setLastActionState('All data intact.', 'success')
+    setLastActionState(checked === 0 ? 'No large files to check.' : 'All data intact.', 'success')
   }
 })
 

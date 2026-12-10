@@ -832,6 +832,8 @@ export class DataLadAdapter {
       if (raw.refused) {
         return raw.refused
       }
+    } else if (commandName === 'verify') {
+      raw = await this.#verify(request.projectPath, runOptions)
     } else {
       ofRawData = commandName === 'finishMerge' && await mergesRawData(this.runner, request.projectPath)
       const saveScope = commandName === 'save' ? await this.#resolveSaveScope(request) : null
@@ -985,6 +987,35 @@ export class DataLadAdapter {
       if (raw.failed) break
     }
     return { ...raw, stdout, stderr }
+  }
+
+  // Checks the project and every installed nested dataset; file names come back relative to the project. A damaged
+  // file in one does not stop the others.
+  async #verify(root, runOptions, prefix = '', depth = 0) {
+    const total = { command: 'git', args: [], exitCode: 0, stdout: '', stderr: '', failed: false, durationMs: 0 }
+    const add = (next, stdout = next.stdout) => {
+      total.stdout += stdout && !stdout.endsWith('\n') ? `${stdout}\n` : stdout ?? ''
+      total.stderr += next.stderr ?? ''
+      total.durationMs += next.durationMs ?? 0
+      if (next.failed) Object.assign(total, { failed: true, exitCode: next.exitCode, cancelled: next.cancelled, timedOut: next.timedOut })
+    }
+    // Without git-annex there is nothing to check, and fsck would set it up (exit 1 = the key is not set).
+    const uuid = await this.runner.run('git', ['-C', root, 'config', '--get', 'annex.uuid'], runOptions)
+    if (uuid.cancelled) add(uuid)
+    else if (!(uuid.failed && uuid.exitCode === 1)) {
+      const { command, args, options } = this.#buildCommand('verify', { projectPath: root })
+      const checked = await this.runner.run(command, args, { ...options, ...runOptions })
+      add(checked, prefix ? prefixFsckFiles(checked.stdout, prefix) : checked.stdout)
+    }
+    if (depth >= MAX_SUBDATASET_DEPTH) return total
+    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+      if (total.cancelled) break
+      const folder = join(root, name)
+      // A symbolic link could point at another repository: only a real folder counts as installed.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      add(await this.#verify(folder, runOptions, `${prefix}${name}/`, depth + 1))
+    }
+    return total
   }
 
   // Folders the history says were taken out of the project, but which are still on disk where the next save would
@@ -2710,7 +2741,7 @@ export class DataLadAdapter {
         }
       }
       case 'verify': {
-        // ponytail: this dataset only, not nested subdatasets; add a per-dataset loop if researchers ask.
+        // One dataset; #verify goes through the nested ones.
         return {
           command: 'git',
           args: ['-C', request.projectPath, 'annex', 'fsck', '--json', '--in=here'],
@@ -2788,6 +2819,17 @@ async function fileExists(path) {
   } catch {
     return false
   }
+}
+
+function prefixFsckFiles(stdout, prefix) {
+  return (stdout ?? '').split(/\r?\n/).map((line) => {
+    try {
+      const entry = JSON.parse(line)
+      return entry?.file ? JSON.stringify({ ...entry, file: prefix + entry.file }) : line
+    } catch {
+      return line
+    }
+  }).join('\n')
 }
 
 // .gitmodules `path =` values come from repository content, which may belong to a cloned/untrusted

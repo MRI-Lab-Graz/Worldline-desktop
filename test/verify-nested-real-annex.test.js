@@ -1,0 +1,67 @@
+// Real git and git-annex: Check Data Integrity looks at the project and every nested dataset in it.
+import test from './helpers-annex-part.js'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { ProcessRunner } from '../src/datalad/process-runner.js'
+import { summarizeFsck } from '../src/gui/renderer/integrity.js'
+
+const has = (cmd, args) => { try { execFileSync(cmd, args, { stdio: 'ignore' }); return true } catch { return false } }
+const skip = !(has('git', ['annex', 'version']) && has('datalad', ['--version'])) && 'git-annex and datalad are needed'
+
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: 'Ana', GIT_AUTHOR_EMAIL: 'ana@example.org', GIT_COMMITTER_NAME: 'Ana', GIT_COMMITTER_EMAIL: 'ana@example.org'
+})
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' })
+const adapter = () => new DataLadAdapter({ runner: new ProcessRunner() })
+const binary = (text) => Buffer.from(`\0${text}`)
+
+async function nestedProject() {
+  const dir = await mkdtemp(join(tmpdir(), 'dlad-verify-'))
+  git(dir, 'init', '-q', '-b', 'main')
+  git(dir, 'annex', 'init', 'test')
+  await writeFile(join(dir, 'top.bin'), binary('top'))
+  git(dir, 'annex', 'add', '-q', 'top.bin')
+  git(dir, 'commit', '-q', '-m', 'start')
+  await mkdir(join(dir, 'sub-01', 'anat'), { recursive: true })
+  await writeFile(join(dir, 'sub-01', 'anat', 'T1w ü.nii'), binary('brain'))
+  const nested = await adapter().runCommand('nestSubdataset', { projectPath: dir, relativePath: 'sub-01', procedure: 'text2git' })
+  assert.equal(nested.ok, true, nested.stderr)
+  return dir
+}
+
+async function damage(repo, file) {
+  const key = git(repo, 'annex', 'lookupkey', file).trim()
+  const object = join(repo, git(repo, 'annex', 'contentlocation', key).trim())
+  await chmod(join(object, '..'), 0o755)
+  await chmod(object, 0o644)
+  await writeFile(object, 'broken')
+}
+
+test('verify checks the files of nested datasets too, under their full path', { skip }, async () => {
+  const dir = await nestedProject()
+  const result = await adapter().runCommand('verify', { projectPath: dir })
+  assert.equal(result.ok, true, result.stderr)
+  assert.deepEqual(summarizeFsck(result.stdout), { checked: 2, damaged: [] })
+})
+
+test('verify finds a damaged file inside a nested dataset', { skip }, async () => {
+  const dir = await nestedProject()
+  await damage(join(dir, 'sub-01'), 'anat/T1w ü.nii')
+  const result = await adapter().runCommand('verify', { projectPath: dir })
+  assert.equal(result.ok, false)
+  assert.deepEqual(summarizeFsck(result.stdout), { checked: 2, damaged: ['sub-01/anat/T1w ü.nii'] })
+})
+
+test('verify leaves a project without git-annex as it is', { skip }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dlad-verify-plain-'))
+  git(dir, 'init', '-q', '-b', 'main')
+  const result = await adapter().runCommand('verify', { projectPath: dir })
+  assert.equal(result.ok, true, result.stderr)
+  assert.deepEqual(summarizeFsck(result.stdout), { checked: 0, damaged: [] })
+  assert.throws(() => git(dir, 'config', '--get', 'annex.uuid'), 'checking must not set git-annex up')
+})

@@ -27,14 +27,6 @@ test('a staged file is drawn as a changed file, with no "staged" anywhere in its
   assert.doesNotMatch(html, /staged/i)
 })
 
-test('a clean project shows "Clean" only, no zero counters', () => {
-  const elements = { workingTreeSummary: {} }
-  const render = loadAppFunctions(['renderWorkingTreeSummary'], { state: { workingTreeSnapshot: { clean: true } }, elements })
-  render.renderWorkingTreeSummary()
-  assert.match(elements.workingTreeSummary.innerHTML, />Clean</)
-  assert.doesNotMatch(elements.workingTreeSummary.innerHTML, /New 0|Both changed 0/)
-})
-
 test('untracked reads "New"', () => {
   assert.equal(changeLabel({ status: 'untracked' }), 'New')
   assert.equal(changeLabel({ status: 'added' }), 'New')

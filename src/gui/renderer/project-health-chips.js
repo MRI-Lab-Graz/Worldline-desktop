@@ -4,22 +4,6 @@
 // escaping and rendering it as HTML. Same pattern as button-gating.js.
 
 /**
- * @param {{ clean: boolean, totalChanged: number } | null | undefined} tree
- * @returns {{ tone: 'good'|'urgent'|'neutral', label: string }}
- */
-export function computeSaveStatusChip(tree) {
-  if (!tree) {
-    return { tone: 'neutral', label: 'Save status unknown' }
-  }
-
-  if (tree.clean) {
-    return { tone: 'good', label: 'Saved' }
-  }
-
-  return { tone: 'urgent', label: `Unsaved changes ${tree.totalChanged}` }
-}
-
-/**
  * @param {{ hasUpstream?: boolean, upstream?: string|null, ahead?: number|null, behind?: number|null } | null | undefined} health
  * @returns {{ tone: 'good'|'warning'|'neutral', label: string }}
  */

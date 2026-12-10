@@ -8,7 +8,7 @@ const app = read('app.js')
 const between = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to, text.indexOf(from)))
 
 test('the Files toolbar has Get all and Free up space (all)', () => {
-  const panel = between(html, 'id="files-panel"', 'id="project-health-panel"')
+  const panel = between(html, 'id="files-panel"', 'id="project-setup-zone"')
   assert.match(panel, /id="files-get-all"/)
   assert.match(panel, /id="files-free-all"/)
 })
@@ -61,7 +61,7 @@ test('the tab is called Sync and no longer mentions file content', () => {
 const css = read('styles.css')
 
 test('Files panel has a collapsible Choose data section, hidden until the app knows it is BIDS', () => {
-  const panel = between(html, 'id="files-panel"', 'id="project-health-panel"')
+  const panel = between(html, 'id="files-panel"', 'id="project-setup-zone"')
   assert.match(panel, /<details id="data-panel-section"[^>]*\shidden/)
   assert.match(panel, /id="data-panel-body"/)
   assert.match(app, /data-panel-section/)
@@ -77,7 +77,7 @@ test('the delete-without-check dialog is separate, plain, and asks for a typed w
   assert.match(dialog, /id="reckless-confirm"[^>]*disabled/)
   assert.match(dialog, /another copy exists/)
   assert.match(dialog, /gone for good/)
-  const panel = between(html, 'id="data-panel-section"', 'id="project-health-panel"')
+  const panel = between(html, 'id="data-panel-section"', 'id="project-setup-zone"')
   assert.match(panel, /id="data-reckless-open"[^>]*>Delete without a safety check…</)
   assert.doesNotMatch(panel, /id="reckless-form"/) // never inside the Free up click
 })
@@ -220,7 +220,7 @@ test('the delete dialog lists the first paths as plain text', () => {
 import { GET_DATA_READY_TITLE, FREE_UP_SPACE_TITLE, computeDatasetGating, computeAnnexToolGating } from '../src/gui/renderer/button-gating.js'
 
 test('every Files toolbar button explains itself on hover, in plain words', () => {
-  const panel = between(html, 'id="files-panel"', 'id="project-health-panel"')
+  const panel = between(html, 'id="files-panel"', 'id="project-setup-zone"')
   const title = (id) => new RegExp(`<button id="${id}"[^>]*\\stitle="([^"]+)"`).exec(panel)?.[1] ?? ''
   assert.match(title('open-active-folder'), /file manager|Explorer|Finder/i)
   assert.match(title('refresh-files'), /reload/i)

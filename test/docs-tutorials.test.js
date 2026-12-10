@@ -67,3 +67,9 @@ test('the workflow doc explains adding PRISM data to a downloaded BIDS project',
   assert.match(section, /participants\.tsv/)
   assert.match(section, /same subject IDs/i)
 })
+
+test('the docs explain Undo this change and Use this version in History', async () => {
+  assert.match(text.get('01-first-checkpoint.md'), /Undo this change/)
+  assert.match(text.get('01-first-checkpoint.md'), /Use this version/)
+  assert.match(await read(new URL('docs/product/researcher-workflow.md', root)), /Undo this change/)
+})

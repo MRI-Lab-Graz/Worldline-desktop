@@ -57,6 +57,14 @@ changes in the newly created project and make a clean first save.
   it contains. The app has no button that takes one file out of an earlier
   save. To keep scratch files out in future, add a rule under the **Branches & Ignore** tab → **Ignore Rules** before they are saved, or leave them unticked as above.
 
+## Go back to an earlier version of a file
+
+1. Open the **History** tab and click the save that changed the file.
+2. Next to the file, click **Undo this change** to get the file back as it was just before that save. (**Use this version** brings back the file as it was right after that save, which is what you want when you pick an older save.)
+3. Check the file, then click **Save this step** to keep it. Your other files stay untouched, and nothing is lost: the earlier versions stay in History.
+
+If the file is already the same, the app tells you nothing was restored and the button turns gray.
+
 ## Completion criteria
 
 - User can explain why each saved file belongs in history.

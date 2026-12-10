@@ -991,7 +991,8 @@ export class DataLadAdapter {
 
   // Checks the project and every installed nested dataset; file names come back relative to the project. A damaged
   // file in one does not stop the others.
-  async #verify(root, runOptions, prefix = '', depth = 0) {
+  async #verify(root, runOptions, prefix = '', depth = 0, top = null) {
+    top ??= await realpath(root)
     const total = { command: 'git', args: [], exitCode: 0, stdout: '', stderr: '', failed: false, durationMs: 0 }
     const add = (next, stdout = next.stdout) => {
       total.stdout += stdout && !stdout.endsWith('\n') ? `${stdout}\n` : stdout ?? ''
@@ -1011,9 +1012,9 @@ export class DataLadAdapter {
     for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
       if (total.cancelled) break
       const folder = join(root, name)
-      // A symbolic link could point at another repository: only a real folder counts as installed.
-      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
-      add(await this.#verify(folder, runOptions, `${prefix}${name}/`, depth + 1))
+      // A link anywhere on the way could lead to a repository nobody was asked about: the real path must be the plain one.
+      if ((await realpath(folder).catch(() => null)) !== join(top, prefix, name) || !(await fileExists(join(folder, '.git')))) continue
+      add(await this.#verify(folder, runOptions, `${prefix}${name}/`, depth + 1, top))
     }
     return total
   }

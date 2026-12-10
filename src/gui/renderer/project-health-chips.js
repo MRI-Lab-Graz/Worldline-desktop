@@ -1,5 +1,5 @@
-// Pure decision logic for the status chips shown in the Project Health
-// card: save status, remote sync status, and missing-annex-content status.
+// Pure decision logic for the project's status line and attention rows: save
+// status, remote sync status, and missing-annex-content status.
 // Returns plain data (tone + label text); app.js is responsible for
 // escaping and rendering it as HTML. Same pattern as button-gating.js.
 

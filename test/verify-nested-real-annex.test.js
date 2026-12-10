@@ -2,7 +2,7 @@
 import test from './helpers-annex-part.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
@@ -64,4 +64,15 @@ test('verify leaves a project without git-annex as it is', { skip }, async () =>
   assert.equal(result.ok, true, result.stderr)
   assert.deepEqual(summarizeFsck(result.stdout), { checked: 0, damaged: [] })
   assert.throws(() => git(dir, 'config', '--get', 'annex.uuid'), 'checking must not set git-annex up')
+})
+
+// Only the project folder was judged for trust: git must not be run in a folder a link leads out to.
+test('verify stays inside the project when a nested path goes through a link', { skip }, async () => {
+  const outside = await nestedProject()
+  const dir = await nestedProject()
+  // 'junction' needs no special rights on Windows and is ignored elsewhere.
+  await symlink(outside, join(dir, 'link'), 'junction')
+  await writeFile(join(dir, '.gitmodules'), '[submodule "x"]\n\tpath = link/sub-01\n\turl = ./x\n')
+  const result = await adapter().runCommand('verify', { projectPath: dir })
+  assert.deepEqual(summarizeFsck(result.stdout), { checked: 1, damaged: [] }, 'only the project\'s own top.bin')
 })

@@ -19,7 +19,7 @@ A researcher opens Worldline Desktop and selects one of their projects. They rev
 
 The project card says in plain words what the project check found. DataLad is the normal case and gets no badge; only a plain **Git** folder (no data on demand) or an unknown one does.
 
-A project is one of three kinds and shows only one: an ordinary (flat) project has no extra badge, a BIDS dataset gets a **BIDS** badge, and a PRISM project (a BIDS dataset with a `project.json` in its root) gets only a **PRISM** badge, never both. The badge shows **✓ valid** or the number of problems; Save in a PRISM project only goes through when the PRISM validator reports the whole project valid.
+Any folder of research data can be a project. A project is one of three kinds and shows only one: an ordinary (flat) project has no extra badge, a BIDS dataset (its `dataset_description.json` names a `BIDSVersion`) gets a **BIDS** badge, and a PRISM project (BIDS, with a PRISM `project.json`) gets only a **PRISM** badge, never both. The badge shows **✓ valid** or the number of problems; Save in a PRISM project only goes through when the PRISM validator reports the whole project valid.
 
 **Create project → Start a new, empty project** asks the same question once, under **Kind of project**: **Ordinary folder** (the default), **BIDS study** or **PRISM study**. BIDS writes a `dataset_description.json`; PRISM writes that and a small `project.json` (the shape PRISM Studio writes, with the PRISM version the app ships), so the new project shows its badge right away. Existing files are never overwritten. The first Save of a new PRISM project is not checked yet; from the second Save on it is, and without the PRISM validator the app says to install it under Setup. The app writes only what it knows, so before the second Save open the project in PRISM Studio to add authors and keywords (PRISM requires them in `dataset_description.json`).
 
@@ -41,11 +41,11 @@ Known limitation: subject folders that are not set up on this computer yet (a pr
 
 ## Raw data and analyses
 
-Keep what was measured apart from what you computed from it. This is optional. BIDS and PRISM projects always show the **Raw data** and **Analysis** buttons at the top, next to the version. Any other project shows one line on the project card with **New analysis…**, and otherwise looks as before until it has an analysis.
+Keep what was measured apart from what you computed from it. This is optional. BIDS and PRISM projects always show the **Raw data** and **Derivatives** buttons at the top, next to the version. Any other (flat) project shows **Original** and **Analysis** instead, once it has an analysis: its main branch is the original, so Worldline does not need to know which folder holds raw data. Any other project shows one line on the project card with **New analysis…**, and otherwise looks as before until it has an analysis.
 
 - **Start an analysis** in the **Branches & Ignore** tab: type a name and press **Start analysis**. For BIDS and PRISM projects the name `derivatives` is proposed. The analysis opens in its own folder next to the project.
-- **Always know where you are.** A line at the top says "You are working on raw data" or "You are working on analysis: …", the window has a different colour for each, and the Save button area says where the save goes.
-- **Switch** with those two buttons. The colour changes as you click; Save and Send wait until the folder is open. With one analysis a click opens it; with several you choose from a list. Inside an analysis, **Analysis** also offers **New analysis…**.
+- **Always know where you are.** A line at the top says "You are working on raw data" or "You are working on derivatives: …" (flat projects: "the original" and "analysis: …"), the window has a different colour for each, and the Save button area says where the save goes.
+- **Switch** with those two buttons. The colour changes as you click; Save and Send wait until the folder is open. With one analysis a click opens it; with several you choose from a list. Inside an analysis, the second button (**Derivatives** or **Analysis**) also offers **New analysis…**.
 - **`derivatives` is never made into a nested dataset**, in any project.
 - **In an analysis the raw data is for reading.** Worldline does not save or send changes to it. Results never go into the raw data.
 - **New raw data** arrives in an analysis with **Get new raw data** (Branches & Ignore tab). If a file changed on both sides, only the raw data's version can be kept.

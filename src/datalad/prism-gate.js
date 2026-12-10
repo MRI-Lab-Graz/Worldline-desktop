@@ -1,19 +1,111 @@
 import { createHash } from 'node:crypto'
-import { lstat, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readFile, readlink, stat } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
 export const PRISM_MARKER = 'project.json'
-const BIDS_MARKER = 'dataset_description.json'
+export const BIDS_MARKER = 'dataset_description.json'
+const MAX_MARKER_BYTES = 5 * 1024 * 1024
+const MAX_VERSION_SHOWN = 20
+const NOT_CHECKED = `Not checked as BIDS: ${BIDS_MARKER} has no BIDSVersion.`
 const MAX_LISTED_ERRORS = 10
 const DEFAULT_TIMEOUT_MS = 300000
 // A kept badge answer is asked again after this: git does not show everything (ignored files, data fetched or dropped).
 const KEPT_FOR_MS = 7 * 24 * 60 * 60 * 1000
 
-// lstat, not access: an annexed marker file whose content isn't fetched is a dangling symlink,
-// and the project is still a PRISM/BIDS project (the validator then fails closed on the missing file).
-const hasFile = (projectPath, name) => lstat(join(projectPath, name)).then(() => true, () => false)
-export const isPrismProject = (projectPath) => hasFile(projectPath, PRISM_MARKER)
-export const isBidsProject = (projectPath) => hasFile(projectPath, BIDS_MARKER)
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const hasText = (value) => typeof value === 'string' && value.trim() !== ''
+export const isStudyDescription = (value) => isObject(value) && hasText(value.BIDSVersion)
+
+// A marker file as read: undefined = there is none, null = there is one that cannot be judged (broken, a link, content
+// not downloaded, a folder, far too large), otherwise its JSON. What cannot be judged counts as BIDS/PRISM.
+function parseMarker(text) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ''))
+  } catch {
+    return null
+  }
+}
+
+// The git-annex key a link target or pointer file names, or undefined.
+function annexKey(text) {
+  const line = text.split('\n')[0].trim().replaceAll('\\', '/')
+  const key = /(?:^\/|\.git\/)annex\/objects\/(?:.*\/)?([^/]+)$/.exec(line)?.[1]
+  return /^[A-Z][A-Z0-9_]*-[^/]*--[^/]+$/.test(key ?? '') ? key : undefined
+}
+
+export async function readMarker(path) {
+  try {
+    let info = await lstat(path)
+    // The one link that is followed: git-annex's, to content that is on this computer.
+    if (info.isSymbolicLink() && annexKey(await readlink(path))) info = await stat(path).catch(() => info)
+    if (!info.isFile() || info.size > MAX_MARKER_BYTES) return null
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes(error.code) ? undefined : null
+  }
+  return readFile(path, 'utf8').then(parseMarker, () => null)
+}
+
+const saysBids = (description) => description === null || isStudyDescription(description)
+// TaskDefinitions and Metadata.SchemaVersion: projects PRISM Studio made before it wrote PRISM.Version.
+const saysPrism = (project) => project === null ||
+  hasText(project?.PRISM?.Version) || isObject(project?.TaskDefinitions) || hasText(project?.Metadata?.SchemaVersion)
+const kindOf = (bids, prism) => (!bids ? null : prism ? 'prism' : 'bids')
+const judge = ({ description, project }) => ({ description, project, kind: kindOf(saysBids(description), saysPrism(project)) })
+
+// The working files only (also for a folder that is not a project yet).
+export async function folderStudy(folder) {
+  const [description, project] = await Promise.all([BIDS_MARKER, PRISM_MARKER].map((name) => readMarker(join(folder, name))))
+  return judge({ description, project })
+}
+
+// The same two files as last saved. Throws when git cannot say: callers must not read that as "ordinary".
+async function savedStudy({ runner, projectPath }) {
+  const git = (...rest) => runner.run('git', ['-C', projectPath, ...rest])
+  const must = async (...rest) => {
+    const result = await git(...rest)
+    if (result.exitCode !== 0) throw new Error(`git could not read what was saved: ${result.stderr || `exit ${result.exitCode}`}`)
+    return result.stdout
+  }
+  const head = await git('rev-parse', '-q', '--verify', '--end-of-options', 'HEAD')
+  if (head.exitCode === 1) return judge({}) // nothing saved yet
+  if (head.exitCode !== 0) throw new Error(`git could not read what was saved: ${head.stderr || `exit ${head.exitCode}`}`)
+  const listed = await must('ls-tree', '-z', '-l', 'HEAD', '--', BIDS_MARKER, PRISM_MARKER)
+  const files = new Map()
+  for (const entry of listed.split('\0')) {
+    const found = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t(.*)$/s.exec(entry)
+    if (!found) continue
+    const [, mode, id, size, name] = found
+    const readable = /^(100|120)/.test(mode) && Number(size) <= MAX_MARKER_BYTES
+    const text = readable ? await must('cat-file', 'blob', id) : ''
+    const key = readable ? annexKey(text) : undefined
+    if (key) {
+      // Annexed: the saved content, if it is on this computer. Otherwise it cannot be judged.
+      const at = await git('annex', 'contentlocation', key)
+      files.set(name, at.exitCode === 0 && at.stdout.trim() ? (await readMarker(resolve(projectPath, at.stdout.trim()))) ?? null : null)
+    } else {
+      files.set(name, mode.startsWith('100') && readable ? parseMarker(text) : null)
+    }
+  }
+  return judge({ description: files.get(BIDS_MARKER), project: files.get(PRISM_MARKER) })
+}
+
+// The one place that says what a project is: BIDS, PRISM or ordinary. A project that was saved as BIDS or PRISM stays
+// one, whatever its files say now. introducesPrism: this save is the first that makes it PRISM, and both files can
+// really be read (otherwise there is no exemption from the check).
+export async function studyOf({ runner, projectPath }) {
+  const [here, saved] = await Promise.all([folderStudy(projectPath), savedStudy({ runner, projectPath })])
+  const kind = kindOf(
+    saysBids(here.description) || saysBids(saved.description),
+    saysPrism(here.project) || saysPrism(saved.project)
+  )
+  if (!kind) {
+    return { kind, introducesPrism: false, ...(here.description === undefined ? {} : { note: NOT_CHECKED }) }
+  }
+  const introducesPrism = saved.kind !== 'prism' && isStudyDescription(here.description) &&
+    here.project !== null && saysPrism(here.project)
+  const version = [here.project, saved.project].map((project) => project?.PRISM?.Version).find(hasText)
+  return { kind, introducesPrism, ...(kind === 'prism' && version ? { version: version.trim().slice(0, MAX_VERSION_SHOWN) } : {}) }
+}
 
 // The validator carries the BIDS validator since 1.20: PRISM projects get both checks, BIDS-only projects just BIDS.
 // One place for the Save gate and the badge check, so they can never run differently.
@@ -26,15 +118,6 @@ async function repoRoot({ runner, projectPath }) {
   if (result.exitCode === 0) return result.stdout.trim()
   if (result.exitCode === 128) return null
   throw new Error(`git could not find the project: ${result.stderr || `exit ${result.exitCode}`}`)
-}
-
-// `git cat-file -e HEAD:project.json` exits 128 when the file is not in HEAD or there is no HEAD
-// yet: this save introduces project.json, so validation starts with the next one.
-export async function isConversionSave({ runner, projectPath }) {
-  const result = await runner.run('git', ['-C', projectPath, 'cat-file', '-e', `HEAD:${PRISM_MARKER}`])
-  if (result.exitCode === 0) return false
-  if (result.exitCode === 128) return true
-  throw new Error(`git could not check ${PRISM_MARKER}: ${result.stderr || `exit ${result.exitCode}`}`)
 }
 
 const oneLine = (issue) => `${issue.file_path ?? issue.code ?? 'problem'}: ${String(issue.message ?? '').replace(/\s+/g, ' ').trim()}`
@@ -78,7 +161,7 @@ const blocked = (code, title, message, extra = {}) => ({
   }
 })
 
-const unchecked = (technicalDetails, label = 'PRISM') =>
+const unchecked = (technicalDetails, label) =>
   blocked('PRISM_UNCHECKED', `${label} check could not run`, "Couldn't check your data, so nothing was saved. Try again.", { technicalDetails })
 
 // cache (the badge's, optional): when the check passes, keep() stores that answer for the badge once the save is made.
@@ -86,20 +169,26 @@ const unchecked = (technicalDetails, label = 'PRISM') =>
 export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
   let root
   let prism
-  let label = 'PRISM'
+  let label = 'Data'
   try {
     root = await repoRoot({ runner, projectPath })
     if (!root) return { allow: true, saveAll: false }
-    prism = await isPrismProject(root)
-    if (!prism && !(await isBidsProject(root))) return { allow: true, saveAll: false }
-    if (!prism) label = 'BIDS'
+    const study = await studyOf({ runner, projectPath: root })
+    if (!study.kind) return { allow: true, saveAll: false }
+    prism = study.kind === 'prism'
+    label = prism ? 'PRISM' : 'BIDS'
 
-    // The save that introduces project.json is exempt, but it must really commit it: save everything,
-    // and refuse while git ignores the file (it could then never enter HEAD and the exemption would never end).
+    // The save that first makes a project PRISM is exempt, but it must really commit both files: save everything,
+    // and refuse while git ignores one (it could then never enter HEAD and the exemption would never end).
     // A BIDS project has no such exemption: it is validated from its first save.
-    if (prism && (await isConversionSave({ runner, projectPath: root }))) {
-      const ignored = await runner.run('git', ['-C', root, 'check-ignore', '-q', PRISM_MARKER])
-      if (ignored.exitCode === 0) throw new Error(`${PRISM_MARKER} is ignored by git. Remove it from .gitignore so it can be saved.`)
+    if (study.introducesPrism) {
+      // Not `git check-ignore`: it rejects the literal pathspecs every command here runs with.
+      const ignored = await runner.run('git', ['-C', root, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', BIDS_MARKER, PRISM_MARKER])
+      if (ignored.exitCode !== 0) throw new Error(`git could not check what it ignores: ${ignored.stderr || `exit ${ignored.exitCode}`}`)
+      const names = ignored.stdout.split('\0').filter(Boolean)
+      if (names.length > 0) {
+        throw new Error(`${names.join(' and ')} is ignored by git. Remove it from .gitignore so it can be saved.`)
+      }
       return { allow: true, saveAll: true }
     }
   } catch (error) {
@@ -141,13 +230,9 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
 
 // For the UI badge and Save hints only: the gate above decides on its own and never trusts this.
 export async function inspectProject({ runner, projectPath, checkValidator }) {
-  const prism = await isPrismProject(projectPath)
-  if (!prism && !(await isBidsProject(projectPath))) {
-    return { kind: null, validatorReady: false, introducesPrism: false }
-  }
-  const validatorReady = await checkValidator()
-  const introducesPrism = prism ? await isConversionSave({ runner, projectPath }).catch(() => false) : false
-  return { kind: prism ? 'prism' : 'bids', validatorReady, introducesPrism }
+  const study = await studyOf({ runner, projectPath })
+  if (!study.kind) return { ...study, validatorReady: false }
+  return { ...study, validatorReady: await checkValidator() }
 }
 
 const timesOf = (paths) => Promise.all(paths.map((path) =>
@@ -201,10 +286,11 @@ async function keepForBadge({ runner, projectPath, validatorBin, args, cache, ch
 // cache (get/set per folder, optional): a folder that is exactly as when it was last judged valid or invalid is not
 // validated again. fresh: the person asked to check again.
 export async function checkProject({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache, fresh = false, now: clock = Date.now }) {
-  const prism = await isPrismProject(projectPath)
-  if (!prism && !(await isBidsProject(projectPath))) return { kind: null, verdict: 'none' }
-  const kind = prism ? 'prism' : 'bids'
+  let kind = 'bids' // when it cannot even be told what the project is: unchecked, never "no check needed"
   try {
+    ;({ kind } = await studyOf({ runner, projectPath }))
+    if (!kind) return { kind, verdict: 'none' }
+    const prism = kind === 'prism'
     if (!(await checkValidator())) return { kind, verdict: 'unchecked', reason: 'validator-missing' }
     const args = validatorArgs(projectPath, prism)
     const now = cache ? await fingerprint({ runner, projectPath, validatorBin, args }).catch(() => null) : null

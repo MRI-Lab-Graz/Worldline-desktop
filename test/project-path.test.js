@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { joinProjectPath, existingFolderProblem, describeFoundStudy } from '../src/gui/renderer/project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy, asksIfBids } from '../src/gui/renderer/project-path.js'
 
 // Windows checkouts have CRLF line endings.
 const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -64,6 +64,15 @@ test('what was found in the folder is said before anything happens', () => {
   assert.match(describeFoundStudy({ ...study, study: 'bids', subjects: 1 }), /1 subject folder\./)
   assert.match(describeFoundStudy({ ...study, study: 'prism', subjects: 0 }), /PRISM study/)
   assert.match(describeFoundStudy(study), /ordinary folder/)
+  assert.match(describeFoundStudy({ ...study, subjects: 3 }), /ordinary folder with 3 subject folders[\s\S]*BIDS study, tick/)
+  assert.match(describeFoundStudy({ ...study, subjects: 1 }), /with 1 subject folder\./)
+})
+
+test('only an ordinary folder with subject folders is asked whether it is a BIDS study', () => {
+  assert.equal(asksIfBids({ ...study, subjects: 2 }), true)
+  for (const candidate of [study, { ...study, study: 'bids', subjects: 2 }, { ...study, study: 'prism', subjects: 2 },
+    { ...study, subjects: 2, isRepository: true }, missing, null]) assert.equal(asksIfBids(candidate), false, JSON.stringify(candidate))
+  assert.match(read('index.html'), /<input type="checkbox" id="create-project-found-bids" \/>/) // never ticked for the person
 })
 
 test('Create Project offers three plain choices and no longer talks about looking like BIDS', () => {
@@ -72,12 +81,13 @@ test('Create Project offers three plain choices and no longer talks about lookin
   assert.doesNotMatch(html + read('app.js'), /If it looks like a BIDS/)
 })
 
-test('using a study folder saves nothing of it, and only a real BIDS study gets the BIDS marker', () => {
+test('using a study folder saves nothing of it, and only the person\'s tick writes the BIDS marker', () => {
   const app = read('app.js')
   const start = app.indexOf('async function runUseExistingFolder')
   const body = app.slice(start, app.indexOf('\n}\n', start))
   assert.match(body, /force: true/)
-  assert.match(body, /study === 'bids'[\s\S]{0,80}ensureBidsMarker/)
+  assert.match(body, /if \(saysBids\) await api\.ensureBidsMarker/)
+  assert.equal(body.match(/ensureBidsMarker/g).length, 1)
   assert.doesNotMatch(body, /'save'|nestSubdatasets|nestBidsCandidates/)
 })
 

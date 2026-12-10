@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
+import { skipUnlessSymlinks } from './helpers-symlink.js'
 
 const adapter = new DataLadAdapter({ runner: { run: async () => ({ failed: true }) } })
 const folder = () => mkdtemp(join(tmpdir(), 'dlad-desc-'))
@@ -18,7 +19,7 @@ test('readDatasetDescription returns only License and Authors', async () => {
   assert.deepEqual(await adapter.readDatasetDescription(dir), { License: 'CC0', Authors: ['A'] })
 })
 
-test('a file that is not valid JSON, too big, a folder or a link counts as present but empty or absent, never followed', async () => {
+test('a file that is not valid JSON, too big, a folder counts as present but empty or absent, never followed', async () => {
   const bad = await folder()
   await writeFile(join(bad, 'dataset_description.json'), '{nope')
   assert.deepEqual(await adapter.readDatasetDescription(bad), { unreadable: true })
@@ -28,10 +29,13 @@ test('a file that is not valid JSON, too big, a folder or a link counts as prese
   const dir = await folder()
   await mkdir(join(dir, 'dataset_description.json'))
   assert.equal(await adapter.readDatasetDescription(dir), null)
+})
+
+test('a link there counts as no file, and is not followed', { skip: skipUnlessSymlinks }, async () => {
   const linked = await folder()
   const outside = join(await folder(), 'x.json')
   await writeFile(outside, JSON.stringify({ License: 'CC0', Authors: ['A'] }))
-  await symlink(outside, join(linked, 'dataset_description.json')).catch(() => {})
+  await symlink(outside, join(linked, 'dataset_description.json'))
   assert.equal(await adapter.readDatasetDescription(linked), null)
 })
 

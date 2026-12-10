@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, symlink, realpath } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { isUnsafeBackupLocation, isWithinRoots, initialAuthorizedRoots } from '../src/gui/path-confinement.js'
+import { skipUnlessSymlinks } from './helpers-symlink.js'
 
 async function fixture() {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'confine-')))
@@ -33,14 +34,14 @@ test('isWithinRoots rejects .. escapes', async () => {
   assert.equal(isWithinRoots(outside, [root]), false)
 })
 
-test('isWithinRoots rejects a symlink inside the root that points outside it', async () => {
+test('isWithinRoots rejects a symlink inside the root that points outside it', { skip: skipUnlessSymlinks }, async () => {
   const { root, outside } = await fixture()
   await symlink(outside, join(root, 'escape'), 'dir')
   assert.equal(isWithinRoots(join(root, 'escape'), [root]), false)
   assert.equal(isWithinRoots(join(root, 'escape', 'file.txt'), [root]), false)
 })
 
-test('isWithinRoots accepts a root given through a symlink', async () => {
+test('isWithinRoots accepts a root given through a symlink', { skip: skipUnlessSymlinks }, async () => {
   const { base, root } = await fixture()
   const alias = join(base, 'alias')
   await symlink(root, alias, 'dir')

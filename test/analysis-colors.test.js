@@ -104,3 +104,8 @@ test('the Save tab dot reaches 3:1 on the tab in every state and view', () => {
     assert.ok(contrast(dot, background) >= 3, `the dot ${dot} on ${background} is only ${contrast(dot, background).toFixed(2)}:1`)
   }
 })
+
+test('before there is an analysis the buttons are still readable: they have a colour without data-view', () => {
+  const plain = root['--view-accent'] ?? ''
+  assert.ok(contrast(plain, '#ffffff') >= 4.5, `no readable colour for the selected button: "${plain}"`)
+})

@@ -227,7 +227,7 @@ test('the look right before acting compares with what the window showed at the c
 })
 
 test('Raw data is shown as current only when clicking it changes nothing', () => {
-  assert.match(app, /viewRaw\.setAttribute\('aria-current', String\(view\.mode === 'raw' && !view\.rawGoes\)\)/)
+  assert.match(app, /viewRaw\.setAttribute\('aria-current', String\(Boolean\(view\.offer\) \|\| \(view\.mode === 'raw' && !view\.rawGoes\)\)\)/)
 })
 
 test('the pull-down closes with Escape and when the keyboard leaves it', () => {
@@ -303,9 +303,9 @@ test('starting, marking and getting raw data ask for name and email first, like 
   assert.equal((app.match(/await identityMissingForAnalysis\(\)/g) ?? []).length, 3)
 })
 
-test('what kind of project it is decides between buttons and the offer, and is drawn again once known', () => {
+test('what kind of project it is decides how the two buttons look, and is drawn again once known', () => {
   assert.match(functionBody('function drawView'), /describeView\([\s\S]*dataset: isDatasetProject\(\)/)
-  assert.match(functionBody('function drawView'), /elements\.viewOffer\.hidden = !view\.offer/)
+  assert.match(functionBody('function drawView'), /elements\.viewSwitch\.hidden = !\(view\.show \|\| view\.offer\)/)
   assert.match(functionBody('async function refreshPrismInspect'), /drawView\(\)/)
 })
 
@@ -316,4 +316,11 @@ test('a click changes colour and words at once, and nothing is saved or sent whi
   assert.match(functionBody('async function viewStillHolds'), /if \(state\.pendingView\) \{[\s\S]*?return false/)
   assert.match(functionBody('async function runWorkflowCommand'), /state\.pendingView && commandName !== 'switchBranch'/)
   assert.match(functionBody('function updateSaveButtonState'), /Boolean\(state\.pendingView\)/)
+})
+
+test('a new analysis is started from the switch at the top only: the project card holds no offer', () => {
+  const html = readFileSync(new URL('../src/gui/renderer/index.html', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /view-offer/)
+  // Without an analysis the menu says what one is, above New analysis…
+  assert.match(functionBody('function drawView'), /keep results apart from your data/)
 })

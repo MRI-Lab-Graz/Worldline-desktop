@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, access } from 'n
 import { tmpdir } from 'node:os'
 import { join, basename, parse } from 'node:path'
 import { DataLadAdapter as RealAdapter } from '../src/datalad/adapter.js'
+import { skipUnlessSymlinks } from './helpers-symlink.js'
 
 // These tests pin each command's own git and datalad calls with a fake runner. The analysis gate in front of them
 // is tested with real git in analysis-guard-real-git.test.js.
@@ -1362,7 +1363,7 @@ test('createProject non-empty-directory error maps to FORCE_CREATE_FAILED when -
 
 test('detectProject flags isBids when dataset_description.json is present at the root', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dlad-bids-detect-'))
-  await writeFile(join(root, 'dataset_description.json'), '{}')
+  await writeFile(join(root, 'dataset_description.json'), '{"BIDSVersion":"1.9.0"}')
 
   const runner = new FakeRunner()
   runner.set('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], {
@@ -1383,6 +1384,15 @@ test('detectProject flags isBids when dataset_description.json is present at the
 
   assert.equal(project.isBids, true)
   assert.match(project.bidsReason, /dataset_description\.json/)
+})
+
+test('detectProject: a description without BIDSVersion, or a lone project.json, is not BIDS', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dlad-bids-not-'))
+  await writeFile(join(root, 'dataset_description.json'), '{"Name":"x"}')
+  await writeFile(join(root, 'project.json'), '{"PRISM":{"Version":"1"}}')
+  const runner = new FakeRunner()
+  runner.set('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdout: 'true\n' })
+  assert.equal((await new DataLadAdapter({ runner }).detectProject(root)).isBids, false)
 })
 
 test('detectProject reports isBids false for a plain git project', async () => {
@@ -1413,7 +1423,7 @@ test('detectProject reports isBids false for a plain git project', async () => {
 test('inspectBidsCandidate answers with exactly what the page reads', async () => {
   const adapter = new DataLadAdapter({ runner: new FakeRunner() })
   const root = await mkdtemp(join(tmpdir(), 'dlad-bids-candidate-'))
-  await writeFile(join(root, 'dataset_description.json'), '{}')
+  await writeFile(join(root, 'dataset_description.json'), '{"BIDSVersion":"1.9.0"}')
   await mkdir(join(root, 'sub-01'))
   const found = await adapter.inspectBidsCandidate(root)
   assert.deepEqual(Object.keys(found).sort(), ['exists', 'folderPath', 'isDirectory', 'isEmpty', 'isRepository', 'study', 'subjects'])
@@ -1448,16 +1458,23 @@ test('ensureBidsMarker writes a placeholder dataset_description.json when none e
   assert.equal(written.BIDSVersion, '1.8.0')
 })
 
-test('ensureBidsMarker does not overwrite an existing dataset_description.json', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dlad-bids-marker-existing-'))
-  await writeFile(join(root, 'dataset_description.json'), '{"Name":"Original"}')
-  const adapter = new DataLadAdapter({ runner: new FakeRunner() })
+test('ensureBidsMarker leaves a description that names a BIDS version, or cannot be read, byte for byte', async () => {
+  for (const text of ['{"Name":"Original","BIDSVersion":"1.9.0"}', '{ broken', '[1]']) {
+    const root = await mkdtemp(join(tmpdir(), 'dlad-bids-marker-keep-'))
+    await writeFile(join(root, 'dataset_description.json'), text)
+    const result = await new DataLadAdapter({ runner: new FakeRunner() }).ensureBidsMarker(root)
+    assert.equal(result.created, false, text)
+    assert.equal(await readFile(join(root, 'dataset_description.json'), 'utf8'), text)
+  }
+})
 
-  const result = await adapter.ensureBidsMarker(root)
-
-  assert.equal(result.created, false)
-  const content = await readFile(join(root, 'dataset_description.json'), 'utf8')
-  assert.equal(content, '{"Name":"Original"}')
+// "This is a BIDS study", ticked for a folder whose description names no version: without it the tick would do nothing.
+test('ensureBidsMarker adds the missing BIDSVersion and keeps the rest', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dlad-bids-marker-add-'))
+  await writeFile(join(root, 'dataset_description.json'), '\uFEFF{"Name":"Original","Authors":["Ä"]}')
+  await new DataLadAdapter({ runner: new FakeRunner() }).ensureBidsMarker(root)
+  const written = JSON.parse(await readFile(join(root, 'dataset_description.json'), 'utf8'))
+  assert.deepEqual(written, { Name: 'Original', Authors: ['Ä'], BIDSVersion: '1.8.0' })
 })
 
 test('findUnnestedBidsCandidates returns un-registered sub-*/rawdata/derivatives/sourcedata folders', async () => {
@@ -1549,11 +1566,11 @@ test('getCommitDetails returns parsed metadata and stat for a valid commit', asy
   runner.set('git', [
     '-C', '/tmp/project',
     'log', '-1',
-    '--format=%ct%x00%H%x00%an%x00%s%x00%B',
+    '--format=%ct%x00%H%x00%P%x00%an%x00%s%x00%B',
     'abc1234'
   ], {
     exitCode: 0,
-    stdout: '1700000000\0abcdef1234567890\0Alice\0Add results\0Full body here\n',
+    stdout: '1700000000\0abcdef1234567890\0fedcba0987654321 1111111\0Alice\0Add results\0Full body here\n',
     stderr: '',
     failed: false
   })
@@ -1583,6 +1600,7 @@ test('getCommitDetails returns parsed metadata and stat for a valid commit', asy
 
   assert.equal(details.subject, 'Add results')
   assert.equal(details.author, 'Alice')
+  assert.equal(details.parentHash, 'fedcba0987654321', 'the first parent, for Undo this change')
   assert.equal(details.timestamp, 1_700_000_000)
   assert.ok(details.stat.includes('results.csv'))
   assert.deepEqual(details.changedFiles, ['results.csv', 'data/raw.tsv', 'my file.csv'])
@@ -1895,7 +1913,7 @@ test('gitignore handlers reject a dataset path that escapes the project', async 
   await assert.rejects(adapter.readGitignore(root, '/etc'), /Invalid dataset path/)
 })
 
-test('gitignore handlers refuse a .gitignore that is a symlink', async () => {
+test('gitignore handlers refuse a .gitignore that is a symlink', { skip: skipUnlessSymlinks }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'dlad-gi-link-'))
   const target = join(root, 'victim')
   await writeFile(target, 'keep\n')
@@ -1907,7 +1925,7 @@ test('gitignore handlers refuse a .gitignore that is a symlink', async () => {
   assert.equal(await readFile(target, 'utf8'), 'keep\n')
 })
 
-test('gitignore handlers refuse a dataset folder that is a symlink leaving the project', async () => {
+test('gitignore handlers refuse a dataset folder that is a symlink leaving the project', { skip: skipUnlessSymlinks }, async () => {
   const base = await mkdtemp(join(tmpdir(), 'dlad-gi-dir-'))
   const root = join(base, 'project')
   const outside = join(base, 'outside')
@@ -2537,7 +2555,7 @@ test('getFileDiff cuts a large untracked text file and flags it', async () => {
   assert.equal(result.totalLines, 801)
 })
 
-test('getFileDiff never follows a symlink out of the project for an untracked file', async () => {
+test('getFileDiff never follows a symlink out of the project for an untracked file', { skip: skipUnlessSymlinks }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'diff-untracked-'))
   const outside = await mkdtemp(join(tmpdir(), 'diff-outside-'))
   await writeFile(join(outside, 'secret.txt'), 'top secret\n')
@@ -2547,7 +2565,7 @@ test('getFileDiff never follows a symlink out of the project for an untracked fi
   assert.doesNotMatch(JSON.stringify(result), /top secret/)
 })
 
-test('getFileDiff does not read through a symlinked folder that leaves the project', async () => {
+test('getFileDiff does not read through a symlinked folder that leaves the project', { skip: skipUnlessSymlinks }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'diff-untracked-'))
   const outside = await mkdtemp(join(tmpdir(), 'diff-outside-'))
   await writeFile(join(outside, 'secret.txt'), 'top secret\n')

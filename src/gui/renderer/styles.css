@@ -1,4 +1,5 @@
 :root {
+  --view-accent: #9f680a; /* the switch at the top, before there is an analysis (no data-view yet) */
   --header-control-height: 2.5rem; /* header buttons and the small logo share one height */
   --bg-warm: #ffffff;
   --bg-accent: #f6f6f6;
@@ -379,6 +380,7 @@ body {
 }
 
 .strip-nested-info {
+  overflow-wrap: anywhere;
   margin: 4px 0 0 0;
   font-size: 0.8rem;
   font-weight: 600;

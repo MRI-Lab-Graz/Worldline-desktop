@@ -59,7 +59,7 @@ async function rawProject({ bids = false, analysis = true } = {}) {
   datalad(raw, 'create', '-c', 'text2git', '-d', '.', 'sub-01')
   await put(raw, 'participants.tsv')
   await put(raw, 'sub-01/anat.txt')
-  if (bids) await put(raw, 'dataset_description.json', '{}\n')
+  if (bids) await put(raw, 'dataset_description.json', '{"BIDSVersion":"1.9.0"}\n')
   datalad(raw, 'save', '-d', '.', '-r', '-m', 'raw')
   const server = await bare(join(root, 'server'))
   const serverSub = await bare(join(root, 'server', 'sub-01'))

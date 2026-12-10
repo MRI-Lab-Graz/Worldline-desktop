@@ -37,12 +37,16 @@ async function init(dir) {
   return { dir, git, commit }
 }
 
-// A project on main with (marker) a BIDS or PRISM file and (analysis) one marked analysis branch.
-async function project({ marker = 'dataset_description.json', analysis = true, files = [] } = {}) {
+const BIDS = '{"BIDSVersion":"1.9.0"}\n'
+const PRISM = '{"PRISM":{"Version":"1.0.0"}}\n'
+
+// A project on main with (marker) what makes it BIDS or PRISM and (analysis) one marked analysis branch.
+async function project({ marker = 'dataset_description.json', content = BIDS, analysis = true, files = [] } = {}) {
   const r = await init(await mkdtemp(join(tmpdir(), 'dlad-raw-')))
   r.git('config', 'worldline.rawbranch', 'main')
   await r.commit('raw.txt')
-  if (marker) await r.commit(marker, '{}\n')
+  if (marker === 'project.json') await r.commit('dataset_description.json', BIDS)
+  if (marker) await r.commit(marker, marker === 'project.json' ? PRISM : content)
   for (const name of files) await r.commit(name)
   if (analysis) {
     r.git('checkout', '-q', '-b', 'analysis/a')
@@ -154,7 +158,8 @@ test('preparing the project leaves derivatives/ out', async () => {
   assert.deepEqual(await adapter.findUnnestedBidsCandidates(r.dir), ['sub-01'])
 })
 
-for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS or PRISM file', { marker: null }]]) {
+for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS or PRISM file', { marker: null }],
+  ['only a project.json', { marker: null, files: ['project.json'] }], ['a description without BIDSVersion', { content: '{"Name":"x"}\n' }]]) {
   test(`with ${what}, derivatives/ is saved as before, and still never offered for nesting`, async () => {
     const r = await project(options)
     await put(r.dir, 'derivatives/r.txt')
@@ -165,6 +170,13 @@ for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS o
     assert.deepEqual(await new DataLadAdapter({ runner }).findUnnestedBidsCandidates(r.dir), [])
   })
 }
+
+test('when git cannot say what the project is, nothing is saved', async () => {
+  const r = await project()
+  await put(r.dir, 'derivatives/r.txt')
+  const failing = { run: (command, args, options) => args.includes('ls-tree') && args.includes('project.json') ? Promise.resolve({ failed: true, exitCode: 128, stdout: '', stderr: 'boom' }) : runner.run(command, args, options) }
+  assert.equal((await analysisRefusal(failing, 'save', { projectPath: r.dir, message: 'x' }))?.code, 'ANALYSIS_UNKNOWN')
+})
 
 test('in an analysis, derivatives/ is where results go', async () => {
   const r = await project()
@@ -342,7 +354,8 @@ test('removals under derivatives/ and the raw data’s own changes do not stop a
   await r.passes('finishMerge')
 })
 
-for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS or PRISM file', { marker: null }]]) {
+for (const [what, options] of [['no analysis', { analysis: false }], ['no BIDS or PRISM file', { marker: null }],
+  ['only a project.json', { marker: null, files: ['project.json'] }], ['a description without BIDSVersion', { content: '{"Name":"x"}\n' }]]) {
   test(`with ${what}, derivatives/ is merged as before`, async () => {
     const r = await withSide((r) => r.commit('derivatives/new.txt'), options)
     await r.passes('merge', { branchName: 'side' })

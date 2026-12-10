@@ -27,7 +27,7 @@ import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
-import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote } from './project-path.js'
+import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
 import { summarizeFsck } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
@@ -35,7 +35,7 @@ import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-
 import { changeLabel, historyText } from './plain-words.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
 import {
-  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName,
+  branchRows, branchesToOffer, describeView, displayName, markConfirmText, markedText, newAnalysisProblem, proposedName, viewWords,
   rawDataBanner
 } from './analysis-view.js'
 import { isHiddenInView } from './view-filter.js'
@@ -148,7 +148,8 @@ const state = {
   ownVersionCount: null, // versions this person marked; null = not known
   projectDescription: null, // License and Authors from dataset_description.json; null = no such file
   rootProjectCheckedSignature: null,
-  createProjectBidsCandidate: null
+  createProjectBidsCandidate: null,
+  bidsChoicePath: null // the folder "This is a BIDS study" was offered for: a tick never carries over to another
 }
 
 const BIDS_PROCEDURE = 'text2git'
@@ -172,6 +173,8 @@ const elements = {
   createProjectNameRow: document.getElementById('create-project-name-row'),
   createProjectPathLabel: document.getElementById('create-project-path-label'),
   createProjectKindRow: document.getElementById('create-project-kind-row'),
+  createProjectFoundBids: document.getElementById('create-project-found-bids'),
+  createProjectFoundBidsRow: document.getElementById('create-project-found-bids-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
   createProjectPathHint: document.getElementById('create-project-path-hint'),
   getRemoteModeUrlRadio: document.getElementById('get-remote-mode-url'),
@@ -202,6 +205,7 @@ const elements = {
   currentProjectIcon: document.getElementById('current-project-icon'),
   currentProjectTitleInput: document.getElementById('current-project-title-input'),
   currentProjectNestedInfo: document.getElementById('current-project-nested-info'),
+  currentProjectCheckNote: document.getElementById('current-project-check-note'),
   currentProjectBadge: document.getElementById('current-project-badge'),
   currentProjectBidsBadge: document.getElementById('current-project-bids-badge'),
   savePanel: document.getElementById('save-checkpoint-panel'),
@@ -270,9 +274,9 @@ const elements = {
   getRawDataButton: document.getElementById('get-raw-data'),
   viewBanner: document.getElementById('view-banner'),
   viewSwitch: document.getElementById('view-switch'),
-  viewOffer: document.getElementById('view-offer'),
-  viewOfferStart: document.getElementById('view-offer-start'),
   viewRaw: document.getElementById('view-raw'),
+  viewRawLabel: document.getElementById('view-raw-label'),
+  viewAnalysisLabel: document.getElementById('view-analysis-label'),
   viewAnalysis: document.getElementById('view-analysis'),
   viewAnalysisButton: document.getElementById('view-analysis-button'),
   viewAnalysisName: document.getElementById('view-analysis-name'),
@@ -486,6 +490,7 @@ function createTargetPath() {
 function updateCreateProjectTarget() {
   const { path } = createTargetPath()
   state.createProjectBidsCandidate = null
+  elements.createProjectFoundBidsRow.hidden = true
   elements.createProjectTarget.textContent = path && createMode() !== 'existing' ? `Will be created at: ${path}` : ''
   return path
 }
@@ -500,6 +505,16 @@ async function onCreateProjectTargetChanged() {
   const problem = existingFolderProblem(state.createProjectBidsCandidate, { mode })
   if (mode === 'existing') elements.createProjectTarget.textContent = problem || describeFoundStudy(state.createProjectBidsCandidate)
   else if (problem) elements.createProjectTarget.textContent = `Will be created at: ${path} — ${problem}`
+  offerBidsChoice(path, mode)
+}
+
+function offerBidsChoice(path, mode) {
+  const asks = mode === 'existing' && asksIfBids(state.createProjectBidsCandidate)
+  if (asks && state.bidsChoicePath !== path) {
+    state.bidsChoicePath = path
+    elements.createProjectFoundBids.checked = false
+  }
+  elements.createProjectFoundBidsRow.hidden = !asks
 }
 
 wireFolderPicker(elements.pickCreateProjectPathButton, elements.createProjectPath, {
@@ -1180,13 +1195,14 @@ async function runCreateNewProject(targetPath) {
 
 // The study folder the person already has becomes a project where it is. Nothing of theirs is saved: they press Save.
 async function runUseExistingFolder(targetPath) {
-  const study = state.createProjectBidsCandidate?.study
+  // Read before anything runs: only a tick offered for this very folder makes it BIDS.
+  const saysBids = asksIfBids(state.createProjectBidsCandidate) && state.bidsChoicePath === targetPath && elements.createProjectFoundBids.checked
   if (!(await runCreateCommand({ targetPath, procedure: BIDS_PROCEDURE, force: true }))) return
-  // Never overwrites a marker; a study recognised by its subject folders gets one. Ordinary and PRISM folders do not.
-  if (study === 'bids') await api.ensureBidsMarker(targetPath).catch(() => {})
+  let unmarked = ''
+  if (saysBids) await api.ensureBidsMarker(targetPath).catch(() => { unmarked = ' It could not be marked as a BIDS study: add dataset_description.json yourself.' })
   await openCreated(targetPath)
   if (state.rootProjectPath === targetPath) {
-    elements.createProjectOutput.insertAdjacentText('beforeend', ' This folder is now a project. Nothing of yours is saved yet: look over the list of changes, then press Save.')
+    elements.createProjectOutput.insertAdjacentText('beforeend', ` This folder is now a project. Nothing of yours is saved yet: look over the list of changes, then press Save.${unmarked}`)
     setLastActionState('Project set up. Press Save when you are ready.', 'success')
   }
 }
@@ -1852,7 +1868,7 @@ function reportAnalysis(headline, messages, tone) {
 
 function renderAnalysisList() {
   const info = state.analysis
-  elements.analysisList.replaceChildren(...branchRows(info).map((row) => {
+  elements.analysisList.replaceChildren(...branchRows(info, { dataset: isDatasetProject() }).map((row) => {
     const item = document.createElement('li')
     item.dataset.branch = row.name
     item.tabIndex = -1
@@ -1924,6 +1940,9 @@ function drawView() {
   const view = state.pendingView ? { ...known, show: true, offer: false, ...state.pendingView } : known
   const listChanged = state.view?.mode !== view.mode
   state.view = view
+  const words = viewWords(isDatasetProject())
+  elements.viewRawLabel.textContent = words.raw
+  elements.viewAnalysisLabel.textContent = words.analysis
   elements.filesShowRawLabel.hidden = view.mode !== 'analysis' || !view.show
   if (listChanged && state.fileListing) renderCurrentFileBrowser()
   if (view.show) {
@@ -1932,13 +1951,14 @@ function drawView() {
     delete document.body.dataset.view
     elements.viewAnalysis.open = false
   }
-  elements.viewBanner.hidden = elements.viewSwitch.hidden = !view.show
+  // Without an analysis (offer) the buttons are there too, only without a colour or a line at the top.
+  elements.viewSwitch.hidden = !(view.show || view.offer)
+  elements.viewBanner.hidden = !view.show
   elements.saveView.hidden = !view.show || !view.saveLabel // only a warning: the line at the top names the side
-  elements.viewOffer.hidden = !view.offer
   elements.viewBanner.textContent = view.banner
   elements.saveView.textContent = view.saveLabel
   // On another branch of the raw data folder a click still goes somewhere, so it is not "here".
-  elements.viewRaw.setAttribute('aria-current', String(view.mode === 'raw' && !view.rawGoes))
+  elements.viewRaw.setAttribute('aria-current', String(Boolean(view.offer) || (view.mode === 'raw' && !view.rawGoes)))
   elements.viewAnalysisButton.setAttribute('aria-current', String(view.mode === 'analysis'))
   elements.viewAnalysisName.textContent = view.chosen ? displayName(view.chosen) : ''
   const entry = (label, data) => {
@@ -1955,6 +1975,12 @@ function drawView() {
   // ponytail: an analysis folder lists what it knows; ones started later appear after going to Raw data.
   elements.viewAnalysisList.replaceChildren(
     ...view.choices.map((branch) => entry(displayName(branch), { branch })), entry('New analysis…', { new: '' }))
+  if (view.choices.length === 0) {
+    const hint = document.createElement('li')
+    hint.className = 'hint-inline'
+    hint.textContent = 'You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.'
+    elements.viewAnalysisList.prepend(hint)
+  }
 }
 
 function setSwitching(switching) {
@@ -2059,7 +2085,7 @@ elements.viewRaw.addEventListener('click', () => changeView(async () => {
     if (rawGoes === 'switch') await switchToBranch(state.analysis.rawBranch, null)
     return true
   }
-  if (rawGoes && !(await showingOpening('raw', 'the raw data', null, go))) return
+  if (rawGoes && !(await showingOpening('raw', isDatasetProject() ? 'the raw data' : 'the original', null, go))) return
   showHome()
   elements.viewRaw.focus()
 }))
@@ -2068,8 +2094,6 @@ const nameNewAnalysis = () => {
   showTab('project-setup-zone')
   elements.newAnalysisName.focus()
 }
-elements.viewOfferStart.addEventListener('click', nameNewAnalysis)
-
 // branch undefined: a new one.
 const chooseAnalysis = (branch) => changeView(async () => {
   elements.viewAnalysisButton.focus()
@@ -2080,7 +2104,7 @@ const chooseAnalysis = (branch) => changeView(async () => {
     if (await fromRaw()) nameNewAnalysis()
     return
   }
-  await showingOpening('analysis', `the analysis: ${displayName(branch)}`, branch, async () => {
+  await showingOpening('analysis', `${isDatasetProject() ? 'derivatives' : 'the analysis'}: ${displayName(branch)}`, branch, async () => {
     if (await fromRaw()) await openAnalysisBranch(branch, null)
   })
   elements.viewAnalysisButton.focus()
@@ -2091,13 +2115,12 @@ elements.viewAnalysisList.addEventListener('click', (event) => {
   if (button) void chooseAnalysis(button.dataset.branch)
 })
 
-// One click where there is nothing to choose; the pull-down only with several, or inside an analysis.
+// One click with exactly one analysis; otherwise the pull-down (with none it says what an analysis is).
 elements.viewAnalysisButton.addEventListener('click', (event) => {
   const { mode, choices } = state.view
-  if (mode === 'analysis' || choices.length > 1) return
+  if (mode === 'analysis' || choices.length !== 1) return
   event.preventDefault()
-  if (choices.length === 0) nameNewAnalysis()
-  else void chooseAnalysis(choices[0])
+  void chooseAnalysis(choices[0])
 })
 
 elements.viewAnalysis.addEventListener('keydown', (event) => {
@@ -2582,14 +2605,27 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
   }
 
   const projectPath = readProjectPath()
-  const commitHash = state.timeMachineSelectedHash
   const filePath = button.dataset.restorePath
+  // "Undo this change" brings back the version from just before this save point; "Use this version" the one right after it.
+  const undo = button.dataset.restoreFrom === 'before'
+  const commitHash = undo ? state.timeMachineDetails?.parentHash : state.timeMachineSelectedHash
   if (!projectPath || !commitHash || !filePath) {
     return
   }
 
+  // Nothing to restore when the file already is the version from this save point (an unreadable answer falls through to the normal flow).
+  const current = await api.getFileDiff(projectPath, { path: filePath, against: commitHash, maxLines: 1 }).catch(() => null)
+  if (current?.kind === 'unchanged') {
+    elements.timeMachineActionOutput.innerHTML =
+      `<p><strong>${escapeHtml(filePath)}</strong> is already the same as in this save point, so nothing was restored. ` +
+      'To go back before a change, pick the save point before it.</p>'
+    elements.timeMachineActionOutput.hidden = false
+    button.disabled = true
+    return
+  }
+
   const confirmed = window.confirm(
-    `Restore "${filePath}" to its version from this save point?\n\n` +
+    (undo ? `Undo this save point's change to "${filePath}"?\n\n` : `Restore "${filePath}" to its version from this save point?\n\n`) +
     'Your current version of this file will be replaced. Other files stay untouched.'
   )
   if (!confirmed) {
@@ -2607,6 +2643,7 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
       `<p>Restored <strong>${escapeHtml(filePath)}</strong> from save ` +
       `<code>${escapeHtml(commitHash)}</code>. Review the file, then use Save to keep it.</p>`
     elements.timeMachineActionOutput.hidden = false
+    button.disabled = true
   } else if (result) {
     elements.timeMachineActionOutput.textContent =
       result.userError?.message ?? 'The file could not be restored from this save point.'
@@ -3270,6 +3307,7 @@ async function detectProjectType(projectPath) {
     updateDataPanelVisibility()
     state.rootProjectPrism = null
     state.rootProjectCheck = null
+    showCheckNote('')
     setCurrentProjectHeader(projectPath, result.classification)
     void refreshPrismInspect(projectPath)
     void refreshValidity(projectPath)
@@ -4224,14 +4262,17 @@ function renderTimeMachineDetail() {
   const restoreFilesHtml = visibleRestoreFiles.length
     ? '<div class="tm-restore-files">' +
       '<h4 class="tm-restore-files-title">Files in this save point</h4>' +
-      '<p class="hint-inline">Restore brings back the version of a file from this save point. Your other files stay untouched; use Save afterwards to keep the restored version.</p>' +
+      '<p class="hint-inline"><strong>Undo this change</strong> brings the file back as it was just before this save point. <strong>Use this version</strong> brings it back as it was right after this save point. Your other files stay untouched; use Save afterwards to keep the result.</p>' +
       restoreTruncationNote +
       `<ul class="changed-files-list">${visibleRestoreFiles
         .map(
           (filePath) =>
             '<li class="changed-file-item">' +
             `<span class="changed-file-path" title="${escapeHtml(filePath)}">${escapeHtml(filePath)}</span>` +
-            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-path="${escapeHtml(filePath)}">Restore</button>` +
+            (details.parentHash
+              ? `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="before" data-restore-path="${escapeHtml(filePath)}">Undo this change</button>`
+              : '') +
+            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="after" data-restore-path="${escapeHtml(filePath)}">Use this version</button>` +
             '</li>'
         )
         .join('')}</ul>` +
@@ -5064,16 +5105,24 @@ function renderKindBadges() {
   elements.currentProjectPrismBadge.hidden = !shown.prism
 }
 
+// Why a project that looks like BIDS is not checked. Holds only the app's own words.
+function showCheckNote(text) {
+  elements.currentProjectCheckNote.textContent = text
+  elements.currentProjectCheckNote.hidden = text === ''
+}
+
 // Display-only: the Save gate itself runs in the main process and never trusts this.
 async function refreshPrismInspect(projectPath) {
   try {
     const info = await api.inspectPrism(projectPath)
     if (projectPath !== state.rootProjectPath) return
     state.rootProjectPrism = info.kind ? info : null
+    showCheckNote(info.note ?? '')
   } catch {
     state.rootProjectPrism = null
   }
   renderKindBadges()
+  renderValidity() // the PRISM version is part of the badge
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
@@ -5114,7 +5163,8 @@ const PRISM_BADGE_TITLE = 'PRISM project (a BIDS dataset with a PRISM project.js
 function renderValidity() {
   const check = state.rootProjectCheck
   renderPublishChecklist()
-  for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, 'PRISM']]) {
+  const version = state.rootProjectPrism?.version
+  for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, version ? `PRISM ${version}` : 'PRISM']]) {
     const out = describeValidity({ label, check })
     badge.textContent = out.text
     badge.title = label === 'PRISM' ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title

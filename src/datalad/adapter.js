@@ -11,7 +11,7 @@ import { localPath } from '../gui/folder-trust.js'
 import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
-import { PRISM_MARKER } from './prism-gate.js'
+import { BIDS_MARKER, PRISM_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
 import { foldersToSend } from './send-plan.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
@@ -188,7 +188,6 @@ async function hasConflictMarkers(file) {
   return /^<{7}( |$)/m.test(content) && /^>{7}( |$)/m.test(content)
 }
 
-const BIDS_MARKER_FILE = 'dataset_description.json'
 // PRISM.Version in a new project.json names the PRISM that added it: the validator the app ships
 // (build/prism-requirements.txt; a test keeps the two equal).
 const PRISM_MARKER_VERSION = '1.26.1'
@@ -312,7 +311,11 @@ export class DataLadAdapter {
     // Decided from two files, no DataLad process: `datalad status`/`subdatasets` cost 0.2-0.4 s of Python start
     // on every project open (more on Windows) and the app already fell back to these files anyway.
     const isDataset = await fileExists(join(projectPath, '.datalad', 'config'))
-    const { isBids, bidsReason } = await this.#probeBidsMarker(projectPath)
+    // BIDS or PRISM by what the files say. Display and nesting only: if git cannot say what was saved, the folder is
+    // judged alone (the Save check decides for itself and refuses then).
+    const study = await studyOf({ runner: this.runner, projectPath }).catch(() => folderStudy(projectPath))
+    const isBids = study.kind !== null
+    const bidsReason = isBids ? `Checked as BIDS because of ${BIDS_MARKER} at the project root.` : null
 
     if (!isDataset) {
       return {
@@ -337,16 +340,6 @@ export class DataLadAdapter {
     }
   }
 
-  // The BIDS spec's own root marker file — used as-is rather than inventing
-  // app-specific config, since it's already what publishers/tools rely on.
-  async #probeBidsMarker(projectPath) {
-    const isBids = await fileExists(join(projectPath, BIDS_MARKER_FILE))
-    return {
-      isBids,
-      bidsReason: isBids ? `Found ${BIDS_MARKER_FILE} at the project root (BIDS root marker).` : null
-    }
-  }
-
   // Lightweight, git-agnostic probe for the Create Project flow: the target
   // folder isn't a repo yet at this point, so detectProject (which requires
   // one) doesn't apply. Never throws — an unreadable/nonexistent folder is
@@ -365,19 +358,13 @@ export class DataLadAdapter {
     const subjectDirs = entries
       .filter((entry) => entry.isDirectory() && BIDS_SUBJECT_DIR_PATTERN.test(entry.name))
       .map((entry) => entry.name)
-    // What the page says it found. BIDS only with its marker file or subject folders: a "derivatives" folder alone is not.
-    const study = names.has(PRISM_MARKER) ? 'prism' : names.has(BIDS_MARKER_FILE) || subjectDirs.length > 0 ? 'bids' : 'plain'
+    // What the page says it found. By what the files say; folder names alone make nothing a study.
+    const study = (await folderStudy(folderPath)).kind ?? 'plain'
     const isRepository = names.has('.git') || names.has('.datalad')
 
     return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length }
   }
 
-  // Writes the BIDS root marker file if one isn't already present — needed
-  // so a freshly-scaffolded (not adopted) BIDS project is actually
-  // recognizable as BIDS afterward, since detectProject's isBids check has
-  // nothing else to go on for a project that never had this file to begin
-  // with. Idempotent: never overwrites an existing marker (e.g. one already
-  // brought in by an adopted folder).
   // For the pre-publish list: License and Authors from dataset_description.json, and nothing else. null = no such
   // file (a folder or a link there counts as none, never followed); { unreadable: true } = there, but unreadable or too big.
   async readDatasetDescription(projectPath) {
@@ -393,15 +380,22 @@ export class DataLadAdapter {
     }
   }
 
+  // Makes a folder BIDS when the person says it is one: a new BIDS project, or the tick for a study folder. Writes
+  // dataset_description.json, or adds the missing BIDSVersion to it. A file that already names a version, or cannot be
+  // read, is left as it is.
   async ensureBidsMarker(projectPath, metadata = {}) {
-    const markerPath = join(projectPath, BIDS_MARKER_FILE)
-    if (await fileExists(markerPath)) {
+    const markerPath = join(projectPath, BIDS_MARKER)
+    const onDisk = await lstat(markerPath).catch(() => null)
+    if (onDisk && !onDisk.isFile()) return { created: false, markerPath }
+    const current = await readMarker(markerPath)
+    const fields = current !== null && typeof current === 'object' && !Array.isArray(current) ? current : null
+    if (current !== undefined && (!fields || isStudyDescription(fields))) {
       return { created: false, markerPath }
     }
 
     const name = metadata.name?.trim() || basename(projectPath)
-    const content = `${JSON.stringify({ Name: name, BIDSVersion: '1.8.0', DatasetType: 'raw' }, null, 2)}\n`
-    await writeFile(markerPath, content, 'utf8')
+    const content = `${JSON.stringify({ ...(fields ?? { Name: name, DatasetType: 'raw' }), BIDSVersion: '1.8.0' }, null, 2)}\n`
+    await writeFile(markerPath, content, { encoding: 'utf8', flag: current === undefined ? 'wx' : 'w' })
     return { created: true, markerPath }
   }
 
@@ -1066,9 +1060,17 @@ export class DataLadAdapter {
     return refusal && this.#refusalResult(commandName, refusal)
   }
 
-  // Corrects what git-annex leaves behind on adjusted branches. false: it is behind and could not be corrected.
-  async #nestedVersionsRecorded(root) {
-    return !(await fileExists(join(root, '.gitmodules'))) || repairNestedVersions(this.runner, root)
+  // Corrects what git-annex leaves behind on adjusted branches, the deepest nested folder first: each one's parent
+  // reads the branch the folder has by then. false: one is behind and could not be corrected.
+  async #nestedVersionsRecorded(root, depth = 0, replaced = new Map()) {
+    if (depth > MAX_SUBDATASET_DEPTH || !(await fileExists(join(root, '.gitmodules')))) return true
+    for (const name of await this.#readSubdatasetPathsFromGitModules(root)) {
+      const folder = join(root, name)
+      // A symbolic link could point at another repository: only a real folder counts as installed.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      if (!(await this.#nestedVersionsRecorded(folder, depth + 1, replaced))) return false
+    }
+    return repairNestedVersions(this.runner, root, replaced)
   }
 
   #refusalResult(commandName, refusal) {
@@ -2021,7 +2023,7 @@ export class DataLadAdapter {
       this.runner.run('git', [
         '-C', projectPath,
         'log', '-1',
-        '--format=%ct%x00%H%x00%an%x00%s%x00%B',
+        '--format=%ct%x00%H%x00%P%x00%an%x00%s%x00%B',
         commitHash
       ]),
       this.runner.run('git', [
@@ -2042,7 +2044,7 @@ export class DataLadAdapter {
       )
     }
 
-    const [timestampRaw, longHash, author, subject, ...bodyParts] =
+    const [timestampRaw, longHash, parents, author, subject, ...bodyParts] =
       (metaResult.stdout ?? '').split('\u0000')
     const timestamp = Number.parseInt(timestampRaw, 10)
 
@@ -2055,6 +2057,7 @@ export class DataLadAdapter {
 
     return {
       commitHash: (longHash ?? commitHash).trim(),
+      parentHash: (parents ?? '').trim().split(' ')[0] || null, // first parent; none for the very first save
       timestamp: Number.isFinite(timestamp) ? timestamp : null,
       author: (author ?? '').trim(),
       subject: (subject ?? '').trim(),

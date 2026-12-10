@@ -28,10 +28,13 @@ export function existingFolderProblem(candidate, { mode }) {
   return `A folder with this name already exists in the location and is not empty. ${next}`
 }
 
+const subjectFolders = (n) => `${n} subject folder${n === 1 ? '' : 's'}`
+
 export function describeFoundStudy({ study, subjects }) {
   if (study === 'prism') return 'Found: a PRISM study.'
-  if (study === 'bids') return `Found: a BIDS study${subjects ? `, ${subjects} subject folder${subjects === 1 ? '' : 's'}` : ''}.`
-  return 'Found: an ordinary folder. It becomes a project as it is.'
+  if (study === 'bids') return `Found: a BIDS study${subjects ? `, ${subjectFolders(subjects)}` : ''}.`
+  if (!subjects) return 'Found: an ordinary folder. It becomes a project as it is.'
+  return `Found: an ordinary folder with ${subjectFolders(subjects)}. It becomes a project as it is. If this is a BIDS study, tick the box below.`
 }
 
 // The person chose BIDS or PRISM, so a marker that could not be written is said, with the reason (no IPC prefix).
@@ -39,3 +42,6 @@ export function markerFailedNote(kind, error) {
   const reason = String(error?.message ?? error ?? '').replace(/^Error invoking remote method '[^']*': (Error: )?/, '').replace(/\.$/, '')
   return `The project was made, but it could not be marked as a ${kind === 'prism' ? 'PRISM' : 'BIDS'} study${reason ? `: ${reason}` : ''}. Try again or ask for help.`
 }
+
+// Folder names alone make nothing a BIDS study: with sub-… folders and no BIDS version, the person is asked.
+export const asksIfBids = (candidate) => Boolean(candidate?.study === 'plain' && candidate.subjects > 0 && !candidate.isRepository)

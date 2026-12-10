@@ -19,11 +19,11 @@
           <p class="eyebrow">Worldline Desktop <span data-app-version></span></p>
           <div id="view-switch" class="view-switch" role="group" aria-label="What are you working on?" hidden>
             <button id="view-raw" class="view-button" type="button" title="What was measured">
-              <span class="view-button-title"><span aria-hidden="true">🧪</span> Raw data</span>
+              <span class="view-button-title"><span aria-hidden="true">🧪</span> <span id="view-raw-label">Raw data</span></span>
             </button>
             <details id="view-analysis" class="view-analysis">
               <summary id="view-analysis-button" class="view-button" title="Results worked out from the data">
-                <span class="view-button-title"><span aria-hidden="true">📊</span> Analysis</span><span id="view-analysis-name" class="view-button-sub"></span>
+                <span class="view-button-title"><span aria-hidden="true">📊</span> <span id="view-analysis-label">Analysis</span></span><span id="view-analysis-name" class="view-button-sub"></span>
               </summary>
               <ul id="view-analysis-list" class="view-analysis-list" aria-label="Analyses"></ul>
             </details>
@@ -393,6 +393,11 @@
 
             <p class="hint-inline" id="create-project-target" aria-live="polite"></p>
 
+            <label class="power-toggle-wrap" id="create-project-found-bids-row" for="create-project-found-bids" hidden>
+              <input type="checkbox" id="create-project-found-bids" />
+              This is a BIDS study
+            </label>
+
             <fieldset class="remote-access" id="create-project-kind-row">
               <legend>Kind of project</legend>
               <label class="get-remote-mode-option">
@@ -426,8 +431,6 @@
       </section>
 
       <section id="project-strip" class="card project-strip" aria-labelledby="current-project-title" hidden>
-        <p id="view-offer" class="hint-inline" hidden>You can keep results apart from your data: an analysis gets its own folder, and your data stays as it was.
-          <button id="view-offer-start" type="button" class="button button-ghost button-inline">New analysis…</button></p>
         <div id="project-strip-about" class="project-strip-part">
           <div class="project-strip-identity">
             <span id="current-project-icon" class="project-strip-icon" aria-hidden="true">📁</span>
@@ -445,6 +448,7 @@
               <div class="strip-facts">
                 <p id="current-project-path" class="strip-path">No project selected</p>
                 <p id="current-project-nested-info" class="strip-nested-info" hidden></p>
+                <p id="current-project-check-note" class="strip-nested-info" hidden></p>
               </div>
             </div>
           </div>

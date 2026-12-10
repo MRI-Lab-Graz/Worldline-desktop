@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, symlink, writeFile, lstat } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { skipUnlessSymlinks } from './helpers-symlink.js'
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -50,20 +51,18 @@ test('leaves an existing project.json untouched', async () => {
   assert.equal(await readFile(join(root, 'project.json'), 'utf8'), '{"name":"Theirs"}')
 })
 
-test('refuses when project.json is a folder or a link', async () => {
+test('refuses when project.json is a folder', async () => {
   const root = await fresh()
   await mkdir(join(root, 'project.json'))
   await assert.rejects(adapter().ensurePrismMarker(root), /project\.json/)
   assert.ok((await lstat(join(root, 'project.json'))).isDirectory())
+})
 
+test('refuses when project.json is a link', { skip: skipUnlessSymlinks }, async () => {
   const linked = await fresh()
   const target = join(await fresh(), 'elsewhere.json')
   await writeFile(target, '{"name":"Elsewhere"}')
-  try {
-    await symlink(target, join(linked, 'project.json'))
-  } catch {
-    return // Windows without the right to make links: the folder case above still ran
-  }
+  await symlink(target, join(linked, 'project.json'))
   await assert.rejects(adapter().ensurePrismMarker(linked), /project\.json/)
   assert.equal(await readFile(target, 'utf8'), '{"name":"Elsewhere"}')
 })

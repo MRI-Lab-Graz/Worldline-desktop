@@ -432,6 +432,7 @@ body {
 
 .hero {
   position: relative;
+  z-index: 3; /* the switch's menu hangs over the cards below; they would be painted on top of it (under .view-banner, 5) */
   background: #ffffff;
   padding-top: 14px;
   padding-bottom: 14px;

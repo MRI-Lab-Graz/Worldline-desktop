@@ -118,13 +118,6 @@ body {
   padding-bottom: 14px;
 }
 
-.open-project-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.4fr);
-  gap: 12px 20px;
-  align-items: start;
-}
-
 .open-project-controls .field {
   margin-bottom: 10px;
 }
@@ -133,10 +126,13 @@ body {
   margin-bottom: 0;
 }
 
-.open-project-recent {
+.start-recent {
   min-width: 0;
-  padding-left: 16px;
-  border-left: 1px dashed var(--line);
+  margin-bottom: 12px;
+}
+
+.start-recent > button {
+  margin-top: 8px;
 }
 
 .open-project-recent-label {
@@ -2420,6 +2416,17 @@ select:disabled {
 #message {
   font-size: 1.1rem;
   padding: 0.8rem 1rem;
+}
+
+#message-details {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  padding: 0.58rem 1rem;
 }
 
 #save-valid-title {

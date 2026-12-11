@@ -13,7 +13,7 @@ const fn = (name) => app.slice(app.indexOf(name), app.indexOf(name) + 2600)
 test('Save is the message with the button directly under it, then changes and check side by side', () => {
   assert.ok(panel.length > 0)
   const order = ['id="save-step-message"', 'id="save-project"', 'class="save-grid"', 'id="save-step-changes"', 'id="save-step-valid"']
-  assert.match(panel, /<input id="message"[^>]*>\s*<\/label>\s*<button\s+id="save-project"/) // nothing between them
+  assert.match(panel, /<textarea id="message-details"[^>]*><\/textarea>\s*<\/label>\s*<button\s+id="save-project"/) // only the optional notes above the button
   assert.doesNotMatch(panel, /Finished a small step/)
   for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) >= 0 && at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`)
   assert.match(panel, /What did you do, and why\?/)

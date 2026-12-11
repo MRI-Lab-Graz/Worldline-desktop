@@ -30,3 +30,15 @@ export function vagueMessageNudge(message) {
   if (!VAGUE.has(plain) && text.length >= 8) return ''
   return `"${text}" will not tell future you much. Say what you did and why, for example "Fixed sidecar names in sub-01".`
 }
+
+const lines = (text) => String(text ?? '').replace(/\r\n/g, '\n')
+
+// The one line is the title of the save; the notes follow after an empty line. Notes alone are not a message.
+export function saveMessage(title, details) {
+  const head = String(title ?? '').trim()
+  const notes = lines(details).trim()
+  return head && notes ? `${head}\n\n${notes}` : head
+}
+
+// The notes of a saved message, without the title line.
+export const messageBody = (message) => lines(message).trim().split('\n').slice(1).join('\n').trim()

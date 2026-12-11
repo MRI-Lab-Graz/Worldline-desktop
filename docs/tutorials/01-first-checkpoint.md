@@ -39,7 +39,7 @@ changes in the newly created project and make a clean first save.
 4. Every changed file starts ticked. Keep the ticks on the research files
    (`README.md`, `data/raw/participants.tsv`).
 5. Untick the scratch note `notes/todo.txt`.
-6. In the box at the top, **What did you do, and why?**, write a message in this format. A very vague message ("update", "fix", "wip") gets a nudge, never a block. **Use suggestion** fills in a starting text:
+6. In the box at the top, **What did you do, and why?**, write a message in this format. A very vague message ("update", "fix", "wip") gets a nudge, never a block. **Use suggestion** beside the box fills in a starting text. If one line is not enough, add **More notes (optional)** below it. **Ctrl+S** (Cmd+S on a Mac) saves too:
    - `pilot: update participant table and project summary`
 
    ![The Save area: what changed, what did you do and why, Save this step](../_static/screenshots/04-save-checkpoint.png)

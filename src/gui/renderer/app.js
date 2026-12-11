@@ -30,6 +30,7 @@ import { quarterTurn } from './logo-turn.js'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
 import { summarizeFsck, integrityHeadline } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
+import { citationText, originNote } from './provenance.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
 import { changeLabel, historyText } from './plain-words.js'
@@ -130,6 +131,7 @@ const state = {
   timeMachineCommits: [],
   timeMachineLimit: 50,
   timeMachineSelectedHash: null,
+  timeMachineFile: null, // the file whose "How was this file made?" led to the shown save
   timeMachineDetails: null,
   timeMachineProjectPath: null,
   openDiffs: new Map(),
@@ -2612,11 +2614,44 @@ elements.timeMachineMarkVersionButton.addEventListener('click', async () => {
     out.textContent = `Marked save ${commitHash} as version ${tagName}. Send my saves to share it.`
     elements.timeMachineVersionName.value = ''
     await refreshTimeMachineHistory(projectPath)
+    renderTimeMachineDetail() // an open save now has its citation
     void refreshPublishFacts(projectPath)
   } else if (result) {
     out.textContent = result.userError?.message ?? 'The version could not be created.'
   }
   out.hidden = false
+})
+
+// "How was this file made?": the History view already shows a recorded command, so go to the file's last save there.
+async function showFileOrigin(relativePath) {
+  const projectPath = readProjectPath()
+  if (!projectPath) {
+    return
+  }
+  let hash
+  try {
+    hash = await api.getLastSaveOfFile(projectPath, relativePath)
+  } catch {
+    setLastActionState('Could not look up that file.', 'error')
+    return
+  }
+  if (!hash) {
+    setLastActionState('No save of this project contains that file. It may be new, or in a nested part.', 'warning')
+    return
+  }
+  showTab('time-machine-zone')
+  if (state.timeMachineProjectPath !== projectPath) {
+    await refreshTimeMachineHistory(projectPath)
+  }
+  await loadTimeMachineDetail(hash, relativePath)
+  elements.timeMachineDetail.scrollIntoView({ block: 'nearest' })
+}
+
+elements.filesOutput.addEventListener('click', async (event) => {
+  const target = event.target.closest('[data-origin-path]')
+  if (target) {
+    await showFileOrigin(target.getAttribute('data-origin-path'))
+  }
 })
 
 elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
@@ -2670,6 +2705,17 @@ elements.timeMachineDetailOutput.addEventListener('click', async (event) => {
       result.userError?.message ?? 'The file could not be restored from this save point.'
     elements.timeMachineActionOutput.hidden = false
   }
+})
+
+// execCommand, not navigator.clipboard: the app refuses every permission request, and this needs none.
+elements.timeMachineDetailOutput.addEventListener('click', (event) => {
+  const button = event.target.closest('.tm-copy-citation')
+  if (!button) {
+    return
+  }
+  window.getSelection().selectAllChildren(button.previousElementSibling)
+  // Not copied: the line stays selected, so Ctrl+C works.
+  button.textContent = document.execCommand('copy') ? 'Copied' : 'Press Ctrl+C to copy'
 })
 
 elements.refreshFilesButton.addEventListener('click', async () => {
@@ -4205,8 +4251,9 @@ function renderTimeMachineHistory() {
   elements.timeMachineHistoryOutput.innerHTML = `<ul class="tm-history-list">${rows}</ul>`
 }
 
-async function loadTimeMachineDetail(commitHash) {
+async function loadTimeMachineDetail(commitHash, file = null) {
   clearCompare()
+  state.timeMachineFile = file
   state.timeMachineSelectedHash = commitHash
   state.timeMachineDetails = null
   renderTimeMachineHistory()
@@ -4267,6 +4314,19 @@ function renderTimeMachineDetail() {
         (run.outputs.length ? `<p class="hint-inline">Outputs: ${run.outputs.map((p) => `<code>${escapeHtml(p)}</code>`).join(', ')}</p>` : '') +
         '</div>'
 
+  const note = originNote(state.timeMachineFile, Boolean(run))
+  const noteHtml = note ? `<p class="tm-detail-body">${escapeHtml(note)}</p>` : ''
+  const entry = state.timeMachineCommits.find((commit) => commit.commitHash === state.timeMachineSelectedHash)
+  const citationHtml = (entry?.tags ?? [])
+    .map((version) => {
+      const projectPath = state.timeMachineProjectPath
+      const title = projectTitleForPath(projectPath) || projectNameFromPath(projectPath)
+      const line = citationText({ title, version, saveId: entry.commitHash, timestamp: entry.timestamp })
+      return `<p class="tm-citation">${escapeHtml(line)}</p>` +
+        '<button type="button" class="button button-ghost button-inline tm-copy-citation">Copy citation text</button>'
+    })
+    .join('')
+
   // A run commit's body is the raw record block: shown above as runHtml instead.
   const bodyHtml =
     !run && bodyText
@@ -4304,7 +4364,9 @@ function renderTimeMachineDetail() {
     `<span class="tm-detail-date" title="Save ID: ${escapeHtml(details.commitHash ?? '')}">${escapeHtml(date)}</span>` +
     `<span class="tm-detail-author">${escapeHtml(details.author ?? '')}</span>` +
     '</div>' +
-    `<p class="tm-detail-subject">${escapeHtml(historyText(details.subject ?? ''))}</p>` +
+    noteHtml +
+    citationHtml +
+    `<p class="tm-detail-subject">${escapeHtml(historyText((details.subject ?? '').replace('[DATALAD RUNCMD] ', '')))}</p>` +
     bodyHtml +
     runHtml +
     statHtml +
@@ -6168,6 +6230,9 @@ function renderFileTreeNodes(children, expandAll, depth) {
       const iconClass = node.type === 'directory' ? 'file-icon file-icon-folder' : 'file-icon file-icon-file'
       const statusBadge = renderChangeMarker(node)
       const annexBadge = renderAnnexBadge(node.annexPresent)
+      const originButton = node.type === 'directory'
+        ? ''
+        : renderActionButton({ action: 'origin', label: 'How was this file made?', title: '' }, { 'data-origin-path': node.relativePath })
       const label =
         `<span class="finder-name-cell"><span class="${iconClass}" aria-hidden="true"></span>` +
         `<span class="file-name">${escapeHtml(node.name)}</span>${statusBadge}${annexBadge}</span>`
@@ -6200,7 +6265,7 @@ function renderFileTreeNodes(children, expandAll, depth) {
       return (
         '<li class="file-node file-row finder-row">' +
         label +
-        `<span class="finder-action-cell">${dataButtons}${openButton}</span>` +
+        `<span class="finder-action-cell">${originButton}${dataButtons}${openButton}</span>` +
         '</li>'
       )
     })

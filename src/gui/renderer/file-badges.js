@@ -9,6 +9,7 @@ const PATHS = {
   get: `<path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14" ${stroke}/>`,
   drop: `<path d="${CLOUD} M9.5 13.5l2 2 3.5-3.5" ${stroke}/>`,
   unlock: `<path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 6.6-1.6" ${stroke}/>`,
+  origin: `<path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17v.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" ${stroke}/>`,
   open: `<path d="M14 4h6v6M20 4l-9 9M18 13v6H5V6h6" ${stroke}/>`,
   cloud: `<path d="${CLOUD}" ${stroke}/>`,
   partial: `<path d="${CLOUD}" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>`

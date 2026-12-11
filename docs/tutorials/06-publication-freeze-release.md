@@ -44,7 +44,7 @@ clear provenance, and a controlled path for urgent corrections.
 
    ![Run & record: the command, its inputs and outputs, and a message](../_static/screenshots/10-run-and-record.png)
 
-   On the release branch, open the **History** tab, type a name such as `paper-v1` under **Mark as version** and click **Mark**. This names your latest save. To name an older one, pick it in the list below first.
+   On the release branch, open the **History** tab, type a name such as `paper-v1` under **Mark as version** and click **Mark**. This names your latest save. To name an older one, pick it in the list below first. Click a marked save to see its citation line, and **Copy citation text** to paste it into your paper. To find the command that made a result, click **How was this file made?** next to the file in the **Files** tab.
 
    ![History: the save history, newest first](../_static/screenshots/06-time-machine.png)
 

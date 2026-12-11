@@ -57,6 +57,7 @@ const confinedCalls = [
   ['getWorkingTreeStatus', () => [unauthorizedPath]],
   ['listRecentCommits', () => [unauthorizedPath, {}]],
   ['getCommitDetails', () => [unauthorizedPath, 'HEAD']],
+  ['getLastSaveOfFile', () => [unauthorizedPath, 'a.txt']],
   ['getProjectHealth', () => [unauthorizedPath]],
   ['readGitignore', () => [unauthorizedPath, '']],
   ['addIgnorePatterns', () => [unauthorizedPath, [''], ['*.tmp']]],

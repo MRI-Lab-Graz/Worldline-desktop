@@ -1808,6 +1808,25 @@ export class DataLadAdapter {
     return !recorded.failed && isAdjustedCommitOn(this.runner, join(parentPath, file.path), recorded.stdout.trim())
   }
 
+  /** The short ID of the last save that changed this file, or null (never saved, or inside a nested dataset). */
+  async getLastSaveOfFile(projectPath, relativePath) {
+    await this.#ensureGitProject(projectPath)
+    if (typeof relativePath !== 'string' || !relativePath || /\0|^[\\/]|^[A-Za-z]:|(^|[\\/])\.\.([\\/]|$)/.test(relativePath)) {
+      throw new Error('The file must be inside the project.')
+    }
+    // Windows folders sit on git-annex's adjusted branch, whose own commit touches every file: not a save.
+    // ponytail: files of nested datasets are not looked into; run git in the nested folder if people need it.
+    const result = await this.runner.run('git', [
+      '-C', projectPath, '--literal-pathspecs', 'log', '-1', '--format=%h',
+      '--invert-grep', '--grep=^git-annex adjusted branch$', '--', relativePath
+    ])
+    if (result.failed) {
+      if (NO_COMMITS_PATTERN.test(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)) return null
+      throw new Error(`Could not read the history of this file: ${result.stderr.trim() || 'unknown error'}`)
+    }
+    return (result.stdout ?? '').trim() || null
+  }
+
   async listRecentCommits(projectPath, options = {}) {
     await this.#ensureGitProject(projectPath)
 

@@ -721,6 +721,11 @@ handle('adapter:getCommitDetails', async (_event, payload = {}) => {
   return adapter.getCommitDetails(payload.projectPath, payload.commitHash)
 })
 
+handle('adapter:getLastSaveOfFile', async (_event, payload = {}) => {
+  requireAuthorizedRoot(payload.projectPath)
+  return adapter.getLastSaveOfFile(payload.projectPath, payload.relativePath)
+})
+
 handle('adapter:getFileDiff', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   return adapter.getFileDiff(payload.projectPath, payload.request)

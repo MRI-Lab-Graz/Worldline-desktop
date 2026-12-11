@@ -270,6 +270,11 @@
           Continue with <strong id="continue-project-name"></strong>
         </button>
         <p id="continue-project-error" class="hint-inline hint-inline-warning" role="alert" hidden></p>
+        <div id="start-recent" class="start-recent" aria-labelledby="recent-projects-title" hidden>
+          <span id="recent-projects-title" class="open-project-recent-label">Latest Projects</span>
+          <div id="recent-projects-output" class="recent-projects-row"></div>
+          <button id="clear-recent-projects" class="button button-ghost button-inline" type="button">Clear Recent</button>
+        </div>
         <div class="onboarding-picker reveal reveal-2" role="tablist" aria-label="Choose how to start">
           <button type="button" class="onboarding-tile" id="onboarding-tile-open" data-onboarding-target="open-project-panel" role="tab" aria-selected="false" aria-controls="open-project-panel">
             <span class="onboarding-tile-icon" aria-hidden="true">📂</span>
@@ -285,29 +290,19 @@
           <span class="card-icon-badge" aria-hidden="true">📂</span>
           <div class="section-head">
             <h2 id="open-project-title">Open Project</h2>
-            <button id="clear-recent-projects" class="button button-ghost button-inline" type="button">
-              Clear Recent
-            </button>
           </div>
 
-          <div class="open-project-grid">
-            <div class="open-project-controls">
-              <label class="field">
-                <span>Project Folder</span>
-                <div class="field-row">
-                  <input id="project-path" type="text" placeholder="/path/to/project" />
-                  <button id="pick-project-path" class="button button-ghost button-inline" type="button">Browse</button>
-                </div>
-              </label>
-
-              <div class="row-actions">
-                <button id="detect-project" class="button button-primary" type="button">Check Project Folder</button>
+          <div class="open-project-controls">
+            <label class="field">
+              <span>Project Folder</span>
+              <div class="field-row">
+                <input id="project-path" type="text" placeholder="/path/to/project" />
+                <button id="pick-project-path" class="button button-ghost button-inline" type="button">Browse</button>
               </div>
-            </div>
+            </label>
 
-            <div class="open-project-recent" aria-labelledby="recent-projects-title">
-              <span id="recent-projects-title" class="open-project-recent-label">Latest Projects</span>
-              <div id="recent-projects-output" class="recent-projects-row"></div>
+            <div class="row-actions">
+              <button id="detect-project" class="button button-primary" type="button">Check Project Folder</button>
             </div>
           </div>
 
@@ -551,7 +546,14 @@
 
           <label id="save-step-message" class="field">
             <span id="message-field-label">What did you do, and why?</span>
-            <input id="message" type="text" placeholder="Describe what you changed" />
+            <div class="field-row">
+              <input id="message" type="text" maxlength="4000" placeholder="Describe what you changed" />
+              <button id="use-suggestion" class="button button-ghost button-inline" type="button" hidden>Use suggestion</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>More notes (optional)</span>
+            <textarea id="message-details" rows="2" maxlength="4000"></textarea>
           </label>
 
           <button
@@ -563,7 +565,6 @@
             Save this step
           </button>
           <p id="save-guidance" class="hint-inline">Add a message, or Save will ask you for one.</p>
-          <button id="use-suggestion" class="button button-ghost button-inline" type="button" hidden>Use suggestion</button>
           <p id="message-nudge" class="hint-inline hint-inline-warning save-tip" hidden></p>
 
           <div class="save-grid">

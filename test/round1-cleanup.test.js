@@ -69,8 +69,8 @@ test('the header is slim while a project is open and the last-save line sits in 
 
 test('the message suggestion is wired as a placeholder and a Use suggestion button', () => {
   assert.match(html, /id="use-suggestion"[^>]*hidden/)
-  assert.match(app, /import \{ suggestMessage, vagueMessageNudge \} from '\.\/message-suggestion\.js'/)
-  assert.match(app, /elements\.message\.placeholder = suggestion \|\| 'Describe what you changed'/)
+  assert.match(app, /import \{ messageBody, saveMessage, suggestMessage, vagueMessageNudge \} from '\.\/message-suggestion\.js'/)
+  assert.match(app, /elements\.message\.placeholder = suggestion \? `For example: \$\{suggestion\}` : 'Describe what you changed'/)
   assert.match(app, /elements\.useSuggestionButton\.addEventListener\('click'/)
   // The suggestion reaches the message only through the user's click on the button.
   assert.doesNotMatch(app, /message: suggest|\|\| suggestion\b.*message/)
@@ -83,7 +83,7 @@ test('the start screen offers one big Continue button for the most recent projec
   assert.match(group, /id="continue-project-name"/)
   assert.match(app, /async function openRecentProject\(projectPath\)/)
   assert.match(app, /continueProjectButton\.addEventListener\('click'/)
-  assert.match(app, /await openRecentProject\(state\.recentProjects\[0\]\)/)
+  assert.match(app, /await openFromStart\(state\.recentProjects\[0\], /)
   const render = app.slice(app.indexOf('function renderRecentProjects'))
   assert.match(render.slice(0, render.indexOf('\n}\n')), /updateContinueButton\(\)/)
 })
@@ -91,7 +91,7 @@ test('the start screen offers one big Continue button for the most recent projec
 test('a failed Continue says so under the button, because the status pill is hidden on the start screen', () => {
   assert.match(html, /id="continue-project-error"[^>]*hidden/)
   assert.match(app, /continueProjectError\.hidden = true/)
-  assert.match(app, /continueProjectError\.textContent = `Could not open \$\{[^}]+\}\. Check that its folder still exists/)
+  assert.match(app, /continueProjectError\.textContent = `Could not open \$\{name\}\. Check that its folder still exists/)
   assert.match(app, /projectStrip\.hidden/)
 })
 
@@ -128,7 +128,7 @@ test('Continue is hidden while a project is open, and its error goes with it', (
   assert.match(body, /state\.recentProjects\.length === 0/)
   assert.match(body, /!elements\.projectStrip\.hidden/)
   assert.match(body, /continueProjectError\.hidden = true/)
-  assert.match(fnBody('function setProjectDependentSectionsVisible'), /updateContinueButton\(\)/)
+  assert.match(fnBody('function setProjectDependentSectionsVisible'), /renderRecentProjects\(\)/)
   assert.match(fnBody('function renderRecentProjects'), /updateContinueButton\(\)/)
   assert.match(app, /and that you accepted the trust prompt/)
 })

@@ -68,7 +68,8 @@ import { publishChecklist } from './publish-check.js'
 import { describeSync, describeCheck, remoteSettingsState, noteIfCurrent } from './sync-cards.js'
 import { nextTabIndex, saveTabMarker, keepTabOrientation } from './tab-keys.js'
 import { trapFocus } from './dialog-focus.js'
-import { suggestMessage, vagueMessageNudge } from './message-suggestion.js'
+import { messageBody, saveMessage, suggestMessage, vagueMessageNudge } from './message-suggestion.js'
+import { isSaveShortcut } from './save-shortcut.js'
 
 const api = window.worldlineDesktop
 
@@ -322,6 +323,9 @@ const elements = {
   filesShowRaw: document.getElementById('files-show-raw'),
   filesShowRawLabel: document.getElementById('files-show-raw-label'),
   message: document.getElementById('message'),
+  messageDetails: document.getElementById('message-details'),
+  startRecent: document.getElementById('start-recent'),
+  recentProjectsTitle: document.getElementById('recent-projects-title'),
   messageFieldLabel: document.getElementById('message-field-label'),
   projectActionsTitle: document.getElementById('project-actions-title'),
   saveGuidance: document.getElementById('save-guidance'),
@@ -533,18 +537,22 @@ elements.recentProjectsOutput.addEventListener('click', async (event) => {
     return
   }
 
-  await openRecentProject(projectPath)
+  await openFromStart(projectPath, target.textContent)
 })
 
 elements.continueProjectButton.addEventListener('click', async () => {
+  await openFromStart(state.recentProjects[0], elements.continueProjectName.textContent)
+})
+
+async function openFromStart(projectPath, name) {
   elements.continueProjectError.hidden = true
-  await openRecentProject(state.recentProjects[0])
+  await openRecentProject(projectPath)
   // The status pill lives in the (still hidden) project strip, so a failure must be said here.
   if (elements.projectStrip.hidden) {
-    elements.continueProjectError.textContent = `Could not open ${elements.continueProjectName.textContent}. Check that its folder still exists (for example that the drive is connected) and that you accepted the trust prompt.`
+    elements.continueProjectError.textContent = `Could not open ${name}. Check that its folder still exists (for example that the drive is connected) and that you accepted the trust prompt.`
     elements.continueProjectError.hidden = false
   }
-})
+}
 
 async function openRecentProject(projectPath) {
   setLastActionState('Switching to recent project...', 'idle')
@@ -665,6 +673,13 @@ elements.changedFilesOutput.addEventListener('input', (event) => {
 
 elements.message.addEventListener('input', () => {
   updateSaveButtonState()
+})
+
+// Only when the Save button is on screen and no dialog covers it; click() does nothing on a disabled button.
+document.addEventListener('keydown', (event) => {
+  if (!isSaveShortcut(event)) return
+  event.preventDefault()
+  if (elements.saveProjectButton.offsetParent && !document.querySelector('.global-busy-overlay:not([hidden])')) elements.saveProjectButton.click()
 })
 
 elements.checkEnvButton.addEventListener('click', async () => {
@@ -1407,7 +1422,7 @@ elements.saveProjectButton.addEventListener('click', async () => {
   }
 
   const drawn = state.viewInfo
-  const message = elements.message.value.trim()
+  const message = saveMessage(elements.message.value, elements.messageDetails.value)
 
   if (!message) {
     elements.commandOutput.textContent = 'Add a message before running Save.'
@@ -1469,6 +1484,7 @@ elements.saveProjectButton.addEventListener('click', async () => {
     }, elements.saveProjectButton, 'Looking for changes…') // the main process says when this step is over
     if (saveResult?.ok) {
       elements.message.value = '' // the next save is a new one, with its own suggestion
+      elements.messageDetails.value = ''
       // "Save completed." must not hide a save that left files behind (a gated save ignores the selection).
       if (!prismSavesEverything && selectedPaths.length > 0) {
         const afterSave = await api.getWorkingTreeStatus(projectPath).catch(() => null)
@@ -4226,7 +4242,7 @@ function renderTimeMachineDetail() {
     ? `<pre class="panel panel-code tm-stat-block">${escapeHtml(details.stat)}</pre>`
     : ''
 
-  const bodyText = (details.message ?? '').replace(/^\s*\n*/, '').trim()
+  const bodyText = messageBody(details.message)
   const run = parseRunRecord(details.message)
   const runHtml = !run
     ? ''
@@ -4242,7 +4258,7 @@ function renderTimeMachineDetail() {
 
   // A run commit's body is the raw record block: shown above as runHtml instead.
   const bodyHtml =
-    !run && bodyText && bodyText !== details.subject
+    !run && bodyText
       ? `<p class="tm-detail-body">${escapeHtml(bodyText)}</p>`
       : ''
 
@@ -4638,7 +4654,7 @@ function updateSaveButtonState() {
   elements.changedFilesHint.textContent = savesEverything ? 'All changes will be saved together.' : 'Choose which changed files this save should include.'
   const selectedFiles = savesEverything ? (snapshot?.files ?? []) : (snapshot?.files ?? []).filter((entry) => state.selectedChangedPaths.has(entry.path))
   const suggestion = suggestMessage(selectedFiles)
-  elements.message.placeholder = suggestion || 'Describe what you changed'
+  elements.message.placeholder = suggestion ? `For example: ${suggestion}` : 'Describe what you changed'
   elements.useSuggestionButton.hidden = !suggestion || Boolean(snapshot?.mergeInProgress) || Boolean(elements.message.value.trim())
   elements.useSuggestionButton.dataset.suggestion = suggestion
   elements.useSuggestionButton.setAttribute('aria-label', `Use suggestion: ${suggestion}`)
@@ -5248,7 +5264,7 @@ function setOnboardingExpanded(expanded) {
 // switched we land back on the Save tab.
 function setProjectDependentSectionsVisible(visible) {
   elements.projectStrip.hidden = !visible
-  updateContinueButton()
+  renderRecentProjects() // also updates Continue
   elements.projectNavGroup.hidden = !visible
   if (!visible) {
     clearTimeMachine()
@@ -5845,17 +5861,18 @@ function renderRecentProjects() {
   const currentPath = elements.projectPath.value.trim()
 
   updateContinueButton()
+  elements.startRecent.hidden = state.recentProjects.length === 0
   if (state.recentProjects.length === 0) {
-    elements.recentProjectsOutput.innerHTML =
-      '<p class="hint-inline">No recent projects yet — opened projects will appear here.</p>'
-    elements.clearRecentProjectsButton.disabled = true
+    elements.recentProjectsOutput.innerHTML = ''
     return
   }
 
   const latestPath = state.recentProjects[0]
   elements.continueProjectName.textContent = projectTitleForPath(latestPath) || projectNameFromPath(latestPath)
 
-  const slots = state.recentProjects.map((projectPath) => {
+  const listed = state.recentProjects.slice(elements.continueProjectButton.hidden ? 0 : 1)
+  elements.recentProjectsTitle.hidden = listed.length === 0
+  const slots = listed.map((projectPath) => {
     const displayName = projectTitleForPath(projectPath) || projectNameFromPath(projectPath)
     const iconEmoji = projectEmojiForPath(projectPath)
     const isActive = projectPath === currentPath
@@ -5870,7 +5887,6 @@ function renderRecentProjects() {
   })
 
   elements.recentProjectsOutput.innerHTML = `<div class="recent-projects-line">${slots.join('')}</div>`
-  elements.clearRecentProjectsButton.disabled = false
 }
 
 function projectNameFromPath(projectPath) {

@@ -21,7 +21,7 @@ try {
   cfgDir = await mkdtemp(join(tmpdir(), 'dlad-docs-cfg-'))
   const gitconfig = join(cfgDir, 'gitconfig')
   const gitEnv = { GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_SYSTEM: '/dev/null' } // never read the machine's own git settings
-  await writeFile(gitconfig, '[user]\n\tname = Alex Researcher\n\temail = alex@university.example\n')
+  await writeFile(gitconfig, '[user]\n\tname = Alex Researcher\n\temail = alex@university.example\n[init]\n\tdefaultBranch = main\n')
   const sh = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, ...gitEnv } })
   const project = join(root, 'pilot-study-001')
   sh('datalad', ['create', project])

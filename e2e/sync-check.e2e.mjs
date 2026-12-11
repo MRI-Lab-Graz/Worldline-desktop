@@ -61,7 +61,7 @@ test('opening Sync notices a save somebody else sent; Check now says when the se
   assert.match(await waitForTone('unknown'), /Could not check the server: .*Last successful check: /)
 })
 
-test('the Sync tab lists what is left before publishing, and Mark as version is next to Send', async () => {
+test('the Sync tab lists what is left before publishing, and Mark as version is in History', async () => {
   const mine = await createGitRepoWithRemote(root)
   await app.openProject(mine)
   await app.page.click('#project-nav-tile-sync')
@@ -69,6 +69,7 @@ test('the Sync tab lists what is left before publishing, and Mark as version is 
   await app.page.waitForFunction(() => /No version is marked/.test(document.getElementById('publish-checklist').textContent), null, { timeout: 30_000 })
   assert.match((await items()).join('\n'), /Done: Everything is saved/)
   assert.match((await items()).join('\n'), /To do: No version is marked/)
+  await app.page.click('[data-nav-target="time-machine-zone"]')
   await app.page.fill('#tm-version-name', 'v1.0')
   await app.page.click('#tm-mark-version')
   await app.page.waitForFunction(() => /Done: A version is marked/.test(document.getElementById('publish-checklist').textContent), null, { timeout: 30_000 })

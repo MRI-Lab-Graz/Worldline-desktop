@@ -34,7 +34,7 @@ test('Run & record has its own tool tile after History, hidden until the app say
   const order = [...nav.matchAll(/data-nav-target="([^"]+)"/g)].map((match) => match[1])
   assert.deepEqual(order, ['project-home', 'files-panel', 'sync-data-section', 'time-machine-zone', 'run-record-section', 'project-setup-zone'])
   assert.match(nav, /id="project-nav-tile-run"[^>]*aria-controls="run-record-section"[^>]*\bhidden\b/)
-  assert.match(app, /api\.getCapabilities\(\)\.then\(\(capabilities\) => \{\s*elements\.projectNavTileRun\.hidden = !capabilities\.run/)
+  assert.match(app, /api\.getCapabilities\(\)\.then\(\(capabilities\) => \{\s*state\.canRun = Boolean\(capabilities\.run\)\s*updateRunTile\(\)/)
 })
 
 test('the form sits in its own panel: no popup, and nothing about running left in History', () => {

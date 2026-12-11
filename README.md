@@ -30,7 +30,7 @@ across nested sub-projects? The app shows you exactly what changed and where.
 - **Save with confidence** — pick files, write a message, save. One Save covers nested datasets too, so the whole project ends up saved and clean.
   The app warns you before anything risky (like saving over a conflict).
 - **See what changed** — one click under a changed file shows exactly which lines (for tables: which cells) changed; the History tab can compare any earlier save with your files now.
-- **Record how a result was made** — the Run & record tab: type the command and its inputs and outputs, and DataLad saves the result together with the exact command, so anyone can repeat it.
+- **Record how a result was made** — the Run & record tab (not on BIDS or PRISM raw data; there it appears in derivatives and analyses): type the command and its inputs and outputs, and DataLad saves the result together with the exact command, so anyone can repeat it.
 - **Quick to set up** — opening a project is instant, and subject folders of a BIDS project are turned into their own sub-datasets several at a time (16 subjects in under 20 seconds instead of about a minute).
 - **Get data on demand** — large files tracked by git-annex don't have to
   live on your disk until you need them; fetch with one click, or in BIDS
@@ -54,7 +54,7 @@ across nested sub-projects? The app shows you exactly what changed and where.
 - **Connect to OpenNeuro by number** — in Add a Remote, pick OpenNeuro, type the dataset number (such as
   `ds000001`) and say whether you only download or also send your saves. Only download is the default and never sends anything.
 - **Branch when you need to**, without it getting in the way when you don't —
-  branch management lives in the Branches & Ignore tab.
+  branch management lives in the Analyses tab.
 - **Bring branches together** — merge a branch into the one you are on; if the same file changed on both, pick a version per file and finish (or cancel) the merge.
 
 ## Download & Install

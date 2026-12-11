@@ -34,7 +34,7 @@ and then integrated for a unified analysis save.
 2. Switch to `integration/multimodal-v1`.
 3. Save all changes first; Merge refuses to start with unsaved changes.
    - Switch to `integration/multimodal-v1` if you are not already on it.
-   - In the **Branches & Ignore** tab → **Branch**, choose one feature branch under **Merge Into Current Branch** and click **Merge**.
+   - In the **Analyses** tab → **Advanced: work in parallel** → **Branch**, choose one feature branch under **Merge Into Current Branch** and click **Merge**.
    - Repeat for the other two feature branches.
    - If the same file changed on both branches, the merge banner (it reads "Merging … into …") appears above **What changed**. For each file choose **Keep the version on `<this branch>`**, **Keep the version from `<other branch>`**, or edit the file yourself and choose **I fixed it myself**; then click **Finish Merge** (or **Cancel Merge** to go back). The choices for each conflicting file, including **Keep it deleted**, **Cancel Merge** and what **I fixed it myself** needs, are explained in [Tutorial 3](03-team-feature-branches.md).
 

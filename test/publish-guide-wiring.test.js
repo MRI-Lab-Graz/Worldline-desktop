@@ -9,13 +9,6 @@ const html = readFileSync(new URL('../src/gui/renderer/index.html', import.meta.
 const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const sync = html.slice(html.indexOf('id="sync-data-section"'), html.indexOf('id="files-panel"'))
 
-test('Mark as version is in the Sync tab, next to Send, and no longer in History', () => {
-  assert.match(sync, /id="tm-mark-version"/)
-  assert.match(sync, /id="tm-version-name"/)
-  assert.ok(sync.indexOf('id="publish-project"') < sync.indexOf('id="tm-mark-version"'))
-  assert.equal((html.match(/id="tm-mark-version"/g) ?? []).length, 1)
-})
-
 test('the Sync tab has the checklist and three where-to-publish blocks, each with one allowed https link', () => {
   assert.match(sync, /id="publish-checklist"/)
   const links = [...sync.matchAll(/<a\b[^>]*>/g)].map((m) => m[0])

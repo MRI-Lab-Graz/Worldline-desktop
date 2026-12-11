@@ -54,7 +54,7 @@ test('the history list shows the commit ID only as a tooltip', () => {
 })
 
 test('branch switch, create and merge sit inside a closed details "Advanced: work in parallel"', () => {
-  const m = /<details(?![^>]*\bopen\b)[^>]*>\s*<summary[^>]*>Advanced: work in parallel<\/summary>([\s\S]*?)<\/details>\s*<section class="status-box" aria-labelledby="ignore-rules-title"/.exec(html)
+  const m = /<details(?![^>]*\bopen\b)[^>]*>\s*<summary[^>]*>Advanced: work in parallel<\/summary>([\s\S]*?)<\/details>\s*<\/section>/.exec(html)
   assert.ok(m, 'closed details with that title')
   for (const id of ['branch-select', 'new-branch-name', 'merge-branch-select', 'analysis-list']) {
     assert.ok(m[1].includes(`id="${id}"`), id)

@@ -175,6 +175,55 @@
           <button id="disconnect-remote" class="button button-ghost" type="button" hidden>Disconnect from this remote</button>
           <p id="setup-remote-note" class="lede-small" role="status" aria-live="polite"></p>
 
+          <details id="ignore-rules" class="branch-details">
+            <summary>Files to ignore</summary>
+            <p class="lede-small">
+              Some files should never be tracked or saved — like macOS <code>.DS_Store</code> files, editor
+              caches, or temporary outputs. Listing them here keeps them out of "What changed" for good. Parts of a project are separate, so a pattern only takes effect in the
+              parts you apply it to below.
+            </p>
+            <div class="ignore-rules-scope-summary">
+              <label class="ignore-rules-scope-option">
+                <input type="checkbox" id="ignore-rules-scope-root" data-scope-path="." />
+                <span>This project only</span>
+              </label>
+              <button id="ignore-rules-scope-select-all" class="button button-ghost button-inline" type="button">
+                Every part
+              </button>
+              <button id="ignore-rules-scope-select-none" class="button button-ghost button-inline" type="button">
+                None
+              </button>
+            </div>
+            <details id="ignore-rules-scope-details" class="branch-details">
+              <summary id="ignore-rules-scope-summary-label">Choose parts</summary>
+              <div id="ignore-rules-scope-tree" class="ignore-rules-scope-tree">
+                <p class="hint-inline">Choose a project to manage ignore rules.</p>
+              </div>
+            </details>
+            <label class="field">
+              <span>Patterns to ignore (one per line)</span>
+              <textarea
+                id="ignore-rules-patterns"
+                class="ignore-rules-textarea"
+                rows="3"
+                placeholder=".DS_Store&#10;Thumbs.db"
+              ></textarea>
+            </label>
+            <div class="action-strip">
+              <button id="ignore-rules-apply" class="button button-primary" type="button" disabled>
+                Ignore these files
+              </button>
+            </div>
+            <div id="ignore-rules-output" class="panel panel-muted panel-compact">
+              No ignore rules added yet.
+            </div>
+            <div class="row-actions">
+              <button id="ignore-rules-add-os-junk" class="button button-ghost button-inline" type="button">
+                Add OS Junk Files
+              </button>
+            </div>
+          </details>
+
           <h4 class="setup-subtitle">Check your files</h4>
           <p class="lede-small">Look for damaged files. This can take a while with large data.</p>
           <button id="verify-data" class="button button-ghost" type="button">Check Data Integrity</button>
@@ -510,7 +559,7 @@
             </button>
             <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
               <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
-              <span class="onboarding-tile-label">Branches &amp; Ignore</span>
+              <span class="onboarding-tile-label">Analyses</span>
             </button>
           </div>
             <div class="tools-panels">
@@ -642,17 +691,8 @@
             <p id="sync-update-help" class="sr-only"></p>
             <p id="sync-publish-help" class="sr-only"></p>
           </div>
-          <label class="field">
-            <span>Mark as version</span>
-            <div class="field-row">
-              <input id="tm-version-name" type="text" placeholder="v1.0-submission" />
-              <button id="tm-mark-version" class="button button-ghost button-inline" type="button">Mark</button>
-            </div>
-          </label>
-          <p class="hint-inline">
-            Gives your latest save (or the one picked in History) a permanent name you can cite in a paper. Send my saves sends it to your remote.
-          </p>
-          <p id="sync-version-output" class="lede-small" role="status" hidden></p>
+          <details id="publish-data" class="branch-details">
+            <summary>Publish your data…</summary>
           <h3>Before you publish</h3>
           <ul id="publish-checklist" class="publish-checklist"></ul>
           <h3>Where to publish</h3>
@@ -661,6 +701,7 @@
             <p><strong>Zenodo</strong>: choose it when you need a permanent citation (a DOI) for data or results of any kind. <a href="https://zenodo.org/" target="_blank" rel="noopener noreferrer">Open Zenodo</a></p>
             <p><strong>OSF</strong>: choose it to share a whole project with your team, and to make it public later if you wish. <a href="https://osf.io/" target="_blank" rel="noopener noreferrer">Open OSF</a></p>
           </div>
+          </details>
           <p id="sync-actions-quiet" class="lede-small" hidden></p>
           <p id="remote-info" class="lede-small" hidden></p>
           <button id="open-remote-settings" class="button button-ghost" type="button">Remote settings…</button>
@@ -670,14 +711,14 @@
           <div class="section-head">
             <h2 id="files-title">Files</h2>
             <div class="section-actions">
-              <button id="files-get-all" class="button button-ghost" type="button">Get all not-downloaded</button>
+              <button id="files-get-all" class="button button-ghost" type="button">Download all missing files</button>
               <button id="files-free-all" class="button button-ghost" type="button">Free up space (all)</button>
               <button id="open-active-folder" class="button button-ghost" type="button" title="Show the project folder in your file manager (Explorer on Windows, Finder on Mac).">Open Folder</button>
               <button id="refresh-files" class="button button-ghost" type="button" title="Reload the list. It updates by itself, so you only need this if something looks out of date.">Refresh Files</button>
             </div>
           </div>
 
-          <p class="lede-small">Browse files in the selected project folder. Get downloads files that are not yet on this computer, Free up space deletes downloaded copies that are safely stored elsewhere, and Unlock makes an editable copy if another program can't open a file.</p>
+          <p class="lede-small">Get downloads a file to this computer. Free up space removes a downloaded copy that is safely stored elsewhere. Unlock makes it editable.</p>
           <details id="data-panel-section" class="data-panel" hidden>
             <summary>Choose data</summary>
             <p class="lede-small">Tick what you need, then download just that to this computer, or free up the space it uses. Nothing happens until you press a button.</p>
@@ -702,7 +743,7 @@
 
         <section id="project-setup-zone" class="card reveal" aria-labelledby="setup-zone-title" role="tabpanel" hidden>
           <div class="section-head">
-            <h2 id="setup-zone-title">Branches &amp; Ignore Rules</h2>
+            <h2 id="setup-zone-title">Analyses</h2>
           </div>
           <section class="status-box" aria-labelledby="analysis-title">
             <div class="section-head branch-head">
@@ -769,58 +810,6 @@
               </section>
           </details>
 
-          <section class="status-box" aria-labelledby="ignore-rules-title">
-            <div class="section-head branch-head">
-              <h3 id="ignore-rules-title">Ignore Rules</h3>
-              <div class="section-actions">
-                <button id="ignore-rules-add-os-junk" class="button button-ghost button-inline" type="button">
-                  Add OS Junk Files
-                </button>
-              </div>
-            </div>
-            <p class="lede-small">
-              Some files should never be tracked or saved — like macOS <code>.DS_Store</code> files, editor
-              caches, or temporary outputs. Listing them here keeps them out of "Files To
-              Save" for good. Parts of a project are separate, so a pattern only takes effect in the
-              parts you apply it to below.
-            </p>
-            <div class="ignore-rules-scope-summary">
-              <label class="ignore-rules-scope-option">
-                <input type="checkbox" id="ignore-rules-scope-root" data-scope-path="." />
-                <span>This project only</span>
-              </label>
-              <button id="ignore-rules-scope-select-all" class="button button-ghost button-inline" type="button">
-                Every part
-              </button>
-              <button id="ignore-rules-scope-select-none" class="button button-ghost button-inline" type="button">
-                None
-              </button>
-            </div>
-            <details id="ignore-rules-scope-details" class="branch-details">
-              <summary id="ignore-rules-scope-summary-label">Choose parts</summary>
-              <div id="ignore-rules-scope-tree" class="ignore-rules-scope-tree">
-                <p class="hint-inline">Choose a project to manage ignore rules.</p>
-              </div>
-            </details>
-            <label class="field">
-              <span>Patterns to ignore (one per line)</span>
-              <textarea
-                id="ignore-rules-patterns"
-                class="ignore-rules-textarea"
-                rows="3"
-                placeholder=".DS_Store&#10;Thumbs.db"
-              ></textarea>
-            </label>
-            <div class="action-strip">
-              <button id="ignore-rules-apply" class="button button-primary" type="button" disabled>
-                Ignore these files
-              </button>
-            </div>
-            <div id="ignore-rules-output" class="panel panel-muted panel-compact">
-              No ignore rules added yet.
-            </div>
-          </section>
-
         </section>
 
         <section id="run-record-section" class="card reveal" aria-labelledby="run-title" role="tabpanel" hidden>
@@ -862,6 +851,17 @@
             Browse the full history of this project, restore individual files from any past save point —
             nothing changes unless you explicitly restore a file.
           </p>
+          <label class="field">
+            <span>Mark as version</span>
+            <div class="field-row">
+              <input id="tm-version-name" type="text" placeholder="v1.0-submission" />
+              <button id="tm-mark-version" class="button button-ghost button-inline" type="button">Mark</button>
+            </div>
+          </label>
+          <p class="hint-inline">
+            Gives your latest save (or the one picked below) a permanent name you can cite in a paper. Send my saves sends it to your remote.
+          </p>
+          <p id="sync-version-output" class="lede-small" role="status" hidden></p>
           <section class="status-box" aria-labelledby="tm-history-title">
             <div class="section-head branch-head">
               <h3 id="tm-history-title">Save History</h3>
@@ -901,9 +901,6 @@
               </label>
               <p class="hint-inline">
                 Creates a new branch starting at this save point. Your current work stays untouched.
-              </p>
-              <p class="hint-inline">
-                To give a save point a permanent name you can cite in a paper, use Mark as version on the Sync tab.
               </p>
             </div>
 

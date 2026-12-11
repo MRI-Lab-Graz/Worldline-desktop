@@ -2671,21 +2671,6 @@ select:disabled {
   color: var(--ink);
 }
 
-.finder-row .row-action {
-  opacity: 0;
-}
-
-.finder-row:hover .row-action,
-.finder-row:focus-within .row-action {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .finder-row .row-action {
-    opacity: 1;
-  }
-}
-
 .finder-legend {
   display: flex;
   flex-wrap: wrap;

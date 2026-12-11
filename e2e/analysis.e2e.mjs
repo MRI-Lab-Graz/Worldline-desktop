@@ -379,6 +379,7 @@ test('a project without analyses keeps its look and is told about them; BIDS sho
   await app.openProject(plain)
   await until(() => !document.getElementById('view-switch').hidden)
   assert.deepEqual(await view(), { view: null, banner: null, save: null, buttons: ['true', 'false'] })
+  await until(() => !document.getElementById('project-nav-tile-run').hidden) // scripts are fine in a flat project
   await click('#view-analysis-button')
   assert.match(await text('view-analysis-list'), /keep results apart from your data/)
   await click('#view-analysis-list button[data-new]')
@@ -395,6 +396,7 @@ test('a project without analyses keeps its look and is told about them; BIDS sho
   await shows('raw')
   assert.deepEqual((await view()).buttons, ['true', 'false'])
   assert.deepEqual([await text('view-raw-label'), await text('view-analysis-label')], ['Raw data', 'Derivatives'])
+  await until(() => document.getElementById('project-nav-tile-run').hidden) // none on BIDS raw data
   assert.equal(await text('view-analysis-name'), '')
   await click('#view-analysis-list button[data-new]')
   await until(() => document.activeElement?.id === 'new-analysis-name')

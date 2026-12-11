@@ -44,11 +44,11 @@ clear provenance, and a controlled path for urgent corrections.
 
    ![Run & record: the command, its inputs and outputs, and a message](../_static/screenshots/10-run-and-record.png)
 
-   On the release branch, open the **Sync** tab, type a name such as `paper-v1` under **Mark as version** and click **Mark**. This names your latest save. To name an older one, pick it in the **History** tab first.
+   On the release branch, open the **History** tab, type a name such as `paper-v1` under **Mark as version** and click **Mark**. This names your latest save. To name an older one, pick it in the list below first.
 
    ![History: the save history, newest first](../_static/screenshots/06-time-machine.png)
 
-10. Send the updated branches with **Send my saves**. The **Before you publish** list under it shows what is still open: everything saved, everything sent, the data check (BIDS and PRISM projects), a marked version, and a license and authors in `dataset_description.json` (when that file exists). **Where to publish** says in one line each when to choose OpenNeuro, Zenodo or OSF.
+10. Send the updated branches with **Send my saves**. On the **Sync** tab, **Publish your data…** shows a **Before you publish** list that shows what is still open: everything saved, everything sent, the data check (BIDS and PRISM projects), a marked version, and a license and authors in `dataset_description.json` (when that file exists). **Where to publish** says in one line each when to choose OpenNeuro, Zenodo or OSF.
 
     ![Sync: Get updates and Send my saves, with where your saves are shared above](../_static/screenshots/11-sync.png)
 

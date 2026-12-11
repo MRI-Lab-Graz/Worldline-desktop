@@ -84,3 +84,12 @@ test('every file row offers "How was this file made?"', () => {
 test('the save details do not show the raw "[DATALAD RUNCMD]" prefix', () => {
   assert.match(read('gui/renderer/app.js'), /class="tm-detail-subject">\$\{escapeHtml\(historyText\(\(details\.subject \?\? ''\)\.replace\('\[DATALAD RUNCMD\] ', ''\)\)\)\}/)
 })
+
+// What "Mark" and the History list pick from. A version marked on git-annex's own commit would never be sent.
+test('git-annex\'s own "adjusted branch" commit is neither the last save nor a row in History', async (t) => {
+  const { dir, save } = await repo(t)
+  const real = await save('a.txt', '1', 'my save')
+  await save('a.txt', '2', 'git-annex adjusted branch')
+  assert.equal((await adapter.getLastCommit(dir)).commitHash, real)
+  assert.deepEqual((await adapter.listRecentCommits(dir)).commits.map((c) => c.commitHash), [real])
+})

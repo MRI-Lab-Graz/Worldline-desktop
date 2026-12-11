@@ -24,7 +24,6 @@ test.before(async () => {
   await writeFile(join(project, 'make.js'), "require('fs').writeFileSync('summary.txt', 'made')\n")
   sh('datalad', ['save', '-m', 'add the script'])
   sh('datalad', ['run', '-m', 'summary for the paper', 'node make.js'])
-  sh('git', ['tag', '-a', 'v1.0', '-m', 'Version v1.0'])
   app = await launchApp({ trustedPaths: [project] })
   await app.openProject(project)
 })
@@ -41,6 +40,12 @@ test('a file made by a recorded run shows its command; one saved by hand says so
 })
 
 test('a marked version offers its citation, and the button copies it', async () => {
+  // Marked in the app, as a person does: on Windows git-annex has a commit of its own on top, which must not get it.
+  await app.page.click('[data-nav-target="time-machine-zone"]')
+  await app.page.click('#tm-close-detail')
+  await app.page.fill('#tm-version-name', 'v1.0')
+  await app.page.click('#tm-mark-version')
+  await until(() => document.querySelector('#tm-history-output .tag-chip'))
   await ask('summary.txt')
   await app.page.waitForSelector('.tm-copy-citation')
   const line = await app.page.textContent('.tm-citation')

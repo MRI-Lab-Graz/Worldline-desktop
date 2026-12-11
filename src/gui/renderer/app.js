@@ -4168,6 +4168,7 @@ function renderTimeMachineHistory() {
   const rows = commits
     .map((entry) => {
       const age = formatAge(Math.max(0, Date.now() - Number(entry.timestamp) * 1000))
+      const date = new Date(Number(entry.timestamp) * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
       const hash = entry.commitHash || 'unknown'
       const subject = entry.subject || '(no subject)'
       const author = entry.author || 'Unknown'
@@ -4178,7 +4179,7 @@ function renderTimeMachineHistory() {
         `data-hash="${escapeHtml(hash)}" role="button" tabindex="0" ` +
         `aria-pressed="${isSelected ? 'true' : 'false'}">` +
         '<div class="history-item-head">' +
-        `<span class="history-age" title="Save ID: ${escapeHtml(hash)}">${escapeHtml(age)}</span>` +
+        `<span class="history-age" title="Save ID: ${escapeHtml(hash)}">${escapeHtml(age)} · ${escapeHtml(date)}</span>` +
         '</div>' +
         `<div class="history-subject">${isRunCommit(subject) ? '<span class="run-chip">recorded run</span> ' : ''}` +
         `${escapeHtml(historyText(subject.replace('[DATALAD RUNCMD] ', '')))}</div>` +

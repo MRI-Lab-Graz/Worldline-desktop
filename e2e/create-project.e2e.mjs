@@ -100,15 +100,6 @@ const save = (message) => app.page.waitForFunction((m) => {
   button.click()
   return true
 }, message, { timeout: 30_000, polling: 100 })
-// On timeout, say what the app showed instead: this wait has failed on CI with nothing in the log.
-const said = async (text) => {
-  try {
-    await app.page.waitForFunction((t) => document.getElementById('command-output').textContent.includes(t), text, { timeout: 90_000 })
-  } catch (error) {
-    const shown = await run(() => ['command-output', 'last-action-state', 'save-project'].map((id) => `${id}: ${document.getElementById(id)?.textContent}`).join('\n'))
-    throw new Error(`never said "${text}"\n${shown}`, { cause: error })
-  }
-}
 // On timeout, say what the window showed instead: "Timeout exceeded" alone cannot be acted on.
 const said = (text) => app.page.waitForFunction((t) => document.getElementById('command-output').textContent.includes(t), text, { timeout: 90_000 })
   .catch(async (error) => {

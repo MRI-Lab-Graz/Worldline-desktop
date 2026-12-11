@@ -29,7 +29,7 @@ checks it against a checksum written into the script itself, and sets everything
 >
 > **macOS script:** installs Python, DataLad and git-annex into a private folder, so nothing else has to be installed first and Homebrew is not used (macOS 15 or newer; see below).
 >
-> **Linux script:** installs the app only. To use DataLad-specific actions (Get on a file, Get all not-downloaded, Get updates, Send my saves) on a project,
+> **Linux script:** installs the app only. To use DataLad-specific actions (Get on a file, Download all missing files, Get updates, Send my saves) on a project,
 > Git, DataLad, and git-annex need to be installed on your system first; the script prints the command for your
 > distribution (it never runs `sudo` itself). See [datalad.org](https://www.datalad.org/) for more. The app's
 > diagnostics screen tells you what's missing.

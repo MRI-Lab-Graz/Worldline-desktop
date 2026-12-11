@@ -83,6 +83,7 @@ const setupFacts = {}
 
 const state = {
   addRemotePlace: null, // the quick choice picked in Add a Remote, or null for the ordinary form
+  canRun: false, // the administrator switch, from the main process
   runFormProject: '', // the project the Run & record form was typed for
   currentBranch: null,
   detachedHead: false,
@@ -1063,7 +1064,8 @@ elements.runForm.addEventListener('submit', async (event) => {
   }
 })
 api.getCapabilities().then((capabilities) => {
-  elements.projectNavTileRun.hidden = !capabilities.run
+  state.canRun = Boolean(capabilities.run)
+  updateRunTile()
 })
 
 // Update notices: text only (textContent), errors leave the strip hidden.
@@ -1941,6 +1943,13 @@ function renderView(info) {
   drawView()
 }
 
+// Run & record: not on BIDS or PRISM raw data. In derivatives, in an analysis, and in every other project it is there.
+function updateRunTile() {
+  const rawData = isDatasetProject() && state.view?.mode !== 'analysis' && !/[\\/]derivatives([\\/]|$)/i.test(state.rootProjectPath ?? '')
+  elements.projectNavTileRun.hidden = !state.canRun || rawData
+  if (elements.projectNavTileRun.hidden && elements.projectNavTileRun.getAttribute('aria-selected') === 'true') selectProjectTile(DEFAULT_TOOL)
+}
+
 function drawView() {
   const known = describeView(state.switching ? null : state.viewInfo, { dataset: isDatasetProject() })
   // There as soon as the window knows it is where the click asked to go; the file list may take longer.
@@ -1951,6 +1960,7 @@ function drawView() {
   const view = state.pendingView ? { ...known, show: true, offer: false, ...state.pendingView } : known
   const listChanged = state.view?.mode !== view.mode
   state.view = view
+  updateRunTile()
   const words = viewWords(isDatasetProject())
   elements.viewRawLabel.textContent = words.raw
   elements.viewAnalysisLabel.textContent = words.analysis
@@ -2329,7 +2339,7 @@ elements.mergeBranchButton.addEventListener('click', async () => {
     return
   }
   if (result.conflicts) {
-    setBranchStatus('Merge stopped: some files changed on both branches. Decide each one in the list above Files To Save.', 'error')
+    setBranchStatus('Merge stopped: some files changed on both branches. Decide each one in the list above What changed.', 'error')
     setLastActionState('Merge stopped: decide each file in the Merge banner.', 'warning')
     showHome({ focus: true }) // the banner lives on the Save tab
   } else if (/already up to date/i.test(result.stdout ?? '')) {
@@ -3637,7 +3647,7 @@ async function refreshDatasetList(projectPath) {
     renderIgnoreRulesScope()
 
     // Save always acts on the whole project, so the active folder is the root (listDatasets always puts the
-    // root first); nested datasets stay visible as folders and as "subdataset" entries in Files To Save.
+    // root first); nested datasets stay visible as folders and as "subdataset" entries in What changed.
     const nextPath = projectPath
     elements.commandProjectPath.value = nextPath
     setCurrentProjectHeader(nextPath, classificationForPath(nextPath))
@@ -6042,7 +6052,7 @@ function renderFileListing(listing, query) {
   const tree = buildFileTree(listing.rootPath, filteredEntries)
   const treeHtml = renderFileTreeNodes(tree.children, Boolean(normalizedQuery), 0)
   const finderHeader =
-    '<div class="finder-header"><span>Item</span><span class="finder-header-action">Reveal</span></div>'
+    '<div class="finder-header"><span>Item</span><span class="finder-header-action">Actions</span></div>'
   const truncatedNote = listing.truncated
     ? '<p class="hint">Some folders have more items than can be shown here. Use Open to browse them in your file manager.</p>'
     : ''

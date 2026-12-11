@@ -124,8 +124,8 @@ test('the project view has no open-tools toggle; Save is the first tab and selec
   assert.match(fnBody('function showHome'), /selectProjectTile\(DEFAULT_TOOL\)/)
 })
 
-test('Files, Sync, History, Run & record and Branches & Ignore tabs follow Save in that order', () => {
-  assert.deepEqual(tabs().map((tab) => tab.label), ['Save', 'Files', 'Sync', 'History', 'Run &amp; record', 'Branches &amp; Ignore'])
+test('Files, Sync, History, Run & record and Analyses tabs follow Save in that order', () => {
+  assert.deepEqual(tabs().map((tab) => tab.label), ['Save', 'Files', 'Sync', 'History', 'Run &amp; record', 'Analyses'])
 })
 
 test('a branch error opens the folded "work in parallel" box, so it is seen', () => {

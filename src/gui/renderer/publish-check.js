@@ -33,7 +33,7 @@ export function publishChecklist(health) {
   list.push(
     known(versions) && versions > 0
       ? item('version', true, 'A version is marked, so a paper can name this exact state.')
-      : item('version', false, 'No version is marked yet. Mark one so a paper can name this exact state.')
+      : item('version', false, 'No version is marked yet. Mark one in History so a paper can name this exact state.')
   )
   if (description?.unreadable === true) {
     list.push(item('license', false, 'Could not read dataset_description.json. Check that it is valid JSON.'))

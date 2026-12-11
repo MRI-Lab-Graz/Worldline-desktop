@@ -87,9 +87,7 @@ test('the Files tree uses the quiet markers and icon buttons, and keeps the full
   assert.match(app, /renderFilesLegend\(\)/)
 })
 
-test('row buttons are hidden until the mouse or keyboard focus is on the row, and always shown on touch screens', () => {
+test('row buttons are always visible, not only under the mouse', () => {
   const css = readFileSync(new URL('../src/gui/renderer/styles.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(css, /\.finder-row \.row-action\s*\{[^}]*opacity: 0/)
-  assert.match(css, /\.finder-row:hover \.row-action,\s*\.finder-row:focus-within \.row-action\s*\{[^}]*opacity: 1/)
-  assert.match(css, /@media \(hover: none\)[^{]*\{[\s\S]*?\.row-action\s*\{[^}]*opacity: 1/)
+  assert.doesNotMatch(css, /\.row-action[^{]*\{[^}]*opacity: 0/)
 })

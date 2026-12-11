@@ -4652,7 +4652,8 @@ function updateSaveButtonState() {
     prismMode
   })
 
-  elements.saveProjectButton.disabled = gating.disabled || state.switching || Boolean(state.pendingView)
+  // is-busy: a Save in flight stays blocked, whatever redraws the button meanwhile.
+  elements.saveProjectButton.disabled = gating.disabled || state.switching || Boolean(state.pendingView) || elements.saveProjectButton.classList.contains('is-busy')
   elements.saveProjectButton.title = gating.disabled ? gating.guidance.text : SAVE_BUTTON_TITLE
   elements.saveProjectButton.hidden = Boolean(snapshot?.mergeInProgress)
   renderSaveValidity() // "files changed since the check" follows every status refresh

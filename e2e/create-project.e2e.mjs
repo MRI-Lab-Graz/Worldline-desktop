@@ -98,7 +98,15 @@ const save = async (message) => {
     document.getElementById('save-project').click()
   }, message)
 }
-const said = (text) => app.page.waitForFunction((t) => document.getElementById('command-output').textContent.includes(t), text, { timeout: 90_000 })
+// On timeout, say what the app showed instead: this wait has failed on CI with nothing in the log.
+const said = async (text) => {
+  try {
+    await app.page.waitForFunction((t) => document.getElementById('command-output').textContent.includes(t), text, { timeout: 90_000 })
+  } catch (error) {
+    const shown = await run(() => ['command-output', 'last-action-state', 'save-project'].map((id) => `${id}: ${document.getElementById(id)?.textContent}`).join('\n'))
+    throw new Error(`never said "${text}"\n${shown}`, { cause: error })
+  }
+}
 const tracked = (path) => execFileSync('git', ['-C', path, 'ls-tree', '--name-only', 'HEAD'], { encoding: 'utf8' })
 
 test('the Create form asks one question, Ordinary folder by default', async () => {

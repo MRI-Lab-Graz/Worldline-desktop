@@ -57,3 +57,15 @@ test('Save shows a busy state while the command is in flight, then recovers', as
   assert.doesNotMatch(after.classes, /is-busy/)
 })
 
+
+// A background status refresh (or typing) redraws the Save button; it must not re-enable it mid-Save.
+test('Save stays blocked while it runs, even when the button is redrawn', async () => {
+  await openProjectWithSaveMessage(await createPlainGitRepo(root), 'e2e: redraw during save')
+  const disabled = await app.page.evaluate(() => {
+    const button = document.getElementById('save-project')
+    button.click()
+    document.getElementById('message').dispatchEvent(new Event('input', { bubbles: true }))
+    return button.disabled
+  })
+  assert.equal(disabled, true)
+})

@@ -14,7 +14,7 @@ const at = (needle) => {
 
 test('the Save tab holds the Save card; every other panel is a tab of its own, after it', () => {
   assert.ok(at('class="tools-panels"') < at('id="project-home"') && at('id="project-home"') < at('id="save-checkpoint-panel"'))
-  for (const id of ['sync-data-section', 'files-panel', 'project-health-panel', 'project-setup-zone', 'time-machine-zone', 'run-record-section']) {
+  for (const id of ['sync-data-section', 'files-panel', 'project-setup-zone', 'time-machine-zone', 'run-record-section']) {
     assert.ok(at(`id="${id}"`) > at('id="save-checkpoint-panel"'), `${id} comes after Save`)
     assert.match(html, new RegExp(`id="${id}"[^>]*role="tabpanel"[^>]*hidden`), `${id} is a tab panel, hidden at first`)
   }
@@ -124,8 +124,8 @@ test('the project view has no open-tools toggle; Save is the first tab and selec
   assert.match(fnBody('function showHome'), /selectProjectTile\(DEFAULT_TOOL\)/)
 })
 
-test('Files, Sync, History, Run & record, Health and Branches & Ignore tabs follow Save in that order', () => {
-  assert.deepEqual(tabs().map((tab) => tab.label), ['Save', 'Files', 'Sync', 'History', 'Run &amp; record', 'Health', 'Branches &amp; Ignore'])
+test('Files, Sync, History, Run & record and Branches & Ignore tabs follow Save in that order', () => {
+  assert.deepEqual(tabs().map((tab) => tab.label), ['Save', 'Files', 'Sync', 'History', 'Run &amp; record', 'Branches &amp; Ignore'])
 })
 
 test('a branch error opens the folded "work in parallel" box, so it is seen', () => {
@@ -138,3 +138,11 @@ test('below 980 px the tab column becomes a row, so it never widens the window',
 })
 
 // The start-up order (tabs wired before the first header render selects Save) is checked by loading the page: e2e/tab-bar.e2e.mjs.
+
+test('there is no Health tab: the integrity check sits in Setup > This project, above Delete', () => {
+  assert.doesNotMatch(html, /id="(project-health-panel|project-health-output|working-tree-summary)"/)
+  assert.ok(at('id="setup-project"') < at('id="verify-data"'))
+  assert.ok(at('id="verify-data"') < at('id="verify-output"'))
+  assert.ok(at('id="verify-output"') < at('class="danger-zone"'))
+  assert.match(html, /Look for damaged files\. This can take a while with large data\./)
+})

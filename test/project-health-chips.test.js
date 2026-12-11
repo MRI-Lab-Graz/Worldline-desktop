@@ -1,27 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  computeSaveStatusChip,
   computeSyncStatusChip,
   computeMissingContentChip,
   computeStatusLine,
   computeAttentionRows
 } from '../src/gui/renderer/project-health-chips.js'
-
-test('save status chip: unknown when there is no working tree snapshot yet', () => {
-  assert.deepEqual(computeSaveStatusChip(null), { tone: 'neutral', label: 'Save status unknown' })
-})
-
-test('save status chip: good when clean', () => {
-  assert.deepEqual(computeSaveStatusChip({ clean: true, totalChanged: 0 }), { tone: 'good', label: 'Saved' })
-})
-
-test('save status chip: urgent with a count when dirty', () => {
-  assert.deepEqual(
-    computeSaveStatusChip({ clean: false, totalChanged: 3 }),
-    { tone: 'urgent', label: 'Unsaved changes 3' }
-  )
-})
 
 test('sync status chip: neutral "no remote" when there is no upstream', () => {
   assert.deepEqual(computeSyncStatusChip(null), { tone: 'neutral', label: 'No remote tracked' })

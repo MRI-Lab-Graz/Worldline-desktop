@@ -175,6 +175,11 @@
           <button id="disconnect-remote" class="button button-ghost" type="button" hidden>Disconnect from this remote</button>
           <p id="setup-remote-note" class="lede-small" role="status" aria-live="polite"></p>
 
+          <h4 class="setup-subtitle">Check your files</h4>
+          <p class="lede-small">Look for damaged files. This can take a while with large data.</p>
+          <button id="verify-data" class="button button-ghost" type="button">Check Data Integrity</button>
+          <div id="verify-output" class="panel panel-muted panel-compact" hidden></div>
+
           <details class="danger-zone">
             <summary class="danger-zone-title">Delete this project…</summary>
             <p class="lede-small">Delete this project from this computer, with all its files. Copies on a remote are not touched.</p>
@@ -508,10 +513,6 @@
               <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
               <span class="onboarding-tile-label">Run &amp; record</span>
             </button>
-            <button type="button" class="onboarding-tile" data-nav-target="project-health-panel" role="tab" aria-selected="false" aria-controls="project-health-panel">
-              <span class="onboarding-tile-icon" aria-hidden="true">🩺</span>
-              <span class="onboarding-tile-label">Health</span>
-            </button>
             <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
               <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
               <span class="onboarding-tile-label">Branches &amp; Ignore</span>
@@ -696,28 +697,6 @@
             Show raw data too
           </label>
           <div id="files-output" class="panel panel-muted">Select or detect a project to load files.</div>
-        </section>
-
-        <section id="project-health-panel" class="card reveal" aria-labelledby="project-health-panel-title" role="tabpanel" hidden>
-          <div class="section-head">
-            <h2 id="project-health-panel-title">Project Health Details</h2>
-          </div>
-          <div id="project-health-output" class="panel panel-muted panel-compact">
-            Select a project to see its save, sync, and data status.
-          </div>
-          <div class="action-strip">
-            <button id="verify-data" class="button button-ghost" type="button">Check Data Integrity</button>
-          </div>
-          <div id="verify-output" class="panel panel-muted panel-compact" hidden></div>
-
-          <section class="status-box" aria-labelledby="working-tree-title">
-            <div class="section-head branch-head">
-              <h3 id="working-tree-title">Working Tree</h3>
-            </div>
-            <div id="working-tree-summary" class="panel panel-muted panel-compact">
-              Choose a project to see local changes.
-            </div>
-          </section>
         </section>
 
         <section id="project-setup-zone" class="card reveal" aria-labelledby="setup-zone-title" role="tabpanel" hidden>

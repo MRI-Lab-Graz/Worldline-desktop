@@ -79,7 +79,7 @@ test('Tutorial 00 · step 3-4: Create Project', NEEDS_SOURCE_APP, () =>
 test('Tutorial 00 · step 5: project opens', NEEDS_SOURCE_APP, () =>
   step('Tutorial 00 step 5', async () => {
     assert.ok((await text('current-project-path')).endsWith(NAME))
-    await app.page.waitForFunction(() => document.getElementById('project-health-output').innerHTML.includes('project-health-grid'), null, { timeout: SLOW })
+    await app.page.waitForFunction(() => /saved|unsaved|downloaded|computer/i.test(document.getElementById('project-status-line').textContent), null, { timeout: SLOW })
     await app.page.waitForFunction(() => document.getElementById('current-project-badge').textContent !== 'Unknown', null, { timeout: SLOW })
     assert.match(await text('current-project-badge'), /^DataLad/)
   }))

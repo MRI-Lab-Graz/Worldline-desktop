@@ -228,3 +228,9 @@ test('trackRemote passes only yes or no on, and keeps yes when nothing is said',
   const preload = readFileSync(new URL('../src/gui/preload.js', import.meta.url), 'utf8')
   assert.match(preload, /trackRemote: \(projectPath, remoteName, accepts\) => ipcRenderer\.invoke\('adapter:trackRemote', \{ projectPath, remoteName, accepts \}\)/)
 })
+
+test('Check Data Integrity re-checks trust: it runs git inside nested folders', () => {
+  const body = block("handle('adapter:runCommand'")
+  const recheck = body.slice(body.indexOf('recheckTrust = async'), body.indexOf('} else {'))
+  assert.match(recheck, /if \(payload\.commandName === 'verify'\) \{\s*await trustGate\(\)\.require\(payload\.request\.projectPath, \{ event \}\)/)
+})

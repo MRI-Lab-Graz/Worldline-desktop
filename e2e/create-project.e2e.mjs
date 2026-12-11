@@ -98,7 +98,13 @@ const save = async (message) => {
     document.getElementById('save-project').click()
   }, message)
 }
+// On timeout, say what the window showed instead: "Timeout exceeded" alone cannot be acted on.
 const said = (text) => app.page.waitForFunction((t) => document.getElementById('command-output').textContent.includes(t), text, { timeout: 90_000 })
+  .catch(async (error) => {
+    const shown = await run(() => ['command-output', 'last-action-state', 'save-project', 'changed-files-output']
+      .map((id) => `--- ${id}${document.getElementById(id).disabled ? ' (disabled)' : ''}\n${document.getElementById(id).textContent.trim().slice(0, 1500)}`).join('\n'))
+    throw new Error(`never said "${text}": ${error.message}\n${shown}`)
+  })
 const tracked = (path) => execFileSync('git', ['-C', path, 'ls-tree', '--name-only', 'HEAD'], { encoding: 'utf8' })
 
 test('the Create form asks one question, Ordinary folder by default', async () => {

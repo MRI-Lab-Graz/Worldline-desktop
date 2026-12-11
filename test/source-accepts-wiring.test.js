@@ -57,7 +57,7 @@ test('Yes and No are stored through the API; Not sure is remembered in memory on
 })
 
 test('the status line and rows are built from the health with the session answer applied', () => {
-  const body = app.slice(app.indexOf('function renderProjectHealth'), app.indexOf('function chipHtml'))
+  const body = app.slice(app.indexOf('function renderProjectHealth'), app.indexOf('\n}\n', app.indexOf('function renderProjectHealth')))
   assert.match(body, /withSessionAnswer\(state\.projectHealthSnapshot, state\.sourceNotSure\)/)
 })
 

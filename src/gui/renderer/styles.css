@@ -890,12 +890,6 @@ h2 {
   padding: 0.66rem 0.74rem;
 }
 
-.working-tree-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
-}
-
 .status-chip {
   border-radius: 999px;
   border: 1px solid rgba(161, 144, 114, 0.35);
@@ -924,12 +918,6 @@ h2 {
   background: rgba(252, 240, 209, 0.96);
   border-color: rgba(176, 134, 33, 0.4);
   color: #7a5a0c;
-}
-
-.project-health-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 .status-line {
@@ -2057,10 +2045,6 @@ select:disabled {
 
   .command-grid {
     grid-template-columns: 1fr;
-  }
-
-  .working-tree-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .changed-file-path {

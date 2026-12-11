@@ -1,23 +1,7 @@
-// Pure decision logic for the status chips shown in the Project Health
-// card: save status, remote sync status, and missing-annex-content status.
+// Pure decision logic for the project's status line and attention rows: save
+// status, remote sync status, and missing-annex-content status.
 // Returns plain data (tone + label text); app.js is responsible for
 // escaping and rendering it as HTML. Same pattern as button-gating.js.
-
-/**
- * @param {{ clean: boolean, totalChanged: number } | null | undefined} tree
- * @returns {{ tone: 'good'|'urgent'|'neutral', label: string }}
- */
-export function computeSaveStatusChip(tree) {
-  if (!tree) {
-    return { tone: 'neutral', label: 'Save status unknown' }
-  }
-
-  if (tree.clean) {
-    return { tone: 'good', label: 'Saved' }
-  }
-
-  return { tone: 'urgent', label: `Unsaved changes ${tree.totalChanged}` }
-}
 
 /**
  * @param {{ hasUpstream?: boolean, upstream?: string|null, ahead?: number|null, behind?: number|null } | null | undefined} health

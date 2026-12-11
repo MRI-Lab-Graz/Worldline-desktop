@@ -28,7 +28,7 @@ import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders,
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
-import { summarizeFsck } from './integrity.js'
+import { summarizeFsck, integrityHeadline } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
 import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
@@ -58,9 +58,6 @@ import {
   shouldStopSequence
 } from './run-activity.js'
 import {
-  computeSaveStatusChip,
-  computeSyncStatusChip,
-  computeMissingContentChip,
   computeStatusLine,
   computeAttentionRows
 } from './project-health-chips.js'
@@ -241,7 +238,6 @@ const elements = {
   projectNavTileSync: document.getElementById('project-nav-tile-sync'),
   saveTabMarker: document.getElementById('save-tab-marker'),
   saveTabMarkerText: document.getElementById('save-tab-marker-text'),
-  projectHealthOutput: document.getElementById('project-health-output'),
   projectStatusLine: document.getElementById('project-status-line'),
   lastActionState: document.getElementById('last-action-state'),
   lastCommitMeta: document.getElementById('last-commit-meta'),
@@ -282,7 +278,6 @@ const elements = {
   viewAnalysisName: document.getElementById('view-analysis-name'),
   viewAnalysisList: document.getElementById('view-analysis-list'),
   saveView: document.getElementById('save-view'),
-  workingTreeSummary: document.getElementById('working-tree-summary'),
   changedFilesOutput: document.getElementById('changed-files-output'),
   changedFilesRefreshButton: document.getElementById('changed-files-refresh'),
   changedFilesSelectAllButton: document.getElementById('changed-files-select-all'),
@@ -1510,11 +1505,11 @@ elements.verifyDataButton.addEventListener('click', async () => {
   }
   // fsck exits non-zero when it finds damage, so read the summary even for a "failed" result.
   const { checked, damaged } = summarizeFsck(result.stdout)
-  if (checked === 0 && !result.ok) {
-    return // a real failure; runWorkflowCommand already rendered it
+  if (damaged.length === 0 && !result.ok) {
+    return // the check did not finish (already shown): claim nothing, even if some folders passed
   }
   elements.verifyOutput.innerHTML = damaged.length === 0
-    ? `<p>All ${checked} downloaded file(s) are intact.</p>`
+    ? `<p>${integrityHeadline(checked)}</p>`
     : `<p><strong>${damaged.length} of ${checked} file(s) are damaged.</strong> The damaged copies were set aside; ` +
       'use Get Data to fetch a good copy from your remote or backup.</p>' +
       `<ul>${damaged.map((f) => `<li><code>${escapeHtml(f)}</code></li>`).join('')}</ul>`
@@ -1522,7 +1517,7 @@ elements.verifyDataButton.addEventListener('click', async () => {
   if (damaged.length > 0) {
     setLastActionState(`${damaged.length} damaged file(s) found.`, 'error')
   } else {
-    setLastActionState('All data intact.', 'success')
+    setLastActionState(checked === 0 ? 'No large files to check.' : 'All data intact.', 'success')
   }
 })
 
@@ -4040,7 +4035,6 @@ async function loadWorkingTreeStatus(
     renderMergeBanner()
     state.selectedChangedPaths = new Set()
     state.hasExplicitChangedSelection = false
-    renderWorkingTreeSummary()
     renderChangedFilesSelection()
     renderProjectHealth()
     updateSaveButtonState()
@@ -4048,7 +4042,6 @@ async function loadWorkingTreeStatus(
   }
 
   const requestToken = nextRequestToken('workingTree')
-  elements.workingTreeSummary.innerHTML = loadingPanelHtml('Scanning working tree… large projects can take a while.')
   elements.changedFilesOutput.innerHTML = loadingPanelHtml('Scanning for changed files…')
 
   try {
@@ -4061,7 +4054,6 @@ async function loadWorkingTreeStatus(
     renderServerState(state.projectHealthSnapshot)
     renderMergeBanner()
     syncSelectedChangedPaths(snapshot.files ?? [], preserveSelection)
-    renderWorkingTreeSummary()
     renderChangedFilesSelection()
     renderProjectHealth()
     updateSaveButtonState()
@@ -4075,8 +4067,9 @@ async function loadWorkingTreeStatus(
     renderMergeBanner()
     state.selectedChangedPaths = new Set()
     state.hasExplicitChangedSelection = false
-    renderWorkingTreeSummary(`Could not load working tree status: ${String(error.message)}`)
     renderChangedFilesSelection()
+    // After the redraw, which would otherwise replace it.
+    elements.changedFilesOutput.textContent = `Could not look for changes: ${String(error.message)}`
     renderProjectHealth()
     updateSaveButtonState()
 
@@ -4444,35 +4437,6 @@ function syncSelectedChangedPaths(files, preserveSelection) {
   })
   state.selectedChangedPaths = selected
   state.hasExplicitChangedSelection = explicit
-}
-
-function renderWorkingTreeSummary(overrideMessage = null) {
-  if (overrideMessage) {
-    elements.workingTreeSummary.textContent = overrideMessage
-    return
-  }
-
-  const snapshot = state.workingTreeSnapshot
-  if (!snapshot) {
-    elements.workingTreeSummary.textContent = 'Select a project to load local change status.'
-    return
-  }
-
-  if (snapshot.clean) {
-    elements.workingTreeSummary.innerHTML =
-      '<div class="working-tree-grid">' +
-      '<span class="status-chip status-chip-good">Clean</span>' +
-      '</div>'
-    return
-  }
-
-  const conflictsClass = snapshot.conflictCount > 0 ? ' status-chip-urgent' : ''
-  elements.workingTreeSummary.innerHTML =
-    '<div class="working-tree-grid">' +
-    `<span class="status-chip">${snapshot.totalChanged} ${snapshot.totalChanged === 1 ? 'change' : 'changes'}</span>` +
-    `<span class="status-chip">New ${snapshot.untrackedCount}</span>` +
-    `<span class="status-chip${conflictsClass}">Both changed ${snapshot.conflictCount}</span>` +
-    '</div>'
 }
 
 function renderChangedFileItem(entry, isNested = false) {
@@ -5309,10 +5273,6 @@ async function refreshProjectHealth(projectPath, { fresh = false } = {}) {
     return state.pendingHealthFetch.promise
   }
 
-  elements.projectHealthOutput.innerHTML = loadingPanelHtml(
-    'Checking project health… this can take a moment for large projects.'
-  )
-
   const requestToken = nextRequestToken('projectHealth')
 
   const promise = (async () => {
@@ -5623,7 +5583,6 @@ function renderProjectHealth(overrideMessage = null) {
   renderSourceAcceptsSetting()
   renderRemoteSettings()
   if (overrideMessage) {
-    elements.projectHealthOutput.textContent = overrideMessage
     setStatusLine(overrideMessage, 'neutral')
     renderAttentionRows(null)
     return
@@ -5634,30 +5593,12 @@ function renderProjectHealth(overrideMessage = null) {
   renderAttentionRows(health)
 
   if (!health) {
-    const message = 'Select a project to see its save, sync, and data status.'
-    elements.projectHealthOutput.textContent = message
-    setStatusLine(message, 'neutral')
+    setStatusLine('Select a project to see its save, sync, and data status.', 'neutral')
     return
   }
 
-  const unsavedChip = chipHtml(computeSaveStatusChip(state.workingTreeSnapshot))
-  const syncChip = chipHtml(computeSyncStatusChip(health))
-  const missingChip = chipHtml(computeMissingContentChip(health))
-
-  elements.projectHealthOutput.innerHTML =
-    `<div class="project-health-grid">${unsavedChip}${syncChip}${missingChip}</div>`
-
   const statusLine = computeStatusLine(state.workingTreeSnapshot, health)
   setStatusLine(statusLine.label, statusLine.tone)
-}
-
-function chipHtml(chip) {
-  if (!chip) {
-    return ''
-  }
-
-  const toneClass = chip.tone === 'neutral' ? '' : ` status-chip-${chip.tone}`
-  return `<span class="status-chip${toneClass}">${escapeHtml(chip.label)}</span>`
 }
 
 function classificationForPath(projectPath) {

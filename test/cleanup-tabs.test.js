@@ -69,3 +69,7 @@ test('the administrator switch still wins, and a hidden tab that was open leads 
   assert.deepEqual(runTile({ dataset: true, selected: true }).went, ['project-home'])
   assert.deepEqual(runTile({ selected: true }).went, [])
 })
+
+test('the Files list does not tell people to hover: the buttons are always there', () => {
+  assert.doesNotMatch(app, /Move the mouse over a row/)
+})

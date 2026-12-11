@@ -6057,7 +6057,7 @@ function renderFileListing(listing, query) {
     ? '<p class="hint">Some folders have more items than can be shown here. Use Open to browse them in your file manager.</p>'
     : ''
 
-  return `<p class="hint">Expand folders to load them. Move the mouse over a row to see what you can do with it. Search covers folders you have expanded.</p>${renderFilesLegend()}${finderHeader}${treeHtml}${truncatedNote}`
+  return `<p class="hint">Expand folders to load them. Search covers folders you have expanded.</p>${renderFilesLegend()}${finderHeader}${treeHtml}${truncatedNote}`
 }
 
 function buildFileTree(rootPath, entries) {

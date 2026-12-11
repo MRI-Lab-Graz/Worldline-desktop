@@ -635,7 +635,7 @@ test('getLastCommit returns latest commit metadata for git projects', async () =
     stderr: '',
     failed: false
   })
-  runner.set('git', ['-C', root, 'log', '-1', '--format=%ct%x00%h%x00%s%x00%B'], {
+  runner.set('git', ['-C', root, 'log', '-1', '--format=%ct%x00%h%x00%s%x00%B', '--invert-grep', '--grep=^git-annex adjusted branch$'], {
     exitCode: 0,
     stdout: '1716200000\u0000a1b2c3d\u0000checkpoint\u0000checkpoint\n\nwith details\n',
     stderr: '',
@@ -661,7 +661,7 @@ test('getLastCommit returns no-commits when repository has no history yet', asyn
     stderr: '',
     failed: false
   })
-  runner.set('git', ['-C', root, 'log', '-1', '--format=%ct%x00%h%x00%s%x00%B'], {
+  runner.set('git', ['-C', root, 'log', '-1', '--format=%ct%x00%h%x00%s%x00%B', '--invert-grep', '--grep=^git-annex adjusted branch$'], {
     exitCode: 128,
     stdout: '',
     stderr: 'fatal: your current branch main does not have any commits yet',
@@ -898,7 +898,7 @@ test('listRecentCommits returns commit metadata in log order', async () => {
     stderr: '',
     failed: false
   })
-  runner.set('git', ['-C', root, 'log', '-n', '2', '--format=%ct%x00%h%x00%an%x00%s%x00%D'], {
+  runner.set('git', ['-C', root, 'log', '-n', '2', '--format=%ct%x00%h%x00%an%x00%s%x00%D', '--invert-grep', '--grep=^git-annex adjusted branch$'], {
     exitCode: 0,
     stdout: '1716200000\u0000a1b2c3d\u0000Ada Lovelace\u0000Save figures\n1716100000\u0000d4e5f6g\u0000Grace Hopper\u0000Initial import\n',
     stderr: '',
@@ -927,7 +927,7 @@ test('listRecentCommits returns empty list when repository has no commits', asyn
     stderr: '',
     failed: false
   })
-  runner.set('git', ['-C', root, 'log', '-n', '20', '--format=%ct%x00%h%x00%an%x00%s%x00%D'], {
+  runner.set('git', ['-C', root, 'log', '-n', '20', '--format=%ct%x00%h%x00%an%x00%s%x00%D', '--invert-grep', '--grep=^git-annex adjusted branch$'], {
     exitCode: 128,
     stdout: '',
     stderr: 'fatal: your current branch main has no commits yet',
@@ -2024,7 +2024,7 @@ test('listRecentCommits returns the version tags on each commit', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dlad-tags-'))
   const runner = new FakeRunner()
   runner.set('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdout: 'true\n' })
-  runner.set('git', ['-C', root, 'log', '-n', '20', '--format=%ct%x00%h%x00%an%x00%s%x00%D'], {
+  runner.set('git', ['-C', root, 'log', '-n', '20', '--format=%ct%x00%h%x00%an%x00%s%x00%D', '--invert-grep', '--grep=^git-annex adjusted branch$'], {
     stdout:
       '1700000100\u0000bbb2222\u0000Ana\u0000final\u0000HEAD -> main, tag: v1.0, tag: submitted, origin/main\n' +
       '1700000000\u0000aaa1111\u0000Ana\u0000first\u0000\n'

@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
       projectPath,
       options
     }),
+  getLastSaveOfFile: (projectPath, relativePath) =>
+    ipcRenderer.invoke('adapter:getLastSaveOfFile', { projectPath, relativePath }),
   getCommitDetails: (projectPath, commitHash) =>
     ipcRenderer.invoke('adapter:getCommitDetails', { projectPath, commitHash }),
   getFileDiff: (projectPath, request) => ipcRenderer.invoke('adapter:getFileDiff', { projectPath, request }),

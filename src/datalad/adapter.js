@@ -135,6 +135,8 @@ export const CURATED_COMMANDS = new Set([
 const BARE_REPOSITORY_ENTRIES = ['HEAD', 'config', 'description', 'hooks', 'info', 'objects', 'refs', 'branches', 'packed-refs']
 const MAX_SUBDATASET_DEPTH = 8 // symlinked or hostile nesting cannot recurse forever
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{4,64}$/i
+// Windows folders sit on git-annex's adjusted branch, whose own commit touches every file and is never sent: not a save.
+const NOT_ADJUSTED_COMMIT = ['--invert-grep', '--grep=^git-annex adjusted branch$']
 const SAVE_PATHS_LIMIT = 200 // more changed entries than this are not listed on the command line (Windows limit)
 export const DIFF_DEFAULT_LINES = 500
 export const DIFF_MAX_LINES = 20_000
@@ -1658,7 +1660,8 @@ export class DataLadAdapter {
       projectPath,
       'log',
       '-1',
-      '--format=%ct%x00%h%x00%s%x00%B'
+      '--format=%ct%x00%h%x00%s%x00%B',
+      ...NOT_ADJUSTED_COMMIT
     ])
 
     if (result.failed) {
@@ -1808,6 +1811,24 @@ export class DataLadAdapter {
     return !recorded.failed && isAdjustedCommitOn(this.runner, join(parentPath, file.path), recorded.stdout.trim())
   }
 
+  /** The short ID of the last save that changed this file, or null (never saved, or inside a nested dataset). */
+  async getLastSaveOfFile(projectPath, relativePath) {
+    await this.#ensureGitProject(projectPath)
+    if (typeof relativePath !== 'string' || !relativePath || /\0|^[\\/]|^[A-Za-z]:|(^|[\\/])\.\.([\\/]|$)/.test(relativePath)) {
+      throw new Error('The file must be inside the project.')
+    }
+    // ponytail: files of nested datasets are not looked into; run git in the nested folder if people need it.
+    const result = await this.runner.run('git', [
+      '-C', projectPath, '--literal-pathspecs', 'log', '-1', '--format=%h',
+      ...NOT_ADJUSTED_COMMIT, '--', relativePath
+    ])
+    if (result.failed) {
+      if (NO_COMMITS_PATTERN.test(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)) return null
+      throw new Error(`Could not read the history of this file: ${result.stderr.trim() || 'unknown error'}`)
+    }
+    return (result.stdout ?? '').trim() || null
+  }
+
   async listRecentCommits(projectPath, options = {}) {
     await this.#ensureGitProject(projectPath)
 
@@ -1822,7 +1843,8 @@ export class DataLadAdapter {
       'log',
       '-n',
       String(limit),
-      '--format=%ct%x00%h%x00%an%x00%s%x00%D'
+      '--format=%ct%x00%h%x00%an%x00%s%x00%D',
+      ...NOT_ADJUSTED_COMMIT
     ])
 
     if (result.failed) {

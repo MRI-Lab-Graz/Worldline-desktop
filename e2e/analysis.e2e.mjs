@@ -399,3 +399,20 @@ test('a project without analyses keeps its look and is told about them; BIDS sho
   await click('#view-analysis-list button[data-new]')
   await until(() => document.activeElement?.id === 'new-analysis-name')
 })
+
+test('the analysis menu of the top switch lies on top of the page, so New analysis… can be clicked', async () => {
+  await app.openProject(plain)
+  await app.page.waitForFunction(() => !document.getElementById('view-switch').hidden)
+  await new Promise((resolve) => setTimeout(resolve, 1500)) // the project and its cards are drawn
+  await app.page.evaluate(() => window.scrollTo(0, 0))
+  await app.page.click('#view-analysis-button') // a real click, as a person does
+  await app.page.waitForSelector('#view-analysis-list button[data-new]', { state: 'visible' })
+  assert.equal(await app.page.evaluate(() => document.getElementById('view-analysis').open), true, 'the menu is open')
+  const covered = await app.page.evaluate(() => {
+    const button = document.querySelector('#view-analysis-list button[data-new]')
+    const box = button.getBoundingClientRect()
+    const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+    return top === button || button.contains(top) ? null : `${top?.tagName}#${top?.id}.${top?.className}`
+  })
+  assert.equal(covered, null)
+})

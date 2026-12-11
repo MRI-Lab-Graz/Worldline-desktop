@@ -35,7 +35,8 @@ test('Ctrl/Cmd+S saves the one line and the notes under it', async () => {
   await app.page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
   await app.page.waitForFunction(() => /Save (completed|failed)/.test(document.getElementById('last-action-state').textContent), null, { timeout: 60_000 })
   assert.equal(
-    sh('git', ['log', '-1', '--format=%B'], dirs[1]).replace(/\r\n/g, '\n').trim(),
+    // Found by its title, not as HEAD: on Windows git-annex keeps a commit of its own on top (adjusted branch).
+    sh('git', ['log', '--all', '-1', '--grep=^Add pilot notes$', '--format=%B'], dirs[1]).replace(/\r\n/g, '\n').trim(),
     'Add pilot notes\n\nWhy: Müller\'s run was repeated.\n# "second" line & 100% kept'
   )
   assert.equal(await app.page.inputValue('#message-details'), '')

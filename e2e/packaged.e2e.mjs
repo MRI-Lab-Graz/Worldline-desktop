@@ -22,7 +22,7 @@ test(
       assert.match(href, /app\.asar/, `renderer was not loaded from app.asar: ${href}`)
 
       // Opening a project makes the packaged main process spawn git and answer
-      // over IPC; openProject only returns once the health card has rendered.
+      // over IPC; openProject only returns once the status line has its answer.
       await app.openProject(projectPath)
     } finally {
       await app.close()

@@ -395,6 +395,10 @@ handle('adapter:runCommand', async (event, payload) => {
           await trustGate().require(remote.path, { kind: 'remote', event })
         }
       }
+      // The integrity check runs git inside every nested folder, with that folder's own settings.
+      if (payload.commandName === 'verify') {
+        await trustGate().require(payload.request.projectPath, { event })
+      }
       // Adding a remote that is a local path reads that repository (its config, its hooks folder): judge it first.
       if (payload.commandName === 'addRemote') {
         const local = localPath(payload.request.url, payload.request.projectPath)

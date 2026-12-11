@@ -173,19 +173,19 @@ async function attachToWindow(browser, child) {
   async function openProject(projectPath) {
     // setCurrentProjectHeader fires off refreshProjectHealth without
     // awaiting it, so the path/badge can update before the health-driven
-    // button gating has actually been (re)computed. The health card is the
+    // button gating has actually been (re)computed. The status line is the
     // only visible signal that the async fetch (and therefore
     // applyRemoteGatedButtons) has completed for *this* project rather than
     // a previous one — so clear it to a sentinel first, then wait for it to
     // be replaced, instead of guessing a fixed delay or risking a match
     // against stale content left over from the last project opened.
     await page.evaluate(() => {
-      document.getElementById('project-health-output').innerHTML = 'e2e-pending'
+      document.getElementById('project-status-line').textContent = 'e2e-pending'
     })
 
     // The Detect button stays disabled until the previous project's whole
-    // detect flow finishes (file browser, commits, ... all run after the health
-    // card appears), and click() on a disabled button is a silent no-op — so
+    // detect flow finishes (file browser, commits, ... all run after the status
+    // line appears), and click() on a disabled button is a silent no-op — so
     // without this wait a slow runner makes the next test time out below.
     await page.waitForFunction(
       () => !document.getElementById('detect-project').disabled,
@@ -213,7 +213,7 @@ async function attachToWindow(browser, child) {
       { timeout: 60_000 }
     )
     await page.waitForFunction(
-      () => document.getElementById('project-health-output').innerHTML.includes('project-health-grid'),
+      () => !/^(e2e-pending|Select a project)/.test(document.getElementById('project-status-line').textContent),
       undefined,
       { timeout: 60_000 }
     )

@@ -88,16 +88,18 @@ const badges = async (expected) => {
   await new Promise((resolve) => setTimeout(resolve, 1500))
   assert.equal(await run(badgesMatch, expected), true, JSON.stringify(expected))
 }
-const save = async (message) => {
-  await app.page.waitForFunction(() => !document.getElementById('save-project').disabled, undefined, { timeout: 30_000 })
-  await run((m) => {
-    document.getElementById('command-output').textContent = ''
-    const input = document.getElementById('message')
-    input.value = m
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    document.getElementById('save-project').click()
-  }, message)
-}
+// Types and clicks in one step, and only once the button takes the click. Right after a file is written the app may
+// not have seen it yet: Save then goes gray as soon as the message is typed, and a click on it does nothing.
+const save = (message) => app.page.waitForFunction((m) => {
+  const input = document.getElementById('message')
+  input.value = m
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  const button = document.getElementById('save-project')
+  if (button.disabled) return false
+  document.getElementById('command-output').textContent = ''
+  button.click()
+  return true
+}, message, { timeout: 30_000, polling: 100 })
 // On timeout, say what the app showed instead: this wait has failed on CI with nothing in the log.
 const said = async (text) => {
   try {

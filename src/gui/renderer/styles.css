@@ -391,6 +391,10 @@ body {
   justify-content: flex-end;
 }
 
+.strip-state-group:has(#last-action-state:empty) {
+  display: none; /* nothing to report: no "Last action" heading over an empty chip */
+}
+
 .card {
   position: relative;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), oklch(from rgba(255, 252, 248, 0.95) l var(--view-c, c) var(--view-h, h)));
@@ -497,7 +501,6 @@ a.button {
 .hero-meta {
   margin: 0;
   font-size: 0.78rem;
-  font-family: var(--mono);
   border-radius: 999px;
   border: 1px solid transparent;
   padding: 0.18rem 0.62rem;

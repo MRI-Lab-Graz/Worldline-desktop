@@ -37,7 +37,9 @@ across nested sub-projects? The app shows you exactly what changed and where.
   projects tick just the subjects, sessions and file types you need
   (Files → Choose data, see [Download only what you need](docs/product/researcher-workflow.md)).
 - **Data checks in BIDS and PRISM projects** — Save always saves, and checks your
-  data afterwards; if it does not pass you see "Not ready to send yet". Send only
+  data afterwards; if it does not pass you see "Not ready to send yet". (It saves
+  nothing only if git cannot tell what the project is, if git ignores a marker file
+  at the first PRISM save, or if you press Stop during the check.) Send only
   goes ahead when everything is saved and the data passes a fresh check. This is a
   data-quality check, not a security control (see [SECURITY.md](SECURITY.md)).
 - **Stay in sync with collaborators** — get updates from and send your saves to a shared

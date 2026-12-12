@@ -207,7 +207,9 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   const args = validatorArgs(projectPath, prism)
   const checked = cache ? await snapshot({ runner, projectPath, validatorBin }).catch(() => null) : null
   const run = await runner.run(validatorBin, validatorArgs(root, prism), { signal, onOutput, timeoutMs })
-  if (run.cancelled) return notChecked()
+  if (run.cancelled) {
+    return blocked('PRISM_CANCELLED', 'Stopped', 'Stopped, so nothing was saved.')
+  }
 
   // The validator exits non-zero for invalid data, so the report (not the exit code) decides.
   const report = interpretReport(run.stdout)

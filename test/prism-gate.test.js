@@ -170,18 +170,26 @@ test('invalid report still saves, with a "not ready to send" warning', async () 
   assert.equal(out.result, undefined)
 })
 
-test('crash, timeout, garbage output and cancel all save with a "could not be checked" warning', async () => {
+test('crash, timeout and garbage output all save with a "could not be checked" warning', async () => {
   for (const validator of [
     () => ({ failed: true, exitCode: 2, stdout: '', stderr: 'Traceback boom' }),
     () => ({ failed: true, exitCode: 124, stdout: '', stderr: 'timed out after 300000ms' }),
-    () => ({ failed: false, exitCode: 0, stdout: 'hello', stderr: '' }),
-    () => ({ failed: true, cancelled: true, exitCode: 130, stdout: '', stderr: '' })
+    () => ({ failed: false, exitCode: 0, stdout: 'hello', stderr: '' })
   ]) {
     const out = await gate(fakeRunner({ validator }), await prismDir())
     assert.equal(out.allow, true)
     assert.equal(out.saveAll, true)
     assert.match(out.warning.message, /could not be checked/)
   }
+})
+
+test('Stop during the check saves nothing', async () => {
+  const runner = fakeRunner({ validator: () => ({ failed: true, cancelled: true, exitCode: 130, stdout: '', stderr: '' }) })
+  const out = await gate(runner, await prismDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.commandName, 'save')
+  assert.equal(out.result.userError.title, 'Stopped')
+  assert.match(out.result.userError.message, /nothing was saved/)
 })
 
 test('gateSave passes signal, onOutput and the timeout to the validator run', async () => {

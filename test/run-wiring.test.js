@@ -29,10 +29,10 @@ test('capabilities tell the page whether Run & record is available', () => {
   assert.match(preload, /getCapabilities: \(\) => ipcRenderer\.invoke\('app:capabilities'\)/)
 })
 
-test('Run & record has its own tool tile after History, hidden until the app says running is allowed', () => {
+test('Run & record sits under the last tab, Advanced, hidden until the app says running is allowed', () => {
   const nav = html.slice(html.indexOf('aria-label="Project"'), html.indexOf('class="tools-panels"'))
   const order = [...nav.matchAll(/data-nav-target="([^"]+)"/g)].map((match) => match[1])
-  assert.deepEqual(order, ['project-home', 'files-panel', 'sync-data-section', 'time-machine-zone', 'run-record-section', 'project-setup-zone'])
+  assert.deepEqual(order, ['project-home', 'files-panel', 'sync-data-section', 'time-machine-zone', 'project-setup-zone', 'run-record-section'])
   assert.match(nav, /id="project-nav-tile-run"[^>]*aria-controls="run-record-section"[^>]*\bhidden\b/)
   assert.match(app, /api\.getCapabilities\(\)\.then\(\(capabilities\) => \{\s*state\.canRun = Boolean\(capabilities\.run\)\s*updateRunTile\(\)/)
 })

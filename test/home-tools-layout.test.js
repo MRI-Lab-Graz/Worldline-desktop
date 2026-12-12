@@ -124,8 +124,20 @@ test('the project view has no open-tools toggle; Save is the first tab and selec
   assert.match(fnBody('function showHome'), /selectProjectTile\(DEFAULT_TOOL\)/)
 })
 
-test('Files, Sync, History, Run & record and Analyses tabs follow Save in that order', () => {
-  assert.deepEqual(tabs().map((tab) => tab.label), ['Save', 'Files', 'Sync', 'History', 'Run &amp; record', 'Analyses'])
+test('Files, Sync, History, Analyses and Advanced tabs follow Save in that order', () => {
+  assert.deepEqual(tabs().map((tab) => tab.label), ['Save', 'Files', 'Sync', 'History', 'Analyses', 'Advanced'])
+})
+
+test('Advanced is the last tab and holds Run & record, which keeps its panel and tab ids', () => {
+  const last = tabs().at(-1)
+  assert.equal(last.target, 'run-record-section')
+  assert.match(last.tag, /id="project-nav-tile-run"[^>]*\bhidden\b/) // still hidden until the app allows running
+  const panel = html.slice(at('id="run-record-section"'), html.indexOf('</section>', at('id="run-record-section"')))
+  assert.match(panel, /<h2 id="run-title">Advanced<\/h2>/)
+  assert.match(panel, /For people who run their own commands\. Most projects never need this\./)
+  assert.match(panel, /<h3[^>]*>Run &amp; record<\/h3>/)
+  assert.ok(panel.indexOf('Most projects never need this') < panel.indexOf('<h3'))
+  assert.ok(panel.indexOf('<h3') < panel.indexOf('id="run-form"'))
 })
 
 test('a branch error opens the folded "work in parallel" box, so it is seen', () => {
@@ -145,4 +157,9 @@ test('there is no Health tab: the integrity check sits in Setup > This project, 
   assert.ok(at('id="verify-data"') < at('id="verify-output"'))
   assert.ok(at('id="verify-output"') < at('class="danger-zone"'))
   assert.match(html, /Look for damaged files\. This can take a while with large data\./)
+})
+
+test('README and tutorial 06 send people to Advanced → Run & record', () => {
+  assert.match(read('../README.md'), /the \*\*Advanced\*\* tab/)
+  assert.match(read('../docs/tutorials/06-publication-freeze-release.md'), /\*\*Advanced\*\* tab/)
 })

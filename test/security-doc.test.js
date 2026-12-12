@@ -129,6 +129,7 @@ test('SECURITY.md documents that file diffs never run repository-named programs,
 
 test('SECURITY.md documents Run & record: native confirmation, the admin switch, and its honest limit', () => {
   assert.match(doc, /Run & record/)
+  assert.match(doc, /Advanced → Run & record/)
   assert.match(doc, /WORLDLINE_DESKTOP_DISABLE_RUN/)
   assert.match(doc, /runDisabled/)
   assert.match(doc, /native (dialog|confirmation)/i)

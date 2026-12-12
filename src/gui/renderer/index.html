@@ -553,13 +553,13 @@
               <span class="onboarding-tile-icon" aria-hidden="true">⏳</span>
               <span class="onboarding-tile-label">History</span>
             </button>
-            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
-              <span class="onboarding-tile-icon" aria-hidden="true">▶️</span>
-              <span class="onboarding-tile-label">Run &amp; record</span>
-            </button>
             <button type="button" class="onboarding-tile" data-nav-target="project-setup-zone" role="tab" aria-selected="false" aria-controls="project-setup-zone">
               <span class="onboarding-tile-icon" aria-hidden="true">🌿</span>
               <span class="onboarding-tile-label">Analyses</span>
+            </button>
+            <button type="button" class="onboarding-tile" id="project-nav-tile-run" data-nav-target="run-record-section" role="tab" aria-selected="false" aria-controls="run-record-section" hidden>
+              <span class="onboarding-tile-icon" aria-hidden="true">🛠️</span>
+              <span class="onboarding-tile-label">Advanced</span>
             </button>
           </div>
             <div class="tools-panels">
@@ -814,8 +814,10 @@
 
         <section id="run-record-section" class="card reveal" aria-labelledby="run-title" role="tabpanel" hidden>
           <div class="section-head">
-            <h2 id="run-title">Run &amp; record</h2>
+            <h2 id="run-title">Advanced</h2>
           </div>
+          <p class="lede-small">For people who run their own commands. Most projects never need this.</p>
+          <h3>Run &amp; record</h3>
           <p class="lede-small">Runs in the project folder through your system shell, like a terminal; pipes and redirects work. DataLad records the command, so the result can be repeated.</p>
           <form id="run-form">
             <label class="field">

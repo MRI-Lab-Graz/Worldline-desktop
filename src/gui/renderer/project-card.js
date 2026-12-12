@@ -137,3 +137,12 @@ export function describeSyncScope({ currentBranch, localBranches, kind }) {
   if (kind === 'bids' || kind === 'prism') parts.push(`Only data that passes the ${kind === 'bids' ? 'BIDS' : 'PRISM'} check is sent.`)
   return parts.join(' ')
 }
+
+// The Save button names what it does: BIDS/PRISM data is checked first, and with a server connected it can be sent too.
+export function saveButtonLabels({ kind, hasRemote }) {
+  const checked = kind === 'bids' || kind === 'prism'
+  if (!hasRemote) return { main: checked ? 'Validate and save' : 'Save this step', secondary: null }
+  return checked
+    ? { main: 'Validate, save and send', secondary: 'Validate and save on this computer only' }
+    : { main: 'Save and send', secondary: 'Save on this computer only' }
+}

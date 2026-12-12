@@ -83,7 +83,7 @@ test('a valid project saves, and everything is committed even when the UI desele
   assert.deepEqual(steps.slice(0, 3), ['Looking for changes…', 'Checking your data…', 'Saving…'])
 })
 
-test('an invalid project is blocked: nothing is committed and the problem is shown', { skip }, async () => {
+test('an invalid project is still saved, and says it is not ready to send', { skip }, async () => {
   // The check that follows the last Save must be over first: running on, it would see the new file, call the project
   // invalid and grey out Save before the click below (the Save check itself is what is tested here).
   await app.page.waitForFunction(() => document.getElementById('save-validity-busy').hidden &&
@@ -91,12 +91,6 @@ test('an invalid project is blocked: nothing is committed and the problem is sho
   await writeFile(join(projectPath, 'INVALID'), 'x')
   const before = commitCount()
   await save('e2e: invalid')
-  await app.page.waitForFunction(
-    () => document.getElementById('command-output').textContent.includes("doesn't pass the PRISM check"),
-    undefined,
-    { timeout: 60_000 }
-  )
-  const text = await app.page.evaluate(() => document.getElementById('command-output').textContent)
-  assert.match(text, /sub-01: missing sidecar/)
-  assert.equal(commitCount(), before)
+  await app.page.waitForFunction(() => document.body.textContent.includes('Not ready to send yet'), undefined, { timeout: 60_000 })
+  assert.equal(commitCount(), before + 1)
 })

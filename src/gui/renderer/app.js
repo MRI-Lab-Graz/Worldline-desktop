@@ -24,7 +24,7 @@ import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
 import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
-import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText, describeSyncScope } from './project-card.js'
+import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText, describeSyncScope, saveButtonLabels } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
@@ -298,6 +298,7 @@ const elements = {
   ignoreRulesAddOsJunkButton: document.getElementById('ignore-rules-add-os-junk'),
   ignoreRulesOutput: document.getElementById('ignore-rules-output'),
   saveProjectButton: document.getElementById('save-project'),
+  saveLocalButton: document.getElementById('save-local-project'),
   syncActionsStrip: document.getElementById('sync-actions-strip'),
   syncActionsQuiet: document.getElementById('sync-actions-quiet'),
   syncRemoteLine: document.getElementById('sync-remote-line'),
@@ -1420,7 +1421,10 @@ function renderBidsNestSummary(nestResult) {
   return `<p>${escapeHtml(summaryLine)}</p>` + stepsHtml
 }
 
-elements.saveProjectButton.addEventListener('click', async () => {
+elements.saveProjectButton.addEventListener('click', () => saveProject({ send: true })) // sends only when a server is connected
+elements.saveLocalButton.addEventListener('click', () => saveProject({ send: false }))
+
+async function saveProject({ send }) {
   const projectPath = readProjectPath()
   if (!projectPath) {
     return
@@ -1440,6 +1444,8 @@ elements.saveProjectButton.addEventListener('click', async () => {
   elements.commandOutput.textContent = 'Save is running…'
   setLastActionState('Saving…', 'idle')
   setButtonBusy(elements.saveProjectButton, true, 'Looking for changes…')
+  let overlay = false
+  let prepNote = null
   try {
     const latestStatus = await refreshWorkingTreeStatus(projectPath)
     if (!latestStatus) {
@@ -1482,11 +1488,20 @@ elements.saveProjectButton.addEventListener('click', async () => {
       }
     }
 
+    // The check can take a while: BIDS/PRISM data gets the blurred window with Stop, as the nesting does.
+    const remoteName = send ? remoteNameForProject(state.projectHealthSnapshot, projectPath) ?? undefined : undefined
+    if (remoteName) {
+      prepNote = await prepareServerFolders(projectPath, remoteName, null) // the Save button keeps its own busy state
+    }
+    overlay = projectKind({ isBids: state.rootProjectIsBids, prism: state.rootProjectPrism }) !== 'flat'
+    if (overlay) showGlobalBusyOverlay('Checking your data…')
     const saveResult = await runWorkflowCommand('save', {
       projectPath,
       message,
-      paths: selectedPaths
+      paths: selectedPaths,
+      ...(remoteName ? { sendAfter: true, remoteName } : {})
     }, elements.saveProjectButton, 'Looking for changes…') // the main process says when this step is over
+    if (saveResult?.send) await finishSend(projectPath, remoteName, saveResult.send, prepNote, 'Saved, but not sent')
     if (saveResult?.ok) {
       elements.message.value = '' // the next save is a new one, with its own suggestion
       elements.messageDetails.value = ''
@@ -1508,10 +1523,11 @@ elements.saveProjectButton.addEventListener('click', async () => {
   } finally {
     // Stopped before anything ran: never leave "Saving…" standing.
     if (elements.lastActionState.textContent === 'Saving…') setLastActionState('Save did not run.', 'error')
+    if (overlay) hideGlobalBusyOverlay()
     setButtonBusy(elements.saveProjectButton, false)
     updateSaveButtonState()
   }
-})
+}
 
 elements.verifyDataButton.addEventListener('click', async () => {
   const projectPath = readProjectPath()
@@ -1562,31 +1578,51 @@ elements.publishProjectButton.addEventListener('click', async () => {
   }
 
   const remoteName = remoteNameForProject(state.projectHealthSnapshot, projectPath) ?? undefined
-  let prepNote = null
-  if (remoteName) {
-    // Nested subjects get their own folder on the server first. Trouble here never blocks the send itself.
-    setButtonBusy(elements.publishProjectButton, true, 'Checking the server folders…')
-    try {
-      const prep = await api.prepareSubjectRemotes(projectPath, remoteName, favorites.map((f) => f.address))
-      const made = prep?.created?.length ?? 0
-      const madeText = `Created ${made} subject ${made === 1 ? 'folder' : 'folders'} on the server.`
-      if (prep?.failed) {
-        prepNote = { text: `Could not check the server folders for your subjects: ${prep.failed}`, tone: 'warning' }
-      } else if (prep?.refused?.length > 0) {
-        const [first, ...more] = prep.refused
-        const who = more.length > 0 ? `${first.name}, and ${more.length} more` : first.name
-        const failText = `Could not set up ${who}: ${first.reason}.`
-        prepNote = { text: made > 0 ? `${madeText} ${failText}` : `${failText} Sending your saves carried on without it.`, tone: 'warning' }
-      } else if (made > 0) {
-        prepNote = { text: madeText, tone: 'success' }
-      }
-    } catch {
-      // The send goes ahead; the server folders can be set up on the next try.
-    } finally {
-      setButtonBusy(elements.publishProjectButton, false)
-    }
-  }
+  const prepNote = remoteName ? await prepareServerFolders(projectPath, remoteName, elements.publishProjectButton) : null
   const result = await runWorkflowCommand('push', { projectPath, remoteName }, elements.publishProjectButton)
+  await finishSend(projectPath, remoteName, result, prepNote)
+})
+
+// Nested subjects get their own folder on the server first. Trouble here never blocks the send itself.
+async function prepareServerFolders(projectPath, remoteName, button) {
+  let prepNote = null
+  setButtonBusy(button, true, 'Checking the server folders…')
+  try {
+    const prep = await api.prepareSubjectRemotes(projectPath, remoteName, favorites.map((f) => f.address))
+    const made = prep?.created?.length ?? 0
+    const madeText = `Created ${made} subject ${made === 1 ? 'folder' : 'folders'} on the server.`
+    if (prep?.failed) {
+      prepNote = { text: `Could not check the server folders for your subjects: ${prep.failed}`, tone: 'warning' }
+    } else if (prep?.refused?.length > 0) {
+      const [first, ...more] = prep.refused
+      const who = more.length > 0 ? `${first.name}, and ${more.length} more` : first.name
+      const failText = `Could not set up ${who}: ${first.reason}.`
+      prepNote = { text: made > 0 ? `${madeText} ${failText}` : `${failText} Sending your saves carried on without it.`, tone: 'warning' }
+    } else if (made > 0) {
+      prepNote = { text: madeText, tone: 'success' }
+    }
+  } catch {
+    // The send goes ahead; the server folders can be set up on the next try.
+  } finally {
+    setButtonBusy(button, false)
+  }
+  return prepNote
+}
+
+// What follows a send, the same for Send my saves and for Save and send. A send that came with a save says so.
+async function finishSend(projectPath, remoteName, result, prepNote, notSentPrefix) {
+  if (notSentPrefix) {
+    if (result?.cancelled) {
+      setLastActionState('Saved; sending was stopped.', 'warning')
+      return
+    }
+    if (!result?.ok) {
+      setLastActionState(`${notSentPrefix}: ${result?.userError?.message ?? 'try Send my saves again.'}`, 'warning')
+      return
+    }
+    setLastActionState('Saved and sent.', 'success')
+    void refreshProjectHealth(projectPath, { fresh: true })
+  }
   // A failed send keeps its own error line; the server-folder note would hide it.
   if (prepNote && result?.ok === true) setLastActionState(prepNote.text, prepNote.tone)
   if (result?.notSent) setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning') // matters more than the note
@@ -1620,7 +1656,7 @@ elements.publishProjectButton.addEventListener('click', async () => {
       }
     }
   }
-})
+}
 
 // Quick choice: the address is made from the dataset number only, and shown read-only so it cannot be changed.
 function syncAddRemotePlace() {
@@ -3477,7 +3513,9 @@ api.onCommandActivity(({ runId, line }) => {
 // Only the Save button follows the steps: other saves (project setup) keep their own label.
 api.onCommandStep(({ runId, step }) => {
   if (runId !== state.saveStep?.runId) return
-  elements.saveProjectButton.textContent = step === 'checking' ? 'Checking your data…' : state.saveStep.saving
+  const words = step === 'checking' ? 'Checking your data…' : step === 'sending' ? 'Sending…' : state.saveStep.saving
+  elements.saveProjectButton.textContent = words
+  if (!elements.globalBusyOverlay.hidden && !state.sequenceStopRequested) updateGlobalBusyOverlay(words) // the blurred window follows too
 })
 
 // A send reports folders as well as files; both are shown.
@@ -4715,6 +4753,15 @@ function updateSaveButtonState() {
   elements.saveProjectButton.disabled = gating.disabled || state.switching || Boolean(state.pendingView) || elements.saveProjectButton.classList.contains('is-busy')
   elements.saveProjectButton.title = gating.disabled ? gating.guidance.text : SAVE_BUTTON_TITLE
   elements.saveProjectButton.hidden = Boolean(snapshot?.mergeInProgress)
+  // The label says what the button does: BIDS/PRISM data is checked first, and with a server it is sent too.
+  const kind = projectKind({ isBids: state.rootProjectIsBids, prism: state.rootProjectPrism })
+  const labels = saveButtonLabels({ kind: kind === 'flat' ? null : kind, hasRemote: Boolean(remoteNameForProject(state.projectHealthSnapshot, elements.commandProjectPath.value.trim())) })
+  if (elements.saveProjectButton.classList.contains('is-busy')) elements.saveProjectButton.dataset.idleLabel = labels.main
+  else if (elements.saveProjectButton.textContent !== labels.main) elements.saveProjectButton.textContent = labels.main
+  elements.saveLocalButton.hidden = !labels.secondary || elements.saveProjectButton.hidden
+  if (labels.secondary) elements.saveLocalButton.textContent = labels.secondary
+  elements.saveLocalButton.disabled = elements.saveProjectButton.disabled
+  elements.saveLocalButton.title = elements.saveProjectButton.title
   renderSaveValidity() // "files changed since the check" follows every status refresh
   const nudge = vagueMessageNudge(elements.message.value)
   elements.messageNudge.hidden = !nudge
@@ -5696,6 +5743,7 @@ function renderProjectHealth(overrideMessage = null) {
 
   const health = withSessionAnswer(state.projectHealthSnapshot, state.sourceNotSure)
   applyRemoteGatedButtons(state.projectHealthSnapshot)
+  updateSaveButtonState() // the Save buttons offer sending only with a server
   renderAttentionRows(health)
 
   if (!health) {

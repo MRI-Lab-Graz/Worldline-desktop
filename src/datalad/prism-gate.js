@@ -170,7 +170,7 @@ const unchecked = (technicalDetails, label) =>
 
 // cache (the badge's, optional): when the check passes, keep() stores that answer for the badge once the save is made.
 // The gate itself never reads it.
-export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
+export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS, cache, sendAfter = false }) {
   let root
   let prism
   let label = 'Data'
@@ -220,14 +220,25 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   if (report.verdict === 'invalid') {
     const count = report.errorCount
     const n = count > 0 ? `${count} problem${count === 1 ? '' : 's'}` : 'problems'
-    return saved(`Saved. Not ready to send yet: ${n} in your ${label} data. Fix them, save again, then send.`)
+    return saved(sendAfter
+      ? `Saved, but not sent: ${n}. Fix them, save again, then send.`
+      : `Saved. Not ready to send yet: ${n} in your ${label} data. Fix them, save again, then send.`)
   }
   return notChecked()
 }
 
+// After a Save that may be followed by a Send: whether to send, and whether the Save's own check may stand in for the
+// Send's. Only when keep() confirms that what was saved is exactly what the validator judged valid.
+export async function afterSave(gate) {
+  if (gate.warning) return { send: false }
+  return (await gate.keep?.()) === true ? { send: true, verdict: 'valid' } : { send: true }
+}
+
 // Send refuses BIDS/PRISM data that is unsaved or not valid. Always a fresh check: a kept answer is never trusted.
 // Anything that cannot be told (git, validator, report, Stop) refuses.
-export async function gateSend({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
+// verdict: 'valid' is only ever given by the main process, right after a Save whose own check judged exactly the saved
+// state (see afterSave). It skips the validator run and nothing else: the unsaved-changes look above still happens.
+export async function gateSend({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache, verdict }) {
   const refuse = (code, title, message, extra) => blocked(code, title, message, extra, 'push')
   let root
   let label = 'BIDS'
@@ -244,6 +255,7 @@ export async function gateSend({ runner, projectPath, validatorBin, checkValidat
   } catch (error) {
     return refuse('PRISM_UNCHECKED', 'Not sent', "Couldn't check your data, so nothing was sent. Try again.", { technicalDetails: String(error.message) })
   }
+  if (verdict === 'valid') return { allow: true }
   const result = await checkProject({ runner, projectPath: root, validatorBin, checkValidator, signal, onOutput, timeoutMs, cache, fresh: true })
   if (result.verdict === 'valid') return { allow: true }
   if (result.verdict === 'invalid') {
@@ -307,6 +319,7 @@ async function keepForBadge({ runner, projectPath, validatorBin, args, cache, ch
   if (times.join() !== checked.times.join()) return
   const state = await fingerprint({ runner, projectPath, validatorBin, args })
   if (state) cache.set(projectPath, { now: state, result: { kind, verdict: 'valid' }, at: Date.now() })
+  return true // the folder is exactly what the validator judged
 }
 
 // The same validator run as the Save check, for the "valid / not valid" badge. Display only: Save runs its own check and

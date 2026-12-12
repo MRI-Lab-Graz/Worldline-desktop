@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { describeFolders, describeTypeBadge, describeValidity, moreProblemsLine } from '../src/gui/renderer/project-card.js'
+import { describeFolders, describeTypeBadge, describeValidity, moreProblemsLine, saveButtonLabels } from '../src/gui/renderer/project-card.js'
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const html = read('src/gui/renderer/index.html')
@@ -190,4 +190,14 @@ test('describeSyncScope: git-annex internals (synced/*) are never listed as othe
   assert.equal(scope('main', ['main', 'synced/main']), '')
   assert.equal(scope('adjusted/main(unlocked)', ['adjusted/main(unlocked)', 'synced/main', 'wip']),
     'Send shares the branch you are on: main. Your other branch wip stays on this computer.')
+})
+
+// --- Save buttons ---
+
+test('saveButtonLabels: plain words for the four cases', () => {
+  assert.deepEqual(saveButtonLabels({ kind: null, hasRemote: false }), { main: 'Save this step', secondary: null })
+  assert.deepEqual(saveButtonLabels({ kind: 'bids', hasRemote: false }), { main: 'Validate and save', secondary: null })
+  assert.deepEqual(saveButtonLabels({ kind: 'prism', hasRemote: false }), { main: 'Validate and save', secondary: null })
+  assert.deepEqual(saveButtonLabels({ kind: null, hasRemote: true }), { main: 'Save and send', secondary: 'Save on this computer only' })
+  assert.deepEqual(saveButtonLabels({ kind: 'bids', hasRemote: true }), { main: 'Validate, save and send', secondary: 'Validate and save on this computer only' })
 })

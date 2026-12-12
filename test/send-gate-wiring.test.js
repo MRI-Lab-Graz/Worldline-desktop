@@ -16,8 +16,8 @@ test('the PUSHES block exists and covers push and pushTags', () => {
 
 test('gateSend runs first in the block, after the trust look, and not in an analysis folder', () => {
   assert.match(main, /import \{[^}]*gateSend[^}]*\} from '\.\.\/datalad\/prism-gate\.js'/)
-  assert.match(main, /import \{[^}]*inAnalysis[^}]*\} from '\.\.\/datalad\/analysis\.js'/)
-  assert.ok(block.indexOf('inAnalysis(') !== -1 && block.indexOf('inAnalysis(') < block.indexOf('gateSend('))
+  assert.match(main, /import \{[^}]*inAnalysisFolder[^}]*\} from '\.\.\/datalad\/analysis\.js'/)
+  assert.ok(block.indexOf('inAnalysisFolder(') !== -1 && block.indexOf('inAnalysisFolder(') < block.indexOf('gateSend('))
   assert.ok(block.indexOf('gateSend(') < block.indexOf('pushRefusal('))
   assert.ok(block.indexOf('recheckTrust()') < block.indexOf('gateSend('))
   assert.match(block, /if \(!gate\.allow\) return gate\.result/)

@@ -7,7 +7,7 @@ import { getGitIdentity, setGitIdentity } from '../datalad/git-identity.js'
 import { createEnsureGuard, describeEnvFailure, ensureEnv, envBin, envStatus, resolveUv } from '../datalad/managed-env.js'
 import { afterSave, checkProject, gateSave, gateSend, inspectProject } from '../datalad/prism-gate.js'
 import { ProcessRunner } from '../datalad/process-runner.js'
-import { inAnalysis } from '../datalad/analysis.js'
+import { inAnalysisFolder } from '../datalad/analysis.js'
 import { pushRefusal } from '../datalad/sourcedata-guard.js'
 import { emptiedFolderRefusal } from '../datalad/nest-guard.js'
 import { assertCommandRequest } from '../datalad/schema.js'
@@ -518,7 +518,7 @@ async function runCommand(event, payload, internal = {}) {
 
   if (PUSHES.has(payload.commandName)) {
     // BIDS/PRISM data that is unsaved or not valid is not sent. Analysis folders hold results, not the study data.
-    if (!(await inAnalysis(toolRunner, request.projectPath))) {
+    if (!(await inAnalysisFolder(toolRunner, request.projectPath))) {
       const gate = await runWithHandle(event, payload.runId, async (runOptions) => {
         // The check runs git and the validator in the folder, so look at trust first, as the push itself does.
         await recheckTrust()

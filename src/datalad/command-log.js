@@ -23,6 +23,9 @@ const clean = (text) =>
 
 const clock = () => new Date().toTimeString().slice(0, 8)
 
+// A sentence from the app itself (why it chose what it ran). Nothing outside an action.
+export const noteInCommandLog = (text) => actions.getStore()?.(`[${clock()}] ${clean(text)}`)
+
 // null outside an action. Otherwise: out(chunk), err(chunk), end(exitCode).
 export function startCommandLog(command, args) {
   const sink = actions.getStore()

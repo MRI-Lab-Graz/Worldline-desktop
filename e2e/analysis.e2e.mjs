@@ -222,7 +222,7 @@ test('an analysis folder is blue and says so; a save there stays out of the raw 
   await app.page.fill('#message', 'First result of the analysis')
   await click('#changed-files-select-all')
   await until(() => !document.getElementById('save-project').disabled)
-  await click('#save-project')
+  await click(await app.page.isVisible('#save-local-project') ? '#save-local-project' : '#save-project') // a server is connected: the main button would also send
   await until(() => /Save completed/.test(document.getElementById('last-action-state').textContent))
   assert.equal(git(folder, 'ls-tree', '--name-only', 'HEAD', 'result.tsv'), 'result.tsv') // kept by git-annex where installed
 

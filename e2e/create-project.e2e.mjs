@@ -139,9 +139,9 @@ test('a PRISM project gets both markers and only the PRISM badge; its first Save
   await said('Saved')
   assert.match(tracked(path), /project\.json/)
   await writeFile(join(path, 'notes.txt'), 'x')
-  await save('second save') // now checked: no validator, so the app says what to do
-  await said('Open Setup and click Install under PRISM Validator')
-  assert.doesNotMatch(tracked(path), /notes\.txt/)
+  await save('second save') // now checked: no validator, so Save still saves and says the data cannot be sent yet
+  await said('Your data could not be checked, so it cannot be sent yet. Open Setup and install the PRISM Validator.')
+  assert.match(tracked(path), /notes\.txt/)
 })
 
 const skip = process.platform === 'win32' ? 'fake validator is a shell script' : false

@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const read = (f) => readFileSync(new URL(`../src/gui/renderer/${f}`, import.meta.url), 'utf8')
+const read = (f) => readFileSync(new URL(`../src/gui/renderer/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('index.html has the note under the remote line, and app.js fills it with describeSyncScope', () => {
   assert.match(read('index.html'), /id="sync-remote-line"[^>]*><\/p>\s*<p id="sync-scope-note" class="hint"/)

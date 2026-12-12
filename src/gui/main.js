@@ -5,8 +5,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DataLadAdapter } from '../datalad/adapter.js'
 import { getGitIdentity, setGitIdentity } from '../datalad/git-identity.js'
 import { createEnsureGuard, describeEnvFailure, ensureEnv, envBin, envStatus, resolveUv } from '../datalad/managed-env.js'
-import { checkProject, gateSave, inspectProject } from '../datalad/prism-gate.js'
+import { checkProject, gateSave, gateSend, inspectProject } from '../datalad/prism-gate.js'
 import { ProcessRunner } from '../datalad/process-runner.js'
+import { inAnalysis } from '../datalad/analysis.js'
 import { pushRefusal } from '../datalad/sourcedata-guard.js'
 import { emptiedFolderRefusal } from '../datalad/nest-guard.js'
 import { assertCommandRequest } from '../datalad/schema.js'
@@ -502,6 +503,24 @@ handle('adapter:runCommand', async (event, payload) => {
   }
 
   if (PUSHES.has(payload.commandName)) {
+    // BIDS/PRISM data that is unsaved or not valid is not sent. Analysis folders hold results, not the study data.
+    if (!(await inAnalysis(toolRunner, request.projectPath))) {
+      const gate = await runWithHandle(event, payload.runId, async (runOptions) => {
+        // The check runs git and the validator in the folder, so look at trust first, as the push itself does.
+        await recheckTrust()
+        return validatorUse.track(() =>
+          gateSend({
+            runner: toolRunner,
+            projectPath: request.projectPath,
+            validatorBin: envBin(managedEnvDir(), 'prism-validator'),
+            checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
+            cache: checkCache(),
+            ...runOptions
+          })
+        )
+      })
+      if (!gate.allow) return gate.result
+    }
     // Raw data in sourcedata/ goes to the internal lab server only: checked here, before anything is sent.
     const refusal = await pushRefusal({ runner: toolRunner, projectPath: request.projectPath, remoteName: request.remoteName })
     let refused = refusal && { code: 'SOURCEDATA_PUBLIC_TARGET', message: refusal }

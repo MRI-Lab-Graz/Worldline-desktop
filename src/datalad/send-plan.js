@@ -2,7 +2,7 @@
 // the server about them in parallel instead. A wrong "nothing new" would leave data on this computer only, so
 // anything unclear gives null: send everything, as before.
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 const AT_ONCE = 8 // Windows spawns are slow
@@ -49,7 +49,7 @@ async function needsSending(runner, folder, remote, runOptions) {
   return missing.failed || Boolean(line(missing))
 }
 
-export async function foldersToSend({ runner, projectPath, remoteName, folders, runOptions = {} }) {
+export async function foldersToSend({ runner, projectPath, remoteName, folders, runOptions = {}, note = () => {} }) {
   const needed = []
   let unclear = false
   let next = 0
@@ -59,8 +59,10 @@ export async function foldersToSend({ runner, projectPath, remoteName, folders, 
       // Not downloaded: there is nothing here to send.
       if (!existsSync(join(folder, '.git'))) continue
       const answer = await needsSending(runner, folder, remoteName, runOptions)
-      if (answer === null) unclear = true
-      else if (answer) needed.push(folder)
+      if (answer === null) {
+        if (!unclear) note(`Sending all folders: could not check ${relative(projectPath, folder).replaceAll('\\', '/')} against the server.`)
+        unclear = true
+      } else if (answer) needed.push(folder)
     }
   }))
   // Deepest first, as a full send does.

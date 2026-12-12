@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { withCommandLog } from '../src/datalad/command-log.js'
+import { withCommandLog, noteInCommandLog } from '../src/datalad/command-log.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 import { createLineBatcher } from '../src/gui/run-registry.js'
 
@@ -85,4 +85,12 @@ test('lines are sent to the screen in bundles, and the rest when the action ends
   batch.flush()
   t.mock.timers.tick(200)
   assert.deepEqual(sent, [['a', 'b'], ['c']])
+})
+
+test('a note from the app is listed with the commands, and only inside an action', async () => {
+  const lines = []
+  noteInCommandLog('outside: not collected')
+  await withCommandLog((line) => lines.push(line), async () => noteInCommandLog('Sending all folders: why.\u202E'))
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /^\[\d\d:\d\d:\d\d\] Sending all folders: why\.$/) // control and direction characters are dropped
 })

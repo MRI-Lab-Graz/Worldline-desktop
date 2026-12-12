@@ -13,6 +13,7 @@ import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
 import { BIDS_MARKER, PRISM_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
 import { foldersToSend } from './send-plan.js'
+import { noteInCommandLog } from './command-log.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
@@ -959,10 +960,15 @@ export class DataLadAdapter {
       ? (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root').map((dataset) => dataset.path)
       : []
     const needed = remoteName && nested.length >= MIN_FOLDERS_TO_PLAN
-      ? await foldersToSend({ runner: this.runner, projectPath, remoteName, folders: nested, runOptions: options })
+      ? await foldersToSend({ runner: this.runner, projectPath, remoteName, folders: nested, runOptions: options, note: noteInCommandLog })
       : null
     // With many to send, one DataLad run over everything is quicker than one run per folder.
     const selected = needed && needed.length * 3 <= nested.length ? needed : null
+    if (needed) {
+      noteInCommandLog(selected
+        ? `Sending ${needed.length} of ${nested.length} folders: ${needed.length === 1 ? 'only that one has' : 'only those have'} something new.`
+        : `Sending all ${nested.length} folders: ${needed.length} of them have something new.`)
+    }
 
     const total = (selected ?? nested.filter((folder) => existsSync(join(folder, '.git')))).length + 1
     if (onFolders && total > 1) {

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
 import { foldersToSend } from '../src/datalad/send-plan.js'
+import { withCommandLog } from '../src/datalad/command-log.js'
 
 const gitConfig = join(mkdtempSync(join(tmpdir(), 'dlad-send-cfg-')), 'gitconfig')
 writeFileSync(gitConfig, '[user]\n\tname = Test\n\temail = test@example.org\n')
@@ -155,4 +156,17 @@ test('a full send counts every folder and the main dataset', { skip }, async () 
   await new DataLadAdapter({ runner }).runCommand('push', { projectPath: project, remoteName: 'origin' }, { onFolders: (count) => counts.push(count) })
   assert.deepEqual(counts[0], { done: 0, total: 4 })
   assert.deepEqual(counts.at(-1), { done: 4, total: 4 })
+})
+
+test('the command log says why every folder is sent, and when only some are', { skip }, async () => {
+  const { project } = await cloned()
+  const lines = []
+  const send = () => withCommandLog((line) => lines.push(line), () => new DataLadAdapter({ runner }).runCommand('push', { projectPath: project, remoteName: 'origin' }))
+  for (const sub of SUBS) await change(project, sub, `${sub.slice(0, 6)}.txt`)
+  await send()
+  assert.ok(lines.some((line) => line.endsWith('Sending all 3 folders: 3 of them have something new.')), lines.join('\n'))
+  lines.length = 0
+  await change(project, 'sub-01', 'again.txt')
+  await send()
+  assert.ok(lines.some((line) => line.endsWith('Sending 1 of 3 folders: only that one has something new.')), lines.join('\n'))
 })

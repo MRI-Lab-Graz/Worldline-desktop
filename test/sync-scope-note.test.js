@@ -15,3 +15,16 @@ test('index.html has the note under the remote line, and app.js fills it with de
 test('the note is refreshed when the branch list changes', () => {
   assert.match(read('app.js'), /state\.localBranches = branchNames\n(?:.*\n)*?\s*renderSyncScopeNote\(\)/)
 })
+
+test('a failed branch list clears the note, so another project text never stays', () => {
+  const app = read('app.js')
+  const at = app.indexOf("const fallbackOption")
+  const before = app.slice(app.lastIndexOf('} catch (error) {', at), at)
+  assert.match(before, /state\.currentBranch = null[\s\S]*state\.localBranches = \[\][\s\S]*renderSyncScopeNote\(\)/)
+})
+
+test('the note is refreshed when the study kind changes', () => {
+  const app = read('app.js')
+  const fn = app.slice(app.indexOf('function renderKindBadges()'))
+  assert.match(fn.slice(0, fn.indexOf('\n}\n')), /renderSyncScopeNote\(\)/)
+})

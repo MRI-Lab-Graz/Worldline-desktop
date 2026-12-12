@@ -124,7 +124,7 @@ const NAMES_SHOWN = 3
 export function describeSyncScope({ currentBranch, localBranches, kind }) {
   if (!currentBranch) return ''
   const base = ADJUSTED_BRANCH_PATTERN.exec(currentBranch)?.[1] ?? currentBranch
-  const others = [...new Set(localBranches ?? [])].filter((b) => b !== base && b !== currentBranch && b !== 'git-annex' && !ADJUSTED_BRANCH_PATTERN.test(b))
+  const others = [...new Set(localBranches ?? [])].filter((b) => b !== base && b !== currentBranch && b !== 'git-annex' && !ADJUSTED_BRANCH_PATTERN.test(b) && !b.startsWith('synced/'))
   const parts = []
   if (others.length > 0) {
     const shown = others.slice(0, NAMES_SHOWN).map(displayName)

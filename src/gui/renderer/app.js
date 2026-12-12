@@ -4081,6 +4081,9 @@ async function loadBranchList(projectPath) {
       return
     }
 
+    state.currentBranch = null
+    state.localBranches = []
+    renderSyncScopeNote()
     state.analysis = null
     renderAnalysisList()
     renderView(state.rootProjectClassification === 'unknown' ? null : { failed: true })
@@ -5160,6 +5163,7 @@ function renderKindBadges() {
   const shown = badgeVisibility(projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }))
   elements.currentProjectBidsBadge.hidden = !shown.bids
   elements.currentProjectPrismBadge.hidden = !shown.prism
+  renderSyncScopeNote() // the note names the check that gates Send
 }
 
 // Why a project that looks like BIDS is not checked. Holds only the app's own words.

@@ -184,3 +184,10 @@ test('describeSyncScope: says what is sent and what stays on this computer', () 
   // Windows keeps an internal copy of the branch; it is the same work, not another branch.
   assert.equal(scope('adjusted/main(unlocked)', ['adjusted/main(unlocked)', 'main', 'git-annex']), '')
 })
+
+test('describeSyncScope: git-annex internals (synced/*) are never listed as other branches', () => {
+  const scope = (currentBranch, localBranches) => describeSyncScope({ currentBranch, localBranches, kind: null })
+  assert.equal(scope('main', ['main', 'synced/main']), '')
+  assert.equal(scope('adjusted/main(unlocked)', ['adjusted/main(unlocked)', 'synced/main', 'wip']),
+    'Send shares the branch you are on: main. Your other branch wip stays on this computer.')
+})

@@ -91,7 +91,7 @@ test('interpretReport: bad JSON, preamble before JSON, or no verdict are unknown
 // Fake runner. gitExit: 0 = both marker files are saved, 128 = nothing is saved yet, anything else = git is broken.
 const BIDS = '{"BIDSVersion":"1.9.0"}'
 const PRISM = '{"TaskDefinitions":{}}'
-function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator } = {}) {
+function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator, noMarkers = false } = {}) {
   const calls = []
   const done = (exitCode, stdout = '', stderr = '') => ({ failed: exitCode !== 0, exitCode, stdout, stderr })
   return {
@@ -102,7 +102,7 @@ function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator } = {}) 
       if (gitExit !== 0 && gitExit !== 128) return done(gitExit, '', 'no git')
       if (args.includes('--show-toplevel')) return done(0, `${toplevel ?? args[1]}\n`)
       if (args.includes('--verify')) return done(gitExit === 128 ? 1 : 0)
-      if (args.includes('ls-tree')) return done(0, '100644 blob aaa 9\tdataset_description.json\x00100644 blob bbb 9\tproject.json\x00')
+      if (args.includes('ls-tree')) return done(0, noMarkers ? '' : '100644 blob aaa 9\tdataset_description.json\x00100644 blob bbb 9\tproject.json\x00')
       if (args.includes('cat-file')) return done(0, args.at(-1) === 'aaa' ? BIDS : PRISM)
       if (args.includes('ls-files')) return done(0, ignored ? 'project.json\x00' : '')
       return done(0)
@@ -556,4 +556,51 @@ test('gateSend refuses when git cannot say what is saved', async () => {
   const out = await send(sendRunner({ gitExit: 1 }), await bidsDir())
   assert.equal(out.allow, false)
   assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+})
+
+// --- marker removed: a project that had dataset_description.json / project.json is not "ordinary" once they are gone ---
+const withLog = (runner, log) => {
+  const base = runner.run.bind(runner)
+  runner.run = async (command, args, options) =>
+    command === 'git' && args.includes('log') ? (runner.calls.push([command, ...args]), log) : base(command, args, options)
+  return runner
+}
+const noMarkerDir = () => mkdtemp(join(tmpdir(), 'no marker '))
+
+test('gateSend refuses when a marker file existed in the history and is gone now', async () => {
+  const runner = withLog(sendRunner({ noMarkers: true }), { failed: false, exitCode: 0, stdout: 'abc123\n', stderr: '' })
+  const out = await send(runner, await noMarkerDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_MARKER_REMOVED')
+  assert.equal(out.result.userError.title, 'Not sent')
+  assert.match(out.result.userError.message, /dataset_description\.json \(or project\.json\).*removed.*Put the file back, save, and send again\./)
+  assert.equal(validations(runner).length, 0)
+  const logCall = runner.calls.find((c) => c.includes('log'))
+  assert.deepEqual(logCall.slice(-3), ['--', 'dataset_description.json', 'project.json'])
+})
+
+test('gateSend allows a project that never had a marker, without running the validator', async () => {
+  const runner = withLog(sendRunner({ noMarkers: true }), { failed: false, exitCode: 0, stdout: '', stderr: '' })
+  assert.deepEqual(await send(runner, await noMarkerDir()), { allow: true })
+  assert.equal(validations(runner).length, 0)
+})
+
+test('gateSend refuses when git cannot say whether a marker ever existed', async () => {
+  const runner = withLog(sendRunner({ noMarkers: true }), { failed: true, exitCode: 128, stdout: '', stderr: 'boom' })
+  const out = await send(runner, await noMarkerDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_MARKER_REMOVED')
+})
+
+test('gateSend names the command it gates (pushTags too)', async () => {
+  const out = await send(sendRunner({ status: ' M a\0' }), await bidsDir(), { commandName: 'pushTags' })
+  assert.equal(out.result.commandName, 'pushTags')
+  assert.equal((await send(sendRunner({ status: ' M a\0' }), await bidsDir())).result.commandName, 'push')
+})
+
+test('a missing validator at Save says what to do; an unreadable report does not send people to Setup', async () => {
+  const missing = await gate(fakeRunner({ validator: () => assert.fail('no') }), await prismDir(), { checkValidator: async () => false })
+  assert.match(missing.warning.message, /Open Setup and install the PRISM Validator\.$/)
+  const garbage = await gate(fakeRunner({ validator: () => ({ failed: false, exitCode: 0, stdout: 'nope', stderr: '' }) }), await prismDir())
+  assert.doesNotMatch(garbage.warning.message, /Setup/)
 })

@@ -163,7 +163,11 @@ const blocked = (code, title, message, extra = {}, commandName = 'save') => ({
 
 // Save never refuses because of the data check (Send does): it saves and says what the check found.
 const saved = (message) => ({ allow: true, saveAll: true, warning: { message } })
-const notChecked = () => saved('Saved. Your data could not be checked, so it cannot be sent yet.')
+const notChecked = (validatorMissing = false) =>
+  saved(`Saved. Your data could not be checked, so it cannot be sent yet.${validatorMissing ? ' Open Setup and install the PRISM Validator.' : ''}`)
+
+// "3 problems", "1 problem"; "problems" when the validator gave no count.
+const problems = (count) => (count > 0 ? `${count} problem${count === 1 ? '' : 's'}` : 'problems')
 
 const unchecked = (technicalDetails, label) =>
   blocked('PRISM_UNCHECKED', `${label} check could not run`, "Couldn't check your data, so nothing was saved. Try again.", { technicalDetails })
@@ -200,7 +204,7 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   }
 
   if (!(await checkValidator())) {
-    return notChecked()
+    return notChecked(true)
   }
 
   onValidate?.()
@@ -218,8 +222,7 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
     return { allow: true, saveAll: true, ...(keep ? { keep } : {}) }
   }
   if (report.verdict === 'invalid') {
-    const count = report.errorCount
-    const n = count > 0 ? `${count} problem${count === 1 ? '' : 's'}` : 'problems'
+    const n = problems(report.errorCount)
     return saved(sendAfter
       ? `Saved, but not sent: ${n}. Fix them, save again, then send.`
       : `Saved. Not ready to send yet: ${n} in your ${label} data. Fix them, save again, then send.`)
@@ -238,15 +241,21 @@ export async function afterSave(gate) {
 // Anything that cannot be told (git, validator, report, Stop) refuses.
 // verdict: 'valid' is only ever given by the main process, right after a Save whose own check judged exactly the saved
 // state (see afterSave). It skips the validator run and nothing else: the unsaved-changes look above still happens.
-export async function gateSend({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache, verdict }) {
-  const refuse = (code, title, message, extra) => blocked(code, title, message, extra, 'push')
+export async function gateSend({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache, verdict, commandName = 'push' }) {
+  const refuse = (code, title, message, extra) => blocked(code, title, message, extra, commandName)
   let root
   let label = 'BIDS'
   try {
     root = await repoRoot({ runner, projectPath })
     if (!root) return { allow: true }
     const study = await studyOf({ runner, projectPath: root })
-    if (!study.kind) return { allow: true }
+    if (!study.kind) {
+      // No marker now. If one was ever saved on this branch, deleting it must not be a way past the check; and if git
+      // cannot say, it counts as "was there".
+      const log = await runner.run('git', ['-C', root, 'log', '-1', '--format=%H', '--', BIDS_MARKER, PRISM_MARKER])
+      if (log.exitCode === 0 && log.stdout.trim() === '') return { allow: true }
+      return refuse('SEND_MARKER_REMOVED', 'Not sent', `This project used to have a ${BIDS_MARKER} (or ${PRISM_MARKER}) and it was removed, so it cannot be checked. Put the file back, save, and send again.`, { technicalDetails: log.exitCode === 0 ? '' : log.stderr || '' })
+    }
     label = study.kind === 'prism' ? 'PRISM' : 'BIDS'
     const status = await runner.run('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])
     if (status.exitCode !== 0 || status.stdout !== '') {
@@ -259,7 +268,7 @@ export async function gateSend({ runner, projectPath, validatorBin, checkValidat
   const result = await checkProject({ runner, projectPath: root, validatorBin, checkValidator, signal, onOutput, timeoutMs, cache, fresh: true })
   if (result.verdict === 'valid') return { allow: true }
   if (result.verdict === 'invalid') {
-    const n = result.errorCount > 0 ? `${result.errorCount} problem${result.errorCount === 1 ? '' : 's'}` : 'problems'
+    const n = problems(result.errorCount)
     return refuse('PRISM_INVALID', 'Not sent', `Your data doesn't pass the ${label} check yet (${n}). Fix them, save, and send again.`, { items: result.errors })
   }
   if (result.reason === 'validator-missing') {

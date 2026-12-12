@@ -83,3 +83,19 @@ test('an ordinary project is allowed and the validator never runs', async () => 
   assert.deepEqual(await send(), { allow: true })
   assert.equal(seen.validations, 0)
 })
+
+test('deleting the marker file and saving does not open the gate', async () => {
+  const { projectPath, send, seen } = await setUp()
+  git(projectPath, 'rm', '-q', 'dataset_description.json')
+  git(projectPath, 'commit', '-q', '-m', 'remove marker')
+  const gate = await send()
+  assert.equal(gate.allow, false)
+  assert.equal(gate.result.userError.code, 'SEND_MARKER_REMOVED')
+  assert.equal(seen.validations, 0)
+})
+
+test('a project that never had a marker is sent without the validator', async () => {
+  const { send, seen } = await setUp({ bids: false })
+  assert.deepEqual(await send(), { allow: true })
+  assert.equal(seen.validations, 0)
+})

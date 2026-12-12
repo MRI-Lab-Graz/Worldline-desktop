@@ -530,6 +530,7 @@ async function runCommand(event, payload, internal = {}) {
             checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
             cache: checkCache(),
             verdict: internal.verdict,
+            commandName: payload.commandName,
             ...runOptions
           })
         )

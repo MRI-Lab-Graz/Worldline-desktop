@@ -96,26 +96,26 @@ export function notSentText(folders, { hasAnalyses = false } = {}) {
 }
 
 // The validity box inside the Save area. null = nothing to show (not a BIDS/PRISM project, or no result yet).
-// Only a fresh "not valid" holds Save back; Save checks again by itself, so an old result never blocks.
+// Nothing here ever holds Save back: invalid data is saved, and only Send waits for it to be fixed.
 export function describeSaveValidity({ check, stale }) {
   const verdict = check && typeof check === 'object' ? check.verdict : undefined
   if (!['valid', 'invalid', 'checking', 'unchecked'].includes(verdict)) return null
   const names = check.kind === 'prism' ? 'PRISM and BIDS' : 'BIDS'
   const old = ' Files changed since: press Check again.'
-  if (verdict === 'checking') return { text: 'Checking your data…', tone: 'wait', blocksSave: false }
+  if (verdict === 'checking') return { text: 'Checking your data…', tone: 'wait' }
   if (verdict === 'unchecked') {
     const missing = check.reason === 'validator-missing'
-    return { text: missing ? 'Not checked: the check needs a one-time install (Setup, PRISM Validator).' : 'The check could not run. Press Check again.', tone: 'unknown', blocksSave: false }
+    return { text: missing ? 'Not checked: the check needs a one-time install (Setup, PRISM Validator).' : 'The check could not run. Press Check again.', tone: 'unknown' }
   }
   if (verdict === 'valid') {
     return stale
-      ? { text: `No problems when last checked.${old}`, tone: 'unknown', blocksSave: false }
-      : { text: `✓ ${names}: no problems found.`, tone: 'ok', blocksSave: false }
+      ? { text: `No problems when last checked.${old}`, tone: 'unknown' }
+      : { text: `✓ ${names}: no problems found.`, tone: 'ok' }
   }
   const n = Number.isSafeInteger(check.errorCount) ? check.errorCount : 0
   const what = n > 0 ? `${n} ${plural(n, 'problem', 'problems')}` : 'Not valid'
-  if (stale) return { text: `✗ ${what} when last checked.${old}`, tone: 'bad', blocksSave: false }
-  return { text: `✗ ${what}. Save stays off until ${n === 1 || n === 0 ? 'it is' : 'they are'} fixed.`, tone: 'bad', blocksSave: true }
+  if (stale) return { text: `✗ ${what} when last checked.${old}`, tone: 'bad' }
+  return { text: `✗ Not valid yet${n > 0 ? ` (${what})` : ''}. You can still save; Send waits until it is fixed.`, tone: 'bad' }
 }
 
 // What Send shares: only the branch that is open. Other branches stay here. The app calls them branches

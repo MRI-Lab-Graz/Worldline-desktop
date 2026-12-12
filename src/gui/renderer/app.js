@@ -4745,7 +4745,6 @@ function updateSaveButtonState() {
     hasChanges: Boolean(snapshot && !snapshot.clean),
     statusKnown: Boolean(snapshot),
     hasIdentity: !shouldBlockForIdentity('save', state.gitIdentity),
-    validityBlocked: Boolean(currentSaveValidity()?.blocksSave),
     prismMode
   })
 

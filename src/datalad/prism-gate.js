@@ -161,6 +161,10 @@ const blocked = (code, title, message, extra = {}) => ({
   }
 })
 
+// Save never refuses because of the data check (Send does): it saves and says what the check found.
+const saved = (message) => ({ allow: true, saveAll: true, warning: { message } })
+const notChecked = () => saved('Saved. Your data could not be checked, so it cannot be sent yet.')
+
 const unchecked = (technicalDetails, label) =>
   blocked('PRISM_UNCHECKED', `${label} check could not run`, "Couldn't check your data, so nothing was saved. Try again.", { technicalDetails })
 
@@ -196,18 +200,14 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   }
 
   if (!(await checkValidator())) {
-    return blocked(
-      'PRISM_VALIDATOR_MISSING',
-      `${label} validator needed`,
-      `The ${label} check needs a one-time install. Open Setup and click Install under PRISM Validator.`
-    )
+    return notChecked()
   }
 
   onValidate?.()
   const args = validatorArgs(projectPath, prism)
   const checked = cache ? await snapshot({ runner, projectPath, validatorBin }).catch(() => null) : null
   const run = await runner.run(validatorBin, validatorArgs(root, prism), { signal, onOutput, timeoutMs })
-  if (run.cancelled) return unchecked('Cancelled.', label)
+  if (run.cancelled) return notChecked()
 
   // The validator exits non-zero for invalid data, so the report (not the exit code) decides.
   const report = interpretReport(run.stdout)
@@ -217,15 +217,10 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   }
   if (report.verdict === 'invalid') {
     const count = report.errorCount
-    const problems = count > 0 ? ` (${count} problem${count === 1 ? '' : 's'})` : ''
-    return blocked(
-      'PRISM_INVALID',
-      `${label} check failed`,
-      `Your data doesn't pass the ${label} check yet${problems}. Fix them and save again.`,
-      { items: report.errors }
-    )
+    const n = count > 0 ? `${count} problem${count === 1 ? '' : 's'}` : 'problems'
+    return saved(`Saved. Not ready to send yet: ${n} in your ${label} data. Fix them, save again, then send.`)
   }
-  return unchecked([report.reason, run.stderr].filter(Boolean).join('\n'), label)
+  return notChecked()
 }
 
 // For the UI badge and Save hints only: the gate above decides on its own and never trusts this.

@@ -125,7 +125,9 @@ test('no exemption when a marker cannot be read: the data is checked', async () 
   await writeFile(join(dir, DESCRIPTION), BIDS)
   await writeFile(join(dir, 'project.json'), '{')
   assert.equal((await studyOf({ runner, projectPath: dir })).introducesPrism, false)
-  assert.equal((await gate(dir)).result.userError.code, 'PRISM_VALIDATOR_MISSING')
+  const out = await gate(dir)
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
 for (const ignored of ['project.json', DESCRIPTION]) {

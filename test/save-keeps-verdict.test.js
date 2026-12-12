@@ -105,10 +105,11 @@ test('nothing is kept for a folder inside the project: the check judged the whol
   assert.equal(entries.size, 0)
 })
 
-test('a Save the check refuses keeps nothing and offers nothing to keep', async () => {
+test('a Save the check calls invalid still saves, but keeps nothing and offers nothing to keep', async () => {
   const { entries, common } = await setUp({ report: { valid: false, issues: [{ severity: 'ERROR', message: 'no' }] } })
   const gate = await gateSave(common)
-  assert.equal(gate.allow, false)
+  assert.equal(gate.allow, true)
+  assert.ok(gate.warning)
   assert.equal(gate.keep, undefined)
   assert.equal(entries.size, 0)
 })

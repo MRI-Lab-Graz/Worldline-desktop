@@ -145,11 +145,12 @@ test('a git failure while checking the exemption blocks (fail closed)', async ()
   assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
 })
 
-test('missing validator blocks with an install hint and never runs it', async () => {
+test('missing validator still saves, with a "could not be checked" warning, and never runs it', async () => {
   const runner = fakeRunner({ validator: () => assert.fail('must not run') })
   const out = await gate(runner, await prismDir(), { checkValidator: async () => false })
-  assert.equal(out.result.userError.code, 'PRISM_VALIDATOR_MISSING')
-  assert.match(out.result.userError.message, /Setup/)
+  assert.equal(out.allow, true)
+  assert.equal(out.saveAll, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
 test('valid report allows the save and marks it gated; path with spaces is one argv element', async () => {
@@ -159,18 +160,17 @@ test('valid report allows the save and marks it gated; path with spaces is one a
   assert.deepEqual(runner.calls.at(-1), ['/env/bin/prism-validator', dir, '--bids', '--format', 'json'])
 })
 
-test('invalid report blocks even when the validator exits non-zero, listing the problems', async () => {
+test('invalid report still saves, with a "not ready to send" warning', async () => {
   const report = { valid: false, summary: { errors: 2 }, issues: [{ severity: 'ERROR', file_path: 'a', message: 'x' }, { severity: 'ERROR', file_path: 'b', message: 'y' }] }
   const runner = fakeRunner({ validator: () => ({ ...ok(report), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await prismDir())
-  assert.equal(out.allow, false)
-  const { userError } = out.result
-  assert.equal(userError.code, 'PRISM_INVALID')
-  assert.match(userError.message, /2 problems/)
-  assert.deepEqual(userError.items, ['a: x', 'b: y'])
+  assert.equal(out.allow, true)
+  assert.equal(out.saveAll, true)
+  assert.match(out.warning.message, /Not ready to send yet: 2 problems/)
+  assert.equal(out.result, undefined)
 })
 
-test('crash, timeout, garbage output and cancel all block as unchecked, with details', async () => {
+test('crash, timeout, garbage output and cancel all save with a "could not be checked" warning', async () => {
   for (const validator of [
     () => ({ failed: true, exitCode: 2, stdout: '', stderr: 'Traceback boom' }),
     () => ({ failed: true, exitCode: 124, stdout: '', stderr: 'timed out after 300000ms' }),
@@ -178,11 +178,10 @@ test('crash, timeout, garbage output and cancel all block as unchecked, with det
     () => ({ failed: true, cancelled: true, exitCode: 130, stdout: '', stderr: '' })
   ]) {
     const out = await gate(fakeRunner({ validator }), await prismDir())
-    assert.equal(out.allow, false)
-    assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+    assert.equal(out.allow, true)
+    assert.equal(out.saveAll, true)
+    assert.match(out.warning.message, /could not be checked/)
   }
-  const crash = await gate(fakeRunner({ validator: () => ({ failed: true, exitCode: 2, stdout: '', stderr: 'Traceback boom' }) }), await prismDir())
-  assert.match(crash.result.userError.technicalDetails, /Traceback boom/)
 })
 
 test('gateSave passes signal, onOutput and the timeout to the validator run', async () => {
@@ -237,33 +236,31 @@ test('a project with both markers is a PRISM project: PRISM and BIDS are both ch
   assert.deepEqual(runner.calls.at(-1), ['/env/bin/prism-validator', dir, '--bids', '--format', 'json'])
 })
 
-test('an invalid BIDS project is blocked with a BIDS-specific message and its problems', async () => {
+test('an invalid BIDS project saves, with a BIDS-specific warning', async () => {
   const runner = fakeRunner({ gitExit: 128, validator: async () => ({ ...ok(JSON.parse(await fixture('bids-invalid'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await bidsDir())
-  assert.equal(out.allow, false)
-  assert.equal(out.result.userError.code, 'PRISM_INVALID')
-  assert.match(out.result.userError.title, /BIDS/)
-  assert.match(out.result.userError.message, /BIDS check/)
-  assert.equal(out.result.userError.items.length, 1)
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /Not ready to send yet: 1 problem in your BIDS data\. Fix them, save again, then send\./)
 })
 
 test('a PRISM project failure still says PRISM', async () => {
   const runner = fakeRunner({ validator: async () => ({ ...ok(JSON.parse(await fixture('prism-invalid'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await prismDir())
-  assert.match(out.result.userError.title, /PRISM/)
+  assert.match(out.warning.message, /Not ready to send yet: 4 problems in your PRISM data/)
 })
 
-test('a BIDS check that could not run (PRISM902) blocks as unchecked, not as invalid', async () => {
+test('a BIDS check that could not run (PRISM902) saves as unchecked, not as invalid', async () => {
   const runner = fakeRunner({ gitExit: 128, validator: async () => ({ ...ok(JSON.parse(await fixture('bids-unavailable'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await bidsDir())
-  assert.equal(out.allow, false)
-  assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
-test('a missing validator blocks a BIDS project with the install hint too', async () => {
+test('a missing validator still saves a BIDS project, with a warning', async () => {
   const runner = fakeRunner({ validator: () => assert.fail('must not run') })
   const out = await gate(runner, await bidsDir(), { checkValidator: async () => false })
-  assert.equal(out.result.userError.code, 'PRISM_VALIDATOR_MISSING')
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
 // ---- what the UI is told about a project (display only; the gate itself decides in the main process) ----

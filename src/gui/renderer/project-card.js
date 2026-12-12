@@ -1,5 +1,8 @@
 // Plain words for the project card. Pure: strings only, the page renders them with textContent (never innerHTML).
 
+import { ADJUSTED_BRANCH_PATTERN } from '../../datalad/branch-pattern.js'
+import { displayName } from './analysis-view.js'
+
 const SUBJECT = /^sub-[A-Za-z0-9._-]+$/
 const plural = (n, one, many) => (n === 1 ? one : many)
 
@@ -113,4 +116,24 @@ export function describeSaveValidity({ check, stale }) {
   const what = n > 0 ? `${n} ${plural(n, 'problem', 'problems')}` : 'Not valid'
   if (stale) return { text: `✗ ${what} when last checked.${old}`, tone: 'bad', blocksSave: false }
   return { text: `✗ ${what}. Save stays off until ${n === 1 || n === 0 ? 'it is' : 'they are'} fixed.`, tone: 'bad', blocksSave: true }
+}
+
+// What Send shares: only the branch that is open. Other branches stay here. The app calls them branches
+// (Branch panel, "Switch To Branch"). Windows keeps an internal copy "adjusted/main(unlocked)": the same work, never listed.
+const NAMES_SHOWN = 3
+export function describeSyncScope({ currentBranch, localBranches, kind }) {
+  if (!currentBranch) return ''
+  const base = ADJUSTED_BRANCH_PATTERN.exec(currentBranch)?.[1] ?? currentBranch
+  const others = [...new Set(localBranches ?? [])].filter((b) => b !== base && b !== currentBranch && b !== 'git-annex' && !ADJUSTED_BRANCH_PATTERN.test(b))
+  const parts = []
+  if (others.length > 0) {
+    const shown = others.slice(0, NAMES_SHOWN).map(displayName)
+    const more = others.length - shown.length
+    parts.push(`Send shares the branch you are on: ${displayName(base)}.`)
+    parts.push(others.length === 1
+      ? `Your other branch ${shown[0]} stays on this computer.`
+      : `Your other branches stay on this computer: ${more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ')}.`)
+  }
+  if (kind === 'bids' || kind === 'prism') parts.push(`Only data that passes the ${kind === 'bids' ? 'BIDS' : 'PRISM'} check is sent.`)
+  return parts.join(' ')
 }

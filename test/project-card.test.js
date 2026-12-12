@@ -169,3 +169,18 @@ test('the PRISM badge keeps saying it is a BIDS dataset with PRISM extras, also 
   assert.match(html, /id="current-project-prism-badge"[^>]*title="PRISM project \(a BIDS dataset/)
   assert.match(app, /PRISM_BADGE_TITLE/)
 })
+
+import { describeSyncScope } from '../src/gui/renderer/project-card.js'
+
+test('describeSyncScope: says what is sent and what stays on this computer', () => {
+  const scope = (currentBranch, localBranches, kind = null) => describeSyncScope({ currentBranch, localBranches, kind })
+  assert.equal(scope('main', ['main']), '')
+  assert.equal(scope(null, ['main', 'wip'], 'bids'), '')
+  assert.equal(scope('main', ['main', 'wip']), 'Send shares the branch you are on: main. Your other branch wip stays on this computer.')
+  assert.equal(scope('main', ['main', 'a', 'b', 'c', 'd']), 'Send shares the branch you are on: main. Your other branches stay on this computer: a, b, c and 1 more.')
+  assert.equal(scope('main', ['main', 'a', 'b']), 'Send shares the branch you are on: main. Your other branches stay on this computer: a, b.')
+  assert.equal(scope('main', ['main'], 'bids'), 'Only data that passes the BIDS check is sent.')
+  assert.equal(scope('main', ['main', 'wip'], 'prism'), 'Send shares the branch you are on: main. Your other branch wip stays on this computer. Only data that passes the PRISM check is sent.')
+  // Windows keeps an internal copy of the branch; it is the same work, not another branch.
+  assert.equal(scope('adjusted/main(unlocked)', ['adjusted/main(unlocked)', 'main', 'git-annex']), '')
+})

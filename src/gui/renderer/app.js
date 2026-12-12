@@ -24,7 +24,7 @@ import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
 import { describeUpdates, updateNowMessage } from './update-notice.js'
 import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
-import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText } from './project-card.js'
+import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText, describeSyncScope } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
 import { quarterTurn } from './logo-turn.js'
 import { joinProjectPath, existingFolderProblem, describeFoundStudy, markerFailedNote, asksIfBids } from './project-path.js'
@@ -301,6 +301,7 @@ const elements = {
   syncActionsStrip: document.getElementById('sync-actions-strip'),
   syncActionsQuiet: document.getElementById('sync-actions-quiet'),
   syncRemoteLine: document.getElementById('sync-remote-line'),
+  syncScopeNote: document.getElementById('sync-scope-note'),
   syncStatusLine: document.getElementById('sync-status-line'),
   syncCheckNow: document.getElementById('sync-check-now'),
   publishChecklist: document.getElementById('publish-checklist'),
@@ -4011,6 +4012,7 @@ async function loadBranchList(projectPath) {
     elements.switchBranchButton.disabled = true
     state.currentBranch = null
     state.localBranches = []
+    renderSyncScopeNote()
     state.analysis = null
     renderMergeBranchSelect()
     renderAnalysisList()
@@ -4035,6 +4037,7 @@ async function loadBranchList(projectPath) {
     state.currentBranch = branchSnapshot.currentBranch || null
     state.detachedHead = Boolean(branchSnapshot.detachedHead)
     state.localBranches = branchNames
+    renderSyncScopeNote()
     state.analysis = analysis
     renderMergeBranchSelect()
     renderAnalysisList()
@@ -5435,7 +5438,16 @@ async function refreshPublishFacts(projectPath) {
   renderPublishChecklist()
 }
 
+function renderSyncScopeNote() {
+  elements.syncScopeNote.textContent = describeSyncScope({
+    currentBranch: state.currentBranch,
+    localBranches: state.localBranches,
+    kind: projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism })
+  })
+}
+
 function renderSyncCards(health) {
+  renderSyncScopeNote()
   const view = describeSync(health)
   elements.syncRemoteLine.textContent = view.remoteLine
   elements.syncUpdateHelp.textContent = view.update.help

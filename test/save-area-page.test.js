@@ -57,8 +57,8 @@ test('the validity step shows the check result with textContent, is marked old w
   assert.match(app, /rootProjectCheckedSignature = state\.workingTreeSnapshot/) // remembered when the check finishes
 })
 
-test('a fresh "not valid" holds Save back; clicking a badge goes to the validity step', () => {
-  assert.match(fn('function updateSaveButtonState'), /validityBlocked:/)
+test('"not valid" never holds Save back; clicking a badge goes to the validity step', () => {
+  assert.doesNotMatch(fn('function updateSaveButtonState'), /validityBlocked|blocksSave/)
   assert.match(app, /badge\.addEventListener\('click'[\s\S]{0,200}saveStepValid\.scrollIntoView/)
 })
 

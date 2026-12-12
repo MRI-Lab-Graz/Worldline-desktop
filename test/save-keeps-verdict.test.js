@@ -105,10 +105,11 @@ test('nothing is kept for a folder inside the project: the check judged the whol
   assert.equal(entries.size, 0)
 })
 
-test('a Save the check refuses keeps nothing and offers nothing to keep', async () => {
+test('a Save the check calls invalid still saves, but keeps nothing and offers nothing to keep', async () => {
   const { entries, common } = await setUp({ report: { valid: false, issues: [{ severity: 'ERROR', message: 'no' }] } })
   const gate = await gateSave(common)
-  assert.equal(gate.allow, false)
+  assert.equal(gate.allow, true)
+  assert.ok(gate.warning)
   assert.equal(gate.keep, undefined)
   assert.equal(entries.size, 0)
 })
@@ -117,5 +118,80 @@ test('the app hands Save the badge cache and keeps the answer only after a Save 
   const main = readFileSync(new URL('../src/gui/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const block = main.slice(main.indexOf("handle('adapter:runCommand'"), main.indexOf("handle('prism:inspect'"))
   assert.match(block, /gateSave\(\{[\s\S]{0,600}cache: checkCache\(\)/)
-  assert.match(block, /if \(result\?\.ok\) \{\n\s*await keepVerdict\?\.\(\)/)
+  assert.match(block, /result\?\.ok \? await afterSave\(\{ warning: saveWarning, keep: keepVerdict \}\)/)
+})
+
+// ---- Save and send: the one check serves the send, but only for exactly what was saved ----
+import { afterSave, gateSend } from '../src/datalad/prism-gate.js'
+
+const sendGate = (common, extra = {}) => gateSend({ ...common, ...extra })
+
+test('Save and send validates once: the send skips only the validator run', async () => {
+  const { projectPath, seen, common } = await setUp()
+  const gate = await gateSave({ ...common, sendAfter: true })
+  save(projectPath)
+  const after = await afterSave(gate)
+  assert.deepEqual(after, { send: true, verdict: 'valid' })
+  assert.deepEqual(await sendGate(common, { verdict: after.verdict }), { allow: true })
+  assert.equal(seen.validations, 1)
+})
+
+test('a plain Send afterwards checks again', async () => {
+  const { projectPath, seen, common } = await setUp()
+  const gate = await gateSave({ ...common, sendAfter: true })
+  save(projectPath)
+  await afterSave(gate)
+  assert.deepEqual(await sendGate(common), { allow: true })
+  assert.equal(seen.validations, 2)
+})
+
+test('the verdict never skips the unsaved-changes check', async () => {
+  const { projectPath, seen, common } = await setUp()
+  const gate = await gateSave({ ...common, sendAfter: true })
+  save(projectPath)
+  const after = await afterSave(gate)
+  await writeFile(join(projectPath, 'later.txt'), 'x')
+  const out = await sendGate(common, { verdict: after.verdict })
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_UNSAVED')
+  assert.equal(seen.validations, 1)
+})
+
+test('only the word valid skips the run: anything else validates', async () => {
+  for (const verdict of [true, 'yes', 1, {}, undefined]) {
+    const { projectPath, seen, common } = await setUp({ report: { valid: false, issues: [{ severity: 'ERROR', message: 'no' }] } })
+    save(projectPath)
+    const out = await sendGate(common, { verdict })
+    assert.equal(out.allow, false, String(verdict))
+    assert.equal(seen.validations, 1)
+  }
+})
+
+test('save and send with invalid data saves, does not send, and says how many problems', async () => {
+  const { projectPath, seen, common } = await setUp({ report: { valid: false, issues: [{ severity: 'ERROR', message: 'no' }, { severity: 'ERROR', message: 'no2' }], summary: { errors: 2 } } })
+  const gate = await gateSave({ ...common, sendAfter: true })
+  assert.equal(gate.allow, true)
+  assert.equal(gate.warning.message, 'Saved, but not sent: 2 problems. Fix them, save again, then send.')
+  save(projectPath)
+  assert.deepEqual(await afterSave(gate), { send: false })
+  assert.equal(seen.validations, 1)
+})
+
+test('a save that was not exactly what was checked gets no verdict, so the send checks itself', async () => {
+  const setup = await setUp()
+  const gate = await gateSave({ ...setup.common, sendAfter: true })
+  await writeFile(join(setup.projectPath, 'participants.tsv'), 'something else\n')
+  save(setup.projectPath)
+  assert.deepEqual(await afterSave(gate), { send: true })
+})
+
+test('nothing to check (not BIDS/PRISM) still sends, with no verdict', async () => {
+  assert.deepEqual(await afterSave({ allow: true, saveAll: false }), { send: true })
+})
+
+test('the app keeps the verdict in the main process only', () => {
+  const main = readFileSync(new URL('../src/gui/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(main, /handle\('adapter:runCommand', \(event, payload\) => runCommand\(event, payload\)\)/) // no 3rd argument from the page
+  assert.match(main, /verdict: internal\.verdict/)
+  assert.doesNotMatch(main, /payload\.request\??\.verdict|payload\.verdict/)
 })

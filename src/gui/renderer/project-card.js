@@ -1,5 +1,8 @@
 // Plain words for the project card. Pure: strings only, the page renders them with textContent (never innerHTML).
 
+import { ADJUSTED_BRANCH_PATTERN } from '../../datalad/branch-pattern.js'
+import { displayName } from './analysis-view.js'
+
 const SUBJECT = /^sub-[A-Za-z0-9._-]+$/
 const plural = (n, one, many) => (n === 1 ? one : many)
 
@@ -93,24 +96,53 @@ export function notSentText(folders, { hasAnalyses = false } = {}) {
 }
 
 // The validity box inside the Save area. null = nothing to show (not a BIDS/PRISM project, or no result yet).
-// Only a fresh "not valid" holds Save back; Save checks again by itself, so an old result never blocks.
+// Nothing here ever holds Save back: invalid data is saved, and only Send waits for it to be fixed.
 export function describeSaveValidity({ check, stale }) {
   const verdict = check && typeof check === 'object' ? check.verdict : undefined
   if (!['valid', 'invalid', 'checking', 'unchecked'].includes(verdict)) return null
   const names = check.kind === 'prism' ? 'PRISM and BIDS' : 'BIDS'
   const old = ' Files changed since: press Check again.'
-  if (verdict === 'checking') return { text: 'Checking your data…', tone: 'wait', blocksSave: false }
+  if (verdict === 'checking') return { text: 'Checking your data…', tone: 'wait' }
   if (verdict === 'unchecked') {
     const missing = check.reason === 'validator-missing'
-    return { text: missing ? 'Not checked: the check needs a one-time install (Setup, PRISM Validator).' : 'The check could not run. Press Check again.', tone: 'unknown', blocksSave: false }
+    return { text: missing ? 'Not checked: the check needs a one-time install (Setup, PRISM Validator).' : 'The check could not run. Press Check again.', tone: 'unknown' }
   }
   if (verdict === 'valid') {
     return stale
-      ? { text: `No problems when last checked.${old}`, tone: 'unknown', blocksSave: false }
-      : { text: `✓ ${names}: no problems found.`, tone: 'ok', blocksSave: false }
+      ? { text: `No problems when last checked.${old}`, tone: 'unknown' }
+      : { text: `✓ ${names}: no problems found.`, tone: 'ok' }
   }
   const n = Number.isSafeInteger(check.errorCount) ? check.errorCount : 0
   const what = n > 0 ? `${n} ${plural(n, 'problem', 'problems')}` : 'Not valid'
-  if (stale) return { text: `✗ ${what} when last checked.${old}`, tone: 'bad', blocksSave: false }
-  return { text: `✗ ${what}. Save stays off until ${n === 1 || n === 0 ? 'it is' : 'they are'} fixed.`, tone: 'bad', blocksSave: true }
+  if (stale) return { text: `✗ ${what} when last checked.${old}`, tone: 'bad' }
+  return { text: `✗ Not valid yet${n > 0 ? ` (${what})` : ''}. You can still save; Send waits until it is fixed.`, tone: 'bad' }
+}
+
+// What Send shares: only the branch that is open. Other branches stay here. The app calls them branches
+// (Branch panel, "Switch To Branch"). Windows keeps an internal copy "adjusted/main(unlocked)": the same work, never listed.
+const NAMES_SHOWN = 3
+export function describeSyncScope({ currentBranch, localBranches, kind }) {
+  if (!currentBranch) return ''
+  const base = ADJUSTED_BRANCH_PATTERN.exec(currentBranch)?.[1] ?? currentBranch
+  const others = [...new Set(localBranches ?? [])].filter((b) => b !== base && b !== currentBranch && b !== 'git-annex' && !ADJUSTED_BRANCH_PATTERN.test(b) && !b.startsWith('synced/'))
+  const parts = []
+  if (others.length > 0) {
+    const shown = others.slice(0, NAMES_SHOWN).map(displayName)
+    const more = others.length - shown.length
+    parts.push(`Send shares the branch you are on: ${displayName(base)}.`)
+    parts.push(others.length === 1
+      ? `Your other branch ${shown[0]} stays on this computer.`
+      : `Your other branches stay on this computer: ${more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ')}.`)
+  }
+  if (kind === 'bids' || kind === 'prism') parts.push(`Only data that passes the ${kind === 'bids' ? 'BIDS' : 'PRISM'} check is sent.`)
+  return parts.join(' ')
+}
+
+// The Save button names what it does: BIDS/PRISM data is checked first, and with a server connected it can be sent too.
+export function saveButtonLabels({ kind, hasRemote }) {
+  const checked = kind === 'bids' || kind === 'prism'
+  if (!hasRemote) return { main: checked ? 'Validate and save' : 'Save this step', secondary: null }
+  return checked
+    ? { main: 'Validate, save and send', secondary: 'Validate and save on this computer only' }
+    : { main: 'Save and send', secondary: 'Save on this computer only' }
 }

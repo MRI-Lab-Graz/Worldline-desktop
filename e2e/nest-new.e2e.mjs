@@ -22,9 +22,9 @@ const file = async (root, path) => {
   await mkdir(join(root, path, '..'), { recursive: true })
   await writeFile(join(root, path), 'a\n')
 }
-async function bids(path) {
+async function bids(path, marker = true) {
   run('datalad', ['create', '-c', 'text2git', path])
-  await writeFile(join(path, 'dataset_description.json'), '{"Name":"x","BIDSVersion":"1.8.0"}')
+  if (marker) await writeFile(join(path, 'dataset_description.json'), '{"Name":"x","BIDSVersion":"1.8.0"}')
   await file(path, 'sub-001/a.tsv')
   run('datalad', ['-C', path, 'save', '-m', 'flat'])
 }
@@ -40,7 +40,7 @@ test.before(async () => {
 
   sent = join(root, 's')
   server = join(root, 'server')
-  await bids(sent)
+  await bids(sent, false) // not BIDS: the send check needs a validator, which CI does not have, and this test is about the server
   run('git', ['clone', '-q', sent, server])
   run('git', ['-C', server, 'config', 'receive.denyCurrentBranch', 'updateInstead'])
   run('git', ['-C', sent, 'remote', 'add', 'origin', server])

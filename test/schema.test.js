@@ -149,3 +149,9 @@ test('nestSubdatasets refuses a name listed twice, also when only case, a traili
     assert.throws(() => assertCommandRequest('nestSubdatasets', { projectPath: '/p', relativePaths }), /nestSubdatasets.*twice/, JSON.stringify(relativePaths))
   }
 })
+
+test('a save may ask to be sent afterwards; the flag must be a boolean and the remote text that cannot be an option', () => {
+  assert.doesNotThrow(() => assertCommandRequest('save', { projectPath: '/p', message: 'm', sendAfter: true, remoteName: 'origin' }))
+  assert.throws(() => assertCommandRequest('save', { projectPath: '/p', message: 'm', sendAfter: 'yes' }), /sendAfter must be a boolean/)
+  assert.throws(() => assertCommandRequest('save', { projectPath: '/p', message: 'm', sendAfter: true, remoteName: '--upload-pack=x' }), /cannot start with -/)
+})

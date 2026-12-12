@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkProject, gateSave, inspectProject, interpretReport } from '../src/datalad/prism-gate.js'
+import { checkProject, gateSave, gateSend, inspectProject, interpretReport } from '../src/datalad/prism-gate.js'
 
 // Real reports of prism-validator 1.20.0 (`--format json`), captured with test/fixtures/prism-validator/.
 const fixture = (name) => readFile(new URL(`./fixtures/prism-validator/${name}.json`, import.meta.url), 'utf8')
@@ -91,7 +91,7 @@ test('interpretReport: bad JSON, preamble before JSON, or no verdict are unknown
 // Fake runner. gitExit: 0 = both marker files are saved, 128 = nothing is saved yet, anything else = git is broken.
 const BIDS = '{"BIDSVersion":"1.9.0"}'
 const PRISM = '{"TaskDefinitions":{}}'
-function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator } = {}) {
+function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator, noMarkers = false } = {}) {
   const calls = []
   const done = (exitCode, stdout = '', stderr = '') => ({ failed: exitCode !== 0, exitCode, stdout, stderr })
   return {
@@ -102,7 +102,7 @@ function fakeRunner({ gitExit = 0, ignored = false, toplevel, validator } = {}) 
       if (gitExit !== 0 && gitExit !== 128) return done(gitExit, '', 'no git')
       if (args.includes('--show-toplevel')) return done(0, `${toplevel ?? args[1]}\n`)
       if (args.includes('--verify')) return done(gitExit === 128 ? 1 : 0)
-      if (args.includes('ls-tree')) return done(0, '100644 blob aaa 9\tdataset_description.json\x00100644 blob bbb 9\tproject.json\x00')
+      if (args.includes('ls-tree')) return done(0, noMarkers ? '' : '100644 blob aaa 9\tdataset_description.json\x00100644 blob bbb 9\tproject.json\x00')
       if (args.includes('cat-file')) return done(0, args.at(-1) === 'aaa' ? BIDS : PRISM)
       if (args.includes('ls-files')) return done(0, ignored ? 'project.json\x00' : '')
       return done(0)
@@ -145,11 +145,12 @@ test('a git failure while checking the exemption blocks (fail closed)', async ()
   assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
 })
 
-test('missing validator blocks with an install hint and never runs it', async () => {
+test('missing validator still saves, with a "could not be checked" warning, and never runs it', async () => {
   const runner = fakeRunner({ validator: () => assert.fail('must not run') })
   const out = await gate(runner, await prismDir(), { checkValidator: async () => false })
-  assert.equal(out.result.userError.code, 'PRISM_VALIDATOR_MISSING')
-  assert.match(out.result.userError.message, /Setup/)
+  assert.equal(out.allow, true)
+  assert.equal(out.saveAll, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
 test('valid report allows the save and marks it gated; path with spaces is one argv element', async () => {
@@ -159,30 +160,36 @@ test('valid report allows the save and marks it gated; path with spaces is one a
   assert.deepEqual(runner.calls.at(-1), ['/env/bin/prism-validator', dir, '--bids', '--format', 'json'])
 })
 
-test('invalid report blocks even when the validator exits non-zero, listing the problems', async () => {
+test('invalid report still saves, with a "not ready to send" warning', async () => {
   const report = { valid: false, summary: { errors: 2 }, issues: [{ severity: 'ERROR', file_path: 'a', message: 'x' }, { severity: 'ERROR', file_path: 'b', message: 'y' }] }
   const runner = fakeRunner({ validator: () => ({ ...ok(report), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await prismDir())
-  assert.equal(out.allow, false)
-  const { userError } = out.result
-  assert.equal(userError.code, 'PRISM_INVALID')
-  assert.match(userError.message, /2 problems/)
-  assert.deepEqual(userError.items, ['a: x', 'b: y'])
+  assert.equal(out.allow, true)
+  assert.equal(out.saveAll, true)
+  assert.match(out.warning.message, /Not ready to send yet: 2 problems/)
+  assert.equal(out.result, undefined)
 })
 
-test('crash, timeout, garbage output and cancel all block as unchecked, with details', async () => {
+test('crash, timeout and garbage output all save with a "could not be checked" warning', async () => {
   for (const validator of [
     () => ({ failed: true, exitCode: 2, stdout: '', stderr: 'Traceback boom' }),
     () => ({ failed: true, exitCode: 124, stdout: '', stderr: 'timed out after 300000ms' }),
-    () => ({ failed: false, exitCode: 0, stdout: 'hello', stderr: '' }),
-    () => ({ failed: true, cancelled: true, exitCode: 130, stdout: '', stderr: '' })
+    () => ({ failed: false, exitCode: 0, stdout: 'hello', stderr: '' })
   ]) {
     const out = await gate(fakeRunner({ validator }), await prismDir())
-    assert.equal(out.allow, false)
-    assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+    assert.equal(out.allow, true)
+    assert.equal(out.saveAll, true)
+    assert.match(out.warning.message, /could not be checked/)
   }
-  const crash = await gate(fakeRunner({ validator: () => ({ failed: true, exitCode: 2, stdout: '', stderr: 'Traceback boom' }) }), await prismDir())
-  assert.match(crash.result.userError.technicalDetails, /Traceback boom/)
+})
+
+test('Stop during the check saves nothing', async () => {
+  const runner = fakeRunner({ validator: () => ({ failed: true, cancelled: true, exitCode: 130, stdout: '', stderr: '' }) })
+  const out = await gate(runner, await prismDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.commandName, 'save')
+  assert.equal(out.result.userError.title, 'Stopped')
+  assert.match(out.result.userError.message, /nothing was saved/)
 })
 
 test('gateSave passes signal, onOutput and the timeout to the validator run', async () => {
@@ -237,33 +244,31 @@ test('a project with both markers is a PRISM project: PRISM and BIDS are both ch
   assert.deepEqual(runner.calls.at(-1), ['/env/bin/prism-validator', dir, '--bids', '--format', 'json'])
 })
 
-test('an invalid BIDS project is blocked with a BIDS-specific message and its problems', async () => {
+test('an invalid BIDS project saves, with a BIDS-specific warning', async () => {
   const runner = fakeRunner({ gitExit: 128, validator: async () => ({ ...ok(JSON.parse(await fixture('bids-invalid'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await bidsDir())
-  assert.equal(out.allow, false)
-  assert.equal(out.result.userError.code, 'PRISM_INVALID')
-  assert.match(out.result.userError.title, /BIDS/)
-  assert.match(out.result.userError.message, /BIDS check/)
-  assert.equal(out.result.userError.items.length, 1)
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /Not ready to send yet: 1 problem in your BIDS data\. Fix them, save again, then send\./)
 })
 
 test('a PRISM project failure still says PRISM', async () => {
   const runner = fakeRunner({ validator: async () => ({ ...ok(JSON.parse(await fixture('prism-invalid'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await prismDir())
-  assert.match(out.result.userError.title, /PRISM/)
+  assert.match(out.warning.message, /Not ready to send yet: 4 problems in your PRISM data/)
 })
 
-test('a BIDS check that could not run (PRISM902) blocks as unchecked, not as invalid', async () => {
+test('a BIDS check that could not run (PRISM902) saves as unchecked, not as invalid', async () => {
   const runner = fakeRunner({ gitExit: 128, validator: async () => ({ ...ok(JSON.parse(await fixture('bids-unavailable'))), failed: true, exitCode: 1 }) })
   const out = await gate(runner, await bidsDir())
-  assert.equal(out.allow, false)
-  assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
-test('a missing validator blocks a BIDS project with the install hint too', async () => {
+test('a missing validator still saves a BIDS project, with a warning', async () => {
   const runner = fakeRunner({ validator: () => assert.fail('must not run') })
   const out = await gate(runner, await bidsDir(), { checkValidator: async () => false })
-  assert.equal(out.result.userError.code, 'PRISM_VALIDATOR_MISSING')
+  assert.equal(out.allow, true)
+  assert.match(out.warning.message, /could not be checked/)
 })
 
 // ---- what the UI is told about a project (display only; the gate itself decides in the main process) ----
@@ -429,4 +434,173 @@ test('checkProject with a cache: only valid and invalid answers are kept, and a 
   const unchecked = new Map()
   await check(checker('not json'), dir, { cache: unchecked })
   assert.equal(unchecked.size, 0)
+})
+
+// --- gateSend: Send refuses BIDS/PRISM data that is unsaved or not valid ---
+const send = (runner, projectPath, extra = {}) =>
+  gateSend({ runner, projectPath, validatorBin: '/env/bin/prism-validator', checkValidator: async () => true, ...extra })
+const sendRunner = ({ status = '', report = validReport, ...rest } = {}) => {
+  const runner = fakeRunner({ ...rest, validator: () => ok(report) })
+  const base = runner.run.bind(runner)
+  runner.run = async (command, args, options) =>
+    command === 'git' && args.includes('status') ? (runner.calls.push([command, ...args]), { failed: false, exitCode: 0, stdout: status, stderr: '' }) : base(command, args, options)
+  return runner
+}
+
+test('gateSend allows an ordinary project without running the validator', async () => {
+  const runner = sendRunner({ gitExit: 128 })
+  assert.deepEqual(await send(runner, await mkdtemp(join(tmpdir(), 'plain '))), { allow: true })
+  assert.ok(runner.calls.every(([command]) => command === 'git'))
+})
+
+test('gateSend allows valid data', async () => {
+  assert.deepEqual(await send(sendRunner(), await bidsDir()), { allow: true })
+})
+
+test('gateSend refuses invalid data and lists the problems', async () => {
+  const report = { valid: false, issues: [mk('BIDS_X', 1)], summary: { errors: 1 } }
+  const out = await send(sendRunner({ report }), await bidsDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.commandName, 'push')
+  assert.equal(out.result.userError.code, 'PRISM_INVALID')
+  assert.equal(out.result.userError.title, 'Not sent')
+  assert.match(out.result.userError.message, /doesn't pass the PRISM check yet \(1 problem\)\. Fix them, save, and send again\./)
+  assert.deepEqual(out.result.userError.items, ['/f1: m1'])
+})
+
+test('gateSend refuses when the folder has unsaved changes and does not run the validator', async () => {
+  const runner = sendRunner({ status: ' M a.txt\0' })
+  const out = await send(runner, await bidsDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_UNSAVED')
+  assert.equal(out.result.userError.title, 'Not sent')
+  assert.match(out.result.userError.message, /^Save your changes first\./)
+  assert.equal(validations(runner).length, 0)
+})
+
+test('gateSend refuses when the validator is missing', async () => {
+  const out = await send(sendRunner(), await bidsDir(), { checkValidator: async () => false })
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'PRISM_VALIDATOR_MISSING')
+  assert.match(out.result.userError.message, /one-time install/)
+})
+
+test('gateSend refuses when the report is unreadable or the run was cancelled', async () => {
+  for (const extra of [{ stdout: 'garbage' }, { cancelled: true }]) {
+    const runner = sendRunner()
+    const base = runner.run
+    runner.run = async (command, args, options) =>
+      command === 'git' ? base(command, args, options) : { failed: true, exitCode: 1, stdout: '', stderr: '', ...extra }
+    const out = await send(runner, await bidsDir())
+    assert.equal(out.allow, false)
+    assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+    assert.match(out.result.userError.message, /nothing was sent/)
+  }
+})
+
+test('gateSend validates afresh even when the cache says valid', async () => {
+  const dir = await bidsDir()
+  const state = { report: validReport }
+  const runner = fakeRunner({ validator: () => ok(state.report) })
+  const cache = new Map()
+  assert.equal((await check(runner, dir, { cache })).verdict, 'valid') // the cache now holds "valid" for this exact folder
+  state.report = { valid: false, issues: [mk('BIDS_X', 1)], summary: { errors: 1 } }
+  assert.equal((await check(runner, dir, { cache })).verdict, 'valid') // proves the kept answer would be trusted
+  const out = await send(runner, dir, { cache })
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'PRISM_INVALID')
+})
+
+test('gateSend looks at nested datasets whatever the ignore setting says', async () => {
+  const runner = sendRunner()
+  await send(runner, await bidsDir())
+  const status = runner.calls.find(([, , , ...rest]) => rest.includes('status'))
+  assert.ok(status.includes('--ignore-submodules=none'))
+})
+
+test('gateSend still gates when the marker file was deleted but is saved (the deletion is unsaved)', async () => {
+  const dir = await bidsDir()
+  await rm(join(dir, 'dataset_description.json'))
+  await rm(join(dir, 'project.json'), { force: true })
+  const runner = sendRunner({ status: ' D dataset_description.json\0' })
+  const out = await send(runner, dir)
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_UNSAVED')
+})
+
+test('gateSend refuses when the validator timed out', async () => {
+  const runner = sendRunner()
+  const base = runner.run
+  runner.run = async (command, args, options) =>
+    command === 'git' ? base(command, args, options) : { failed: true, exitCode: 124, stdout: '', stderr: '' }
+  const out = await send(runner, await bidsDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+})
+
+test('gateSend puts git\'s own words in the details when it cannot read the folder state', async () => {
+  const runner = sendRunner()
+  const base = runner.run
+  runner.run = async (command, args, options) =>
+    command === 'git' && args.includes('status') ? { failed: true, exitCode: 1, stdout: '', stderr: 'boom' } : base(command, args, options)
+  const out = await send(runner, await bidsDir())
+  assert.equal(out.result.userError.code, 'SEND_UNSAVED')
+  assert.match(out.result.userError.technicalDetails, /boom/)
+})
+
+test('gateSend allows when git says it is not a repository', async () => {
+  assert.deepEqual(await send(sendRunner({ gitExit: 128 }), await bidsDir()), { allow: true })
+})
+
+test('gateSend refuses when git cannot say what is saved', async () => {
+  const out = await send(sendRunner({ gitExit: 1 }), await bidsDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+})
+
+// --- marker removed: a project that had dataset_description.json / project.json is not "ordinary" once they are gone ---
+const withLog = (runner, log) => {
+  const base = runner.run.bind(runner)
+  runner.run = async (command, args, options) =>
+    command === 'git' && args.includes('log') ? (runner.calls.push([command, ...args]), log) : base(command, args, options)
+  return runner
+}
+const noMarkerDir = () => mkdtemp(join(tmpdir(), 'no marker '))
+
+test('gateSend refuses when a marker file existed in the history and is gone now', async () => {
+  const runner = withLog(sendRunner({ noMarkers: true }), { failed: false, exitCode: 0, stdout: 'abc123\n', stderr: '' })
+  const out = await send(runner, await noMarkerDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_MARKER_REMOVED')
+  assert.equal(out.result.userError.title, 'Not sent')
+  assert.match(out.result.userError.message, /dataset_description\.json \(or project\.json\).*removed.*Put the file back, save, and send again\./)
+  assert.equal(validations(runner).length, 0)
+  const logCall = runner.calls.find((c) => c.includes('log'))
+  assert.deepEqual(logCall.slice(-3), ['--', 'dataset_description.json', 'project.json'])
+})
+
+test('gateSend allows a project that never had a marker, without running the validator', async () => {
+  const runner = withLog(sendRunner({ noMarkers: true }), { failed: false, exitCode: 0, stdout: '', stderr: '' })
+  assert.deepEqual(await send(runner, await noMarkerDir()), { allow: true })
+  assert.equal(validations(runner).length, 0)
+})
+
+test('gateSend refuses when git cannot say whether a marker ever existed', async () => {
+  const runner = withLog(sendRunner({ noMarkers: true }), { failed: true, exitCode: 128, stdout: '', stderr: 'boom' })
+  const out = await send(runner, await noMarkerDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_MARKER_REMOVED')
+})
+
+test('gateSend names the command it gates (pushTags too)', async () => {
+  const out = await send(sendRunner({ status: ' M a\0' }), await bidsDir(), { commandName: 'pushTags' })
+  assert.equal(out.result.commandName, 'pushTags')
+  assert.equal((await send(sendRunner({ status: ' M a\0' }), await bidsDir())).result.commandName, 'push')
+})
+
+test('a missing validator at Save says what to do; an unreadable report does not send people to Setup', async () => {
+  const missing = await gate(fakeRunner({ validator: () => assert.fail('no') }), await prismDir(), { checkValidator: async () => false })
+  assert.match(missing.warning.message, /Open Setup and install the PRISM Validator\.$/)
+  const garbage = await gate(fakeRunner({ validator: () => ({ failed: false, exitCode: 0, stdout: 'nope', stderr: '' }) }), await prismDir())
+  assert.doesNotMatch(garbage.warning.message, /Setup/)
 })

@@ -1778,6 +1778,16 @@ export async function inAnalysis(runner, folder) {
   }
 }
 
+// Is this folder, or one around it, certainly an analysis? Cannot tell: no. Only for skipping the data check at Send,
+// where not knowing must never let data through unchecked (the adapter's own check still refuses 'unknown').
+export async function inAnalysisFolder(runner, folder) {
+  try {
+    return (await sendLevels(runner, folder)).levels.some(({ info }) => info.kind === 'analysis')
+  } catch {
+    return false
+  }
+}
+
 // Run & record cannot be checked before it commits. Call before the run; the returned function, after it, gives the
 // warning to show, or null.
 export async function watchRun(runner, projectPath) {

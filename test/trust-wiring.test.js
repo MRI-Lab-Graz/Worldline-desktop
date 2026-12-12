@@ -234,3 +234,9 @@ test('Check Data Integrity re-checks trust: it runs git inside nested folders', 
   const recheck = body.slice(body.indexOf('recheckTrust = async'), body.indexOf('} else {'))
   assert.match(recheck, /if \(payload\.commandName === 'verify'\) \{\s*await trustGate\(\)\.require\(payload\.request\.projectPath, \{ event \}\)/)
 })
+
+test('Save adds the gate warning to the result of a save that worked', () => {
+  const handler = block("handle('adapter:runCommand'")
+  assert.match(handler, /saveWarning = gate\.warning/)
+  assert.match(handler, /result\?\.ok && saveWarning[\s\S]*?result\.warnings = \[\.\.\.\(result\.warnings \?\? \[\]\), saveWarning\]/)
+})

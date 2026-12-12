@@ -147,11 +147,11 @@ export function interpretReport(stdout) {
   return { verdict: 'invalid', errorCount: total, errors: ordered.slice(0, MAX_LISTED_ERRORS).map(oneLine) }
 }
 
-const blocked = (code, title, message, extra = {}) => ({
+const blocked = (code, title, message, extra = {}, commandName = 'save') => ({
   allow: false,
   result: {
     ok: false,
-    commandName: 'save',
+    commandName,
     exitCode: 1,
     stdout: '',
     stderr: '',
@@ -161,12 +161,20 @@ const blocked = (code, title, message, extra = {}) => ({
   }
 })
 
+// Save never refuses because of the data check (Send does): it saves and says what the check found.
+const saved = (message) => ({ allow: true, saveAll: true, warning: { message } })
+const notChecked = (validatorMissing = false) =>
+  saved(`Saved. Your data could not be checked, so it cannot be sent yet.${validatorMissing ? ' Open Setup and install the PRISM Validator.' : ''}`)
+
+// "3 problems", "1 problem"; "problems" when the validator gave no count.
+const problems = (count) => (count > 0 ? `${count} problem${count === 1 ? '' : 's'}` : 'problems')
+
 const unchecked = (technicalDetails, label) =>
   blocked('PRISM_UNCHECKED', `${label} check could not run`, "Couldn't check your data, so nothing was saved. Try again.", { technicalDetails })
 
 // cache (the badge's, optional): when the check passes, keep() stores that answer for the badge once the save is made.
 // The gate itself never reads it.
-export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS, cache }) {
+export async function gateSave({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, onValidate, timeoutMs = DEFAULT_TIMEOUT_MS, cache, sendAfter = false }) {
   let root
   let prism
   let label = 'Data'
@@ -196,18 +204,16 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   }
 
   if (!(await checkValidator())) {
-    return blocked(
-      'PRISM_VALIDATOR_MISSING',
-      `${label} validator needed`,
-      `The ${label} check needs a one-time install. Open Setup and click Install under PRISM Validator.`
-    )
+    return notChecked(true)
   }
 
   onValidate?.()
   const args = validatorArgs(projectPath, prism)
   const checked = cache ? await snapshot({ runner, projectPath, validatorBin }).catch(() => null) : null
   const run = await runner.run(validatorBin, validatorArgs(root, prism), { signal, onOutput, timeoutMs })
-  if (run.cancelled) return unchecked('Cancelled.', label)
+  if (run.cancelled) {
+    return blocked('PRISM_CANCELLED', 'Stopped', 'Stopped, so nothing was saved.')
+  }
 
   // The validator exits non-zero for invalid data, so the report (not the exit code) decides.
   const report = interpretReport(run.stdout)
@@ -216,16 +222,59 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
     return { allow: true, saveAll: true, ...(keep ? { keep } : {}) }
   }
   if (report.verdict === 'invalid') {
-    const count = report.errorCount
-    const problems = count > 0 ? ` (${count} problem${count === 1 ? '' : 's'})` : ''
-    return blocked(
-      'PRISM_INVALID',
-      `${label} check failed`,
-      `Your data doesn't pass the ${label} check yet${problems}. Fix them and save again.`,
-      { items: report.errors }
-    )
+    const n = problems(report.errorCount)
+    return saved(sendAfter
+      ? `Saved, but not sent: ${n}. Fix them, save again, then send.`
+      : `Saved. Not ready to send yet: ${n} in your ${label} data. Fix them, save again, then send.`)
   }
-  return unchecked([report.reason, run.stderr].filter(Boolean).join('\n'), label)
+  return notChecked()
+}
+
+// After a Save that may be followed by a Send: whether to send, and whether the Save's own check may stand in for the
+// Send's. Only when keep() confirms that what was saved is exactly what the validator judged valid.
+export async function afterSave(gate) {
+  if (gate.warning) return { send: false }
+  return (await gate.keep?.()) === true ? { send: true, verdict: 'valid' } : { send: true }
+}
+
+// Send refuses BIDS/PRISM data that is unsaved or not valid. Always a fresh check: a kept answer is never trusted.
+// Anything that cannot be told (git, validator, report, Stop) refuses.
+// verdict: 'valid' is only ever given by the main process, right after a Save whose own check judged exactly the saved
+// state (see afterSave). It skips the validator run and nothing else: the unsaved-changes look above still happens.
+export async function gateSend({ runner, projectPath, validatorBin, checkValidator, signal, onOutput, timeoutMs = DEFAULT_TIMEOUT_MS, cache, verdict, commandName = 'push' }) {
+  const refuse = (code, title, message, extra) => blocked(code, title, message, extra, commandName)
+  let root
+  let label = 'BIDS'
+  try {
+    root = await repoRoot({ runner, projectPath })
+    if (!root) return { allow: true }
+    const study = await studyOf({ runner, projectPath: root })
+    if (!study.kind) {
+      // No marker now. If one was ever saved on this branch, deleting it must not be a way past the check; and if git
+      // cannot say, it counts as "was there".
+      const log = await runner.run('git', ['-C', root, 'log', '-1', '--format=%H', '--', BIDS_MARKER, PRISM_MARKER])
+      if (log.exitCode === 0 && log.stdout.trim() === '') return { allow: true }
+      return refuse('SEND_MARKER_REMOVED', 'Not sent', `This project used to have a ${BIDS_MARKER} (or ${PRISM_MARKER}) and it was removed, so it cannot be checked. Put the file back, save, and send again.`, { technicalDetails: log.exitCode === 0 ? '' : log.stderr || '' })
+    }
+    label = study.kind === 'prism' ? 'PRISM' : 'BIDS'
+    const status = await runner.run('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])
+    if (status.exitCode !== 0 || status.stdout !== '') {
+      return refuse('SEND_UNSAVED', 'Not sent', 'Save your changes first. Only saved changes are sent, and the check looks at what is saved.', { technicalDetails: status.stderr || '' })
+    }
+  } catch (error) {
+    return refuse('PRISM_UNCHECKED', 'Not sent', "Couldn't check your data, so nothing was sent. Try again.", { technicalDetails: String(error.message) })
+  }
+  if (verdict === 'valid') return { allow: true }
+  const result = await checkProject({ runner, projectPath: root, validatorBin, checkValidator, signal, onOutput, timeoutMs, cache, fresh: true })
+  if (result.verdict === 'valid') return { allow: true }
+  if (result.verdict === 'invalid') {
+    const n = problems(result.errorCount)
+    return refuse('PRISM_INVALID', 'Not sent', `Your data doesn't pass the ${label} check yet (${n}). Fix them, save, and send again.`, { items: result.errors })
+  }
+  if (result.reason === 'validator-missing') {
+    return refuse('PRISM_VALIDATOR_MISSING', `${label} validator needed`, `The ${label} check needs a one-time install. Open Setup and click Install under PRISM Validator.`)
+  }
+  return refuse('PRISM_UNCHECKED', 'Not sent', "Couldn't check your data, so nothing was sent. Try again.")
 }
 
 // For the UI badge and Save hints only: the gate above decides on its own and never trusts this.
@@ -279,6 +328,7 @@ async function keepForBadge({ runner, projectPath, validatorBin, args, cache, ch
   if (times.join() !== checked.times.join()) return
   const state = await fingerprint({ runner, projectPath, validatorBin, args })
   if (state) cache.set(projectPath, { now: state, result: { kind, verdict: 'valid' }, at: Date.now() })
+  return true // the folder is exactly what the validator judged
 }
 
 // The same validator run as the Save check, for the "valid / not valid" badge. Display only: Save runs its own check and

@@ -202,9 +202,9 @@ test('a deleted project leaves no colour or claim behind', () => {
 test('Save, Run & record and Send look again right before they act', () => {
   assert.match(functionBody('async function viewStillHolds'), /api\.analysisInfo\([\s\S]*Nothing was done[\s\S]*return false/)
   for (const [start, command] of [
-    ["elements.saveProjectButton.addEventListener('click'", "runWorkflowCommand('save'"],
+    ["async function saveProject(", "runWorkflowCommand('save'"],
     ["elements.runForm.addEventListener('submit'", "runWorkflowCommand('run'"],
-    ["elements.publishProjectButton.addEventListener('click'", 'api.prepareSubjectRemotes']
+    ["elements.publishProjectButton.addEventListener('click'", 'await prepareServerFolders(']
   ]) {
     const body = functionBody(start)
     const guard = body.indexOf('await viewStillHolds(projectPath')

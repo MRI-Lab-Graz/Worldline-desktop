@@ -44,7 +44,7 @@ changes in the newly created project and make a clean first save.
 
    ![The Save area: what changed, what did you do and why, Save this step](../_static/screenshots/04-save-checkpoint.png)
 
-7. Click **Save this step**. In a BIDS or PRISM project the **Is it valid?** box next to **What changed** shows the check result; a fresh "not valid" result holds the save back until you fix it. When nothing is left to save, the button turns gray and says why.
+7. Click **Save this step**. (The button's words follow your project: **Validate and save** in a BIDS or PRISM project, **Save and send** once a server is connected, **Validate, save and send** for both; a second button then saves on this computer only.) In a BIDS or PRISM project the **Is it valid?** box next to **What changed** shows the check result; your save always goes through; if the result is "not valid" you see "Not ready to send yet", and Send waits until you fix it and save again. When nothing is left to save, the button turns gray and says why.
 8. Re-check the list of changed files. The saved files are gone from it, and
    only `notes/todo.txt` is left. Open the **History** tab to see your new
    save at the top.
@@ -61,7 +61,7 @@ changes in the newly created project and make a clean first save.
 
 1. Open the **History** tab and click the save that changed the file.
 2. Next to the file, click **Undo this change** to get the file back as it was just before that save. (**Use this version** brings back the file as it was right after that save, which is what you want when you pick an older save.)
-3. Check the file, then click **Save this step** to keep it. Your other files stay untouched, and nothing is lost: the earlier versions stay in History.
+3. Check the file, then click **Save this step** to keep it. (The button may read **Validate and save**, **Save and send** or **Validate, save and send**, depending on your project and server.) Your other files stay untouched, and nothing is lost: the earlier versions stay in History.
 
 If the file is already the same, the app tells you nothing was restored and the button turns gray.
 

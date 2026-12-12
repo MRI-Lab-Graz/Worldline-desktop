@@ -5,8 +5,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DataLadAdapter } from '../datalad/adapter.js'
 import { getGitIdentity, setGitIdentity } from '../datalad/git-identity.js'
 import { createEnsureGuard, describeEnvFailure, ensureEnv, envBin, envStatus, resolveUv } from '../datalad/managed-env.js'
-import { checkProject, gateSave, inspectProject } from '../datalad/prism-gate.js'
+import { afterSave, checkProject, gateSave, gateSend, inspectProject } from '../datalad/prism-gate.js'
 import { ProcessRunner } from '../datalad/process-runner.js'
+import { inAnalysisFolder } from '../datalad/analysis.js'
 import { pushRefusal } from '../datalad/sourcedata-guard.js'
 import { emptiedFolderRefusal } from '../datalad/nest-guard.js'
 import { assertCommandRequest } from '../datalad/schema.js'
@@ -368,8 +369,13 @@ handle('adapter:checkRemote', async (event, projectPath, ask) => {
   return work
 })
 
-handle('adapter:runCommand', async (event, payload) => {
+handle('adapter:runCommand', (event, payload) => runCommand(event, payload))
+// `internal` is for this file only (a Save that sends hands its verdict to the Send); the page's call passes two arguments.
+async function runCommand(event, payload, internal = {}) {
   if (PUSHES.has(payload.commandName) || FETCHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
+  // The Send that follows such a save runs through this function again, with all its checks.
+  const sendAfter = payload.commandName === 'save' && payload.request?.sendAfter === true
+  if (sendAfter) assertCommandRequest('save', payload.request)
   const target = payload.request?.targetPath
   let createdEmpty = false
   let recheckTrust = async () => {}
@@ -465,16 +471,25 @@ handle('adapter:runCommand', async (event, payload) => {
     }
   }
 
+  // What the page may add to a save (send afterwards, and where to) is read above and never reaches the adapter.
   let request = payload.request
+  let sendRemote
+  if (payload.commandName === 'save') {
+    sendRemote = request.remoteName
+    request = { ...request }
+    delete request.sendAfter
+    delete request.remoteName
+  }
   let keepVerdict
+  let saveWarning
   if (createdEmpty) {
     request = { ...request, force: false } // empty a moment ago: nothing to adopt, and nothing filled in since may be
   }
+  // Display only: lets the Save button name the step it is on.
+  const step = (name) => {
+    if (!event.sender.isDestroyed()) event.sender.send('command:step', { runId: payload.runId, step: name })
+  }
   if (payload.commandName === 'save') {
-    // Display only: lets the Save button name the step it is on.
-    const step = (name) => {
-      if (!event.sender.isDestroyed()) event.sender.send('command:step', { runId: payload.runId, step: name })
-    }
     const gate = await runWithHandle(event, payload.runId, (runOptions) =>
       validatorUse.track(() =>
         gateSave({
@@ -483,6 +498,7 @@ handle('adapter:runCommand', async (event, payload) => {
           validatorBin: envBin(managedEnvDir(), 'prism-validator'),
           checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
           onValidate: () => step('checking'),
+          sendAfter,
           cache: checkCache(),
           ...runOptions
         })
@@ -492,6 +508,7 @@ handle('adapter:runCommand', async (event, payload) => {
       return gate.result
     }
     keepVerdict = gate.keep
+    saveWarning = gate.warning
     step('saving')
     // The validator checked the whole project, so commit the whole project, whatever the UI selected.
     if (gate.saveAll) {
@@ -500,6 +517,26 @@ handle('adapter:runCommand', async (event, payload) => {
   }
 
   if (PUSHES.has(payload.commandName)) {
+    // BIDS/PRISM data that is unsaved or not valid is not sent. Analysis folders hold results, not the study data.
+    if (!(await inAnalysisFolder(toolRunner, request.projectPath))) {
+      const gate = await runWithHandle(event, payload.runId, async (runOptions) => {
+        // The check runs git and the validator in the folder, so look at trust first, as the push itself does.
+        await recheckTrust()
+        return validatorUse.track(() =>
+          gateSend({
+            runner: toolRunner,
+            projectPath: request.projectPath,
+            validatorBin: envBin(managedEnvDir(), 'prism-validator'),
+            checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
+            cache: checkCache(),
+            verdict: internal.verdict,
+            commandName: payload.commandName,
+            ...runOptions
+          })
+        )
+      })
+      if (!gate.allow) return gate.result
+    }
     // Raw data in sourcedata/ goes to the internal lab server only: checked here, before anything is sent.
     const refusal = await pushRefusal({ runner: toolRunner, projectPath: request.projectPath, remoteName: request.remoteName })
     let refused = refusal && { code: 'SOURCEDATA_PUBLIC_TARGET', message: refusal }
@@ -526,14 +563,26 @@ handle('adapter:runCommand', async (event, payload) => {
     await recheckTrust()
     return adapter.runCommand(payload.commandName, request, runOptions)
   }, { progress: payload.commandName === 'get' || payload.commandName === 'push' })
-  if (result?.ok) {
-    await keepVerdict?.() // the badge need not run the check that just passed again
+  if (result?.ok && saveWarning) {
+    result.warnings = [...(result.warnings ?? []), saveWarning]
+  }
+  // The badge need not run the check that just passed again. A Save that sends afterwards also learns here whether
+  // that check judged exactly what was saved: then, and only then, the Send need not run the validator a second time.
+  const after = result?.ok ? await afterSave({ warning: saveWarning, keep: keepVerdict }) : null
+  if (sendAfter && after?.send) {
+    step('sending')
+    // The Send is the same one as the Send button's: every check and refusal of the block above applies to it.
+    try {
+      result.send = await runCommand(event, { commandName: 'push', request: { projectPath: request.projectPath, remoteName: sendRemote }, runId: payload.runId }, { verdict: after.verdict })
+    } catch (error) {
+      result.send = { ok: false, commandName: 'push', failed: true, userError: { code: 'SEND_FAILED', title: 'Not sent', message: error.message, technicalDetails: '' } } // the save is made and stays reported
+    }
   }
   if (result?.ok && createdEmpty) {
     trustGate().createdByApp(request.targetPath)
   }
   return result
-})
+}
 
 handle('prism:inspect', async (_event, projectPath) => {
   requireAuthorizedRoot(projectPath)

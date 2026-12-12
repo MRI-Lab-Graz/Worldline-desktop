@@ -33,7 +33,7 @@ export const COMMAND_SCHEMAS = Object.freeze({
   },
   save: {
     required: ['projectPath', 'message'],
-    optional: ['paths']
+    optional: ['paths', 'sendAfter', 'remoteName']
   },
   update: {
     required: ['projectPath'],
@@ -117,6 +117,7 @@ const LEADING_DASH_FIELDS = Object.freeze({
   pushTags: ['remoteName'],
   addRemote: ['remoteName', 'url'],
   push: ['remoteName'],
+  save: ['remoteName'],
   createProject: ['procedure'],
   createSubdataset: ['procedure'],
   nestSubdataset: ['procedure'],
@@ -211,8 +212,9 @@ export function assertCommandRequest(commandName, request, { platform = process.
     if (field === 'paths' || field === 'relativePaths' || field === 'tagNames' || field === 'inputs' || field === 'outputs' || value === undefined || value === null) {
       continue
     }
-    if (field === 'force' ? typeof value !== 'boolean' : typeof value !== 'string') {
-      throw new Error(`Invalid request for ${commandName}: ${field} must be ${field === 'force' ? 'a boolean' : 'a string'}`)
+    const flag = field === 'force' || field === 'sendAfter'
+    if (flag ? typeof value !== 'boolean' : typeof value !== 'string') {
+      throw new Error(`Invalid request for ${commandName}: ${field} must be ${flag ? 'a boolean' : 'a string'}`)
     }
   }
 

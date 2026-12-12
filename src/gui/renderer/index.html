@@ -458,7 +458,7 @@
                 <input type="radio" name="create-project-kind" id="create-kind-bids" value="bids" />
                 BIDS study
               </label>
-              <p class="hint-inline">Brain-imaging data in the BIDS layout. Each Save checks that it follows BIDS.</p>
+              <p class="hint-inline">Brain-imaging data in the BIDS layout. Each Save checks that it follows BIDS and tells you if it is not ready to send.</p>
               <label class="get-remote-mode-option">
                 <input type="radio" name="create-project-kind" id="create-kind-prism" value="prism" />
                 PRISM study
@@ -613,6 +613,7 @@
           >
             Save this step
           </button>
+          <button id="save-local-project" class="button button-ghost" type="button" hidden>Save on this computer only</button>
           <p id="save-guidance" class="hint-inline">Add a message, or Save will ask you for one.</p>
           <p id="message-nudge" class="hint-inline hint-inline-warning save-tip" hidden></p>
 
@@ -672,6 +673,7 @@
           <div id="sync-actions-strip" class="sync-compact">
             <h3 class="sr-only">Where your saves are shared</h3>
             <p id="sync-remote-line" class="sync-remote-line"></p>
+            <p id="sync-scope-note" class="hint"></p>
             <div class="sync-state-row">
               <p id="sync-status-line" class="sync-state sync-state-unknown" role="status"></p>
               <button id="sync-check-now" class="button button-ghost button-inline" type="button">Check now</button>

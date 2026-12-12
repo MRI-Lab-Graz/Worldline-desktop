@@ -44,7 +44,7 @@ changes in the newly created project and make a clean first save.
 
    ![The Save area: what changed, what did you do and why, Save this step](../_static/screenshots/04-save-checkpoint.png)
 
-7. Click **Save this step**. In a BIDS or PRISM project the **Is it valid?** box next to **What changed** shows the check result; a fresh "not valid" result holds the save back until you fix it. When nothing is left to save, the button turns gray and says why.
+7. Click **Save this step**. In a BIDS or PRISM project the **Is it valid?** box next to **What changed** shows the check result; your save always goes through; if the result is "not valid" you see "Not ready to send yet", and Send waits until you fix it and save again. When nothing is left to save, the button turns gray and says why.
 8. Re-check the list of changed files. The saved files are gone from it, and
    only `notes/todo.txt` is left. Open the **History** tab to see your new
    save at the top.

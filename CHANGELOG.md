@@ -2,6 +2,13 @@
 
 Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0, v0.9.0.
 
+## Next release (not yet tagged)
+
+- **Save always works.** In a BIDS or PRISM project, Save no longer refuses when the data has problems. It saves, checks the data, and tells you "Not ready to send yet" if the data does not pass or could not be checked. (Two cases still save nothing: the app cannot tell what the project is, and you pressed Stop during the check.)
+- **Send needs valid data.** In a BIDS or PRISM project, Send is refused unless everything is saved and a fresh check passes. If the check cannot run (validator missing, no readable report, stopped, too slow), Send is refused too. Only the branch you are on is sent.
+- **Buttons:** **Validate and save** in BIDS and PRISM projects. With a server connected, **Save and send** (checks once) and a second button that saves on this computer only. The Sync tab says which branch is sent and which stay on this computer.
+- Merges and updates are not checked when they are made, but are now caught when you Send.
+
 ## 0.9.0
 
 Easier first steps, and an easier way back to an earlier version.

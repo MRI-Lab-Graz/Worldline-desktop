@@ -237,9 +237,9 @@ export async function gateSend({ runner, projectPath, validatorBin, checkValidat
     const study = await studyOf({ runner, projectPath: root })
     if (!study.kind) return { allow: true }
     label = study.kind === 'prism' ? 'PRISM' : 'BIDS'
-    const status = await runner.run('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all'])
+    const status = await runner.run('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])
     if (status.exitCode !== 0 || status.stdout !== '') {
-      return refuse('SEND_UNSAVED', 'Not sent', 'Save your changes first. Only saved changes are sent, and the check looks at what is saved.')
+      return refuse('SEND_UNSAVED', 'Not sent', 'Save your changes first. Only saved changes are sent, and the check looks at what is saved.', { technicalDetails: status.stderr || '' })
     }
   } catch (error) {
     return refuse('PRISM_UNCHECKED', 'Not sent', "Couldn't check your data, so nothing was sent. Try again.", { technicalDetails: String(error.message) })

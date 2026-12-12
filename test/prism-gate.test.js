@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkProject, gateSave, gateSend, inspectProject, interpretReport } from '../src/datalad/prism-gate.js'
@@ -499,10 +499,53 @@ test('gateSend refuses when the report is unreadable or the run was cancelled', 
 })
 
 test('gateSend validates afresh even when the cache says valid', async () => {
+  const dir = await bidsDir()
+  const state = { report: validReport }
+  const runner = fakeRunner({ validator: () => ok(state.report) })
+  const cache = new Map()
+  assert.equal((await check(runner, dir, { cache })).verdict, 'valid') // the cache now holds "valid" for this exact folder
+  state.report = { valid: false, issues: [mk('BIDS_X', 1)], summary: { errors: 1 } }
+  assert.equal((await check(runner, dir, { cache })).verdict, 'valid') // proves the kept answer would be trusted
+  const out = await send(runner, dir, { cache })
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'PRISM_INVALID')
+})
+
+test('gateSend looks at nested datasets whatever the ignore setting says', async () => {
   const runner = sendRunner()
-  const cache = { get: () => ({ now: 'x', result: { kind: 'bids', verdict: 'valid' }, at: Date.now() }), set() {} }
-  await send(runner, await bidsDir(), { cache })
-  assert.equal(validations(runner).length, 1)
+  await send(runner, await bidsDir())
+  const status = runner.calls.find(([, , , ...rest]) => rest.includes('status'))
+  assert.ok(status.includes('--ignore-submodules=none'))
+})
+
+test('gateSend still gates when the marker file was deleted but is saved (the deletion is unsaved)', async () => {
+  const dir = await bidsDir()
+  await rm(join(dir, 'dataset_description.json'))
+  await rm(join(dir, 'project.json'), { force: true })
+  const runner = sendRunner({ status: ' D dataset_description.json\0' })
+  const out = await send(runner, dir)
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'SEND_UNSAVED')
+})
+
+test('gateSend refuses when the validator timed out', async () => {
+  const runner = sendRunner()
+  const base = runner.run
+  runner.run = async (command, args, options) =>
+    command === 'git' ? base(command, args, options) : { failed: true, exitCode: 124, stdout: '', stderr: '' }
+  const out = await send(runner, await bidsDir())
+  assert.equal(out.allow, false)
+  assert.equal(out.result.userError.code, 'PRISM_UNCHECKED')
+})
+
+test('gateSend puts git\'s own words in the details when it cannot read the folder state', async () => {
+  const runner = sendRunner()
+  const base = runner.run
+  runner.run = async (command, args, options) =>
+    command === 'git' && args.includes('status') ? { failed: true, exitCode: 1, stdout: '', stderr: 'boom' } : base(command, args, options)
+  const out = await send(runner, await bidsDir())
+  assert.equal(out.result.userError.code, 'SEND_UNSAVED')
+  assert.match(out.result.userError.technicalDetails, /boom/)
 })
 
 test('gateSend allows when git says it is not a repository', async () => {

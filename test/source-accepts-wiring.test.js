@@ -62,10 +62,10 @@ test('the status line and rows are built from the health with the session answer
 })
 
 test('Publish learns "does not accept changes" only from a refused push, then says so plainly', () => {
-  const body = handlerOf('elements.publishProjectButton.addEventListener')
-  const push = body.indexOf("runWorkflowCommand('push'")
-  const learn = body.search(/isSourceRefusal\('push', result\)[\s\S]{0,200}api\.setSourceAccepts\(projectPath, 'no'\)/)
-  assert.ok(push !== -1 && learn > push)
+  const publish = handlerOf('elements.publishProjectButton.addEventListener')
+  const body = app.slice(app.indexOf('async function finishSend'), app.indexOf('// Quick choice'))
+  assert.ok(publish.indexOf("runWorkflowCommand('push'") !== -1 && publish.indexOf('await finishSend(') > publish.indexOf("runWorkflowCommand('push'"))
+  assert.match(body, /isSourceRefusal\('push', result\)[\s\S]{0,200}api\.setSourceAccepts\(projectPath, 'no'\)/)
   assert.match(body, /setLastActionState\(REFUSED_PUBLISH_MESSAGE, 'warning'\)/)
   assert.match(body, /refreshProjectHealth\(projectPath, \{ fresh: true \}\)/)
 })

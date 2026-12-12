@@ -370,12 +370,12 @@ handle('adapter:checkRemote', async (event, projectPath, ask) => {
 })
 
 handle('adapter:runCommand', (event, payload) => runCommand(event, payload))
-// `internal` comes from this file only (a Save that sends afterwards hands its verdict to the Send): the page's call
-// below passes two arguments, so nothing the page sends can reach it.
+// `internal` is for this file only (a Save that sends hands its verdict to the Send); the page's call passes two arguments.
 async function runCommand(event, payload, internal = {}) {
+  if (PUSHES.has(payload.commandName) || FETCHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
+  // The Send that follows such a save runs through this function again, with all its checks.
   const sendAfter = payload.commandName === 'save' && payload.request?.sendAfter === true
   if (sendAfter) assertCommandRequest('save', payload.request)
-  if (PUSHES.has(payload.commandName) || sendAfter || FETCHES.has(payload.commandName) || payload.commandName === 'update') await stopServerCheck()
   const target = payload.request?.targetPath
   let createdEmpty = false
   let recheckTrust = async () => {}

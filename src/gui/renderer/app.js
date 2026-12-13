@@ -22,7 +22,7 @@ import { deleteRefusedNote, describeDeletionRisk, describeFolderSize, projectNam
 import { previewPaths } from './reckless-preview.js'
 import { escapeHtml } from './escape-html.js'
 import { appendLog } from './command-log.js'
-import { describeUpdates, updateNowMessage } from './update-notice.js'
+import { describeUpdates } from './update-notice.js'
 import { setupBadge, setupGroups, startNotice } from './setup-badge.js'
 import { changeSignature, checkingElapsedText, badgeVisibility, describeFolders, describeSaveValidity, describeTypeBadge, describeValidity, moreProblemsLine, projectKind, notSentText, describeSyncScope, saveButtonLabels } from './project-card.js'
 import { rowDataActions } from './row-data-actions.js'
@@ -364,8 +364,6 @@ const elements = {
   environmentOutput: document.getElementById('environment-output'),
   prismEnvStatus: document.getElementById('prism-env-status'),
   prismUpdateStatus: document.getElementById('prism-update-status'),
-  prismNewer: document.getElementById('prism-newer'),
-  prismUpdateNow: document.getElementById('prism-update-now'),
   updateNotice: document.getElementById('update-notice'),
   prismEnvInstall: document.getElementById('prism-env-install'),
   startNotice: document.getElementById('start-notice'),
@@ -1090,7 +1088,7 @@ api.getCapabilities().then((capabilities) => {
 async function refreshUpdateNotice() {
   try {
     const updateStatus = await api.getUpdateStatus()
-    const { lines, refreshEnv, validatorNewer, waiting } = describeUpdates(updateStatus)
+    const { lines, refreshEnv } = describeUpdates(updateStatus)
     if (refreshEnv) refreshPrismEnvStatus().catch(() => {})
     elements.updateNotice.replaceChildren(
       ...lines.map((line) => {
@@ -1119,42 +1117,12 @@ async function refreshUpdateNotice() {
     const validatorLine = lines.find((line) => !line.skip && line.text.startsWith('prism-validator'))
     elements.prismUpdateStatus.hidden = !validatorLine
     elements.prismUpdateStatus.textContent = validatorLine?.text ?? ''
-    elements.prismNewer.hidden = elements.prismUpdateNow.hidden = !validatorNewer
-    if (validatorNewer) {
-      elements.prismNewer.textContent =
-        `Currently installed: ${updateStatus.validator.from}. Newer version available: ${validatorNewer}. ` +
-        'The app installs it by itself 3 days after it came out. "Update now" does it right away.'
-    }
-    if (waiting) {
-      elements.prismNewer.hidden = false
-      elements.prismNewer.textContent = waiting
-    }
   } catch {
     elements.updateNotice.hidden = true
   }
 }
 refreshUpdateNotice()
 api.onUpdatesChanged(refreshUpdateNotice)
-
-// The main process asks "are you sure?" itself; this only shows the outcome in plain words.
-elements.prismUpdateNow.addEventListener('click', async () => {
-  setButtonBusy(elements.prismUpdateNow, true)
-  let message = ''
-  try {
-    const result = await api.updateValidatorNow()
-    if (result.status === 'updated') await refreshPrismEnvStatus()
-    message = updateNowMessage(result)
-  } catch {
-    message = 'The update did not work, so the current version stays.'
-  } finally {
-    setButtonBusy(elements.prismUpdateNow, false)
-  }
-  await refreshUpdateNotice()
-  if (message) {
-    elements.prismNewer.hidden = false
-    elements.prismNewer.textContent = message
-  }
-})
 
 elements.closeSettingsButton.addEventListener('click', () => {
   elements.settingsCard.hidden = true

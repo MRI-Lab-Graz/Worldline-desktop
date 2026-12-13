@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BUILD_TIMEOUT_MS,
-  PRISM_COOLDOWN_DAYS,
+  DEPENDENCY_COOLDOWN_DAYS,
   compareVersions,
   parseVersion,
   compatCheck,
@@ -35,8 +35,8 @@ const fixture = {
   }
 }
 
-test('cooldown default is 3 days', () => {
-  assert.equal(PRISM_COOLDOWN_DAYS, 3)
+test('dependencies wait 3 days', () => {
+  assert.equal(DEPENDENCY_COOLDOWN_DAYS, 3)
 })
 
 test('parseVersion finds the first dotted number', () => {
@@ -51,30 +51,29 @@ test('compareVersions compares numerically, missing parts are 0', () => {
   assert.ok(compareVersions('2.0', '1.20.0') > 0)
 })
 
-test('pickRelease skips pre-releases, too-new, yanked and empty releases', () => {
-  const r = pickRelease(fixture, { now: NOW, cooldownDays: 3 })
-  assert.equal(r.version, '1.21.0')
-  assert.equal(r.cutoff, '2026-11-01T12:00:00.000Z')
+test('pickRelease takes the newest stable release, however new, skipping pre-releases, yanked and empty ones', () => {
+  assert.deepEqual(pickRelease(fixture), { version: '1.21.1', includedBy: '2026-11-03T10:00:01.000Z' })
 })
 
 test('pickRelease returns null for malformed input', () => {
   for (const bad of [{}, null, 'x', { releases: {} }, { releases: { '1.0': 'oops' } }]) {
-    assert.equal(pickRelease(bad, { now: NOW, cooldownDays: 3 }), null)
+    assert.equal(pickRelease(bad), null)
   }
 })
 
-const pick = (releases) => pickRelease({ releases }, { now: NOW, cooldownDays: 3 })
+const pick = (releases) => pickRelease({ releases })
 
 test('pickRelease never throws on a huge file list', () => {
   const files = Array.from({ length: 200_000 }, () => file('2026-10-01T10:00:00Z'))
   assert.equal(pick({ '1.0.0': files })?.version, '1.0.0')
 })
 
-test('cooldown ignores yanked files', () => {
-  const old = '2026-10-01T10:00:00Z'
-  const young = '2026-11-03T12:00:00Z'
-  assert.equal(pick({ '1.0.0': [file(old, true), file(young)] }), null)
-  assert.equal(pick({ '1.0.0': [file(old, true), file(old), file(young, true)] })?.version, '1.0.0')
+// uv's cutoff must lie after the LAST usable file (a wheel may follow the sdist), and a withdrawn file must not set it.
+test('the time handed to uv is just after the last file that was not withdrawn', () => {
+  const files = [file('2026-10-01T10:00:00Z'), file('2026-10-01T10:05:00Z'), file('2026-10-02T10:00:00Z', true)]
+  assert.equal(pick({ '1.0.0': files }).includedBy, '2026-10-01T10:05:01.000Z')
+  assert.equal(pick({ '1.0.0': [file('2026-10-01T10:00:00Z', true)] }), null)
+  assert.equal(pick({ '1.0.0': [file('2026-10-01T10:00:00Z'), file('not a date')] }), null)
 })
 
 test('pickRelease rejects non-object releases', () => {
@@ -89,15 +88,9 @@ test('huge version parts are skipped, parseVersion caps its scan', () => {
   assert.equal(parseVersion(' '.repeat(500) + '1.2.3'), null)
 })
 
-test('cooldown boundary is inclusive to the millisecond', () => {
-  const exact = new Date(NOW.getTime() - 3 * 86400000)
-  assert.equal(pick({ '1.0.0': [file(exact.toISOString())] })?.version, '1.0.0')
-  assert.equal(pick({ '1.0.0': [file(new Date(exact.getTime() + 1).toISOString())] }), null)
-})
-
 test('a __proto__ key in releases is ignored', () => {
   const json = JSON.parse('{"releases":{"__proto__":[{"upload_time_iso_8601":"2026-10-01T10:00:00Z"}]}}')
-  assert.equal(pickRelease(json, { now: NOW, cooldownDays: 3 }), null)
+  assert.equal(pickRelease(json), null)
 })
 
 test('1.20 and 1.20.0 give the same pick in any order', () => {
@@ -142,7 +135,7 @@ function updateRunner({ compile, install, compat = '{"valid":false,"issues":[]}'
 
 const PYPI = { releases: { '1.20.0': [file('2026-10-07T10:00:00Z')], '1.21.0': [file('2026-10-20T10:00:00Z')] } }
 const OFFLINE_REASON = 'Could not reach the internet. It will try again next start.'
-const CUTOFF = new Date(NOW.getTime() - PRISM_COOLDOWN_DAYS * 86400000).toISOString()
+const CUTOFF = new Date(NOW.getTime() - DEPENDENCY_COOLDOWN_DAYS * 86400000).toISOString()
 
 async function setup({ installed = '1.20.0', runner = updateRunner(), ...overrides } = {}) {
   const base = await mkdtemp(join(tmpdir(), 'upd '))
@@ -210,27 +203,19 @@ test('(d) compile is hash-locked, uses the cutoff, and its temp files are remove
   assert.ok(install.includes('--require-hashes') && install.includes('--no-deps'))
 })
 
+// The maintainer of this app also releases the validator, so it does not wait. Its dependencies are other people's.
+test('a validator released a minute ago is installed at once; its dependencies still wait 3 days', async () => {
+  const fresh = new Date(NOW.getTime() - 60000).toISOString()
+  const { deps, runner } = await setup({ fetchJson: async () => ({ releases: { '1.21.0': [file(fresh)] } }) })
+  assert.deepEqual(await updateValidator(deps), { status: 'updated', from: '1.20.0', to: '1.21.0' })
+  const call = compileCall(runner)
+  assert.equal(call[call.indexOf('--exclude-newer') + 1], CUTOFF)
+  assert.equal(call[call.indexOf('--exclude-newer-package') + 1], `prism-validator=${new Date(Date.parse(fresh) + 1000).toISOString()}`)
+})
+
 test('(e) busy: deferred, original env unchanged', async () => {
   const { deps, envDir } = await setup({ isBusy: () => true })
   assert.equal((await updateValidator(deps)).status, 'deferred')
-  assert.equal(await versionIn(envDir), 'prism-validator 1.20.0')
-  assert.equal(await exists(`${envDir}.next`), false)
-})
-
-test('(e2) Update now while a data check runs: waits for it, says so once, then swaps', async () => {
-  let polls = 0
-  let waits = 0
-  const { deps, envDir } = await setup({ isBusy: () => ++polls < 4 })
-  const result = await updateValidator({ ...deps, confirmedVersion: '1.21.0', onWaiting: () => waits++, pollMs: 1 })
-  assert.equal(result.status, 'updated')
-  assert.equal(await versionIn(envDir), 'prism-validator 1.21.0')
-  assert.equal(waits, 1)
-})
-
-test('(e3) Update now: a check that never ends is given up on, and named as the reason', async () => {
-  const { deps, envDir } = await setup({ isBusy: () => true })
-  const result = await updateValidator({ ...deps, confirmedVersion: '1.21.0', waitMs: 5, pollMs: 1 })
-  assert.deepEqual(result, { status: 'deferred', from: '1.20.0', to: '1.21.0', busy: 'check' })
   assert.equal(await versionIn(envDir), 'prism-validator 1.20.0')
   assert.equal(await exists(`${envDir}.next`), false)
 })
@@ -479,51 +464,4 @@ test('(q) repairEnvDir also removes a leftover .next (a build a crash interrupte
   await mkdir(join(`${envDir}.next`, 'bin'), { recursive: true })
   await repairEnvDir({ envDir })
   assert.equal(await exists(`${envDir}.next`), false)
-})
-
-// --- "Update now" from the Setup card: reports a newer-but-too-young release, and installs it on request ---
-const YOUNG = { releases: { ...PYPI.releases, '1.22.0': [file('2026-11-03T10:00:00Z')] } } // 1.5 days old at NOW
-
-test('(r1) a newer release still inside the cooldown is reported, not installed', async () => {
-  const { deps, runner } = await setup({ installed: '1.21.0', fetchJson: async () => YOUNG })
-  assert.deepEqual(await updateValidator(deps), { status: 'current', from: '1.21.0', newer: '1.22.0' })
-  assert.equal(compileCall(runner), undefined)
-})
-
-test('(r2) confirmed version: installs exactly that release, cutoff = just after its own last upload (uv excludes the cutoff itself), not now', async () => {
-  const runner = updateRunner({ newVersion: '1.22.0' })
-  const { deps, envDir } = await setup({ installed: '1.21.0', runner, fetchJson: async () => YOUNG })
-  assert.deepEqual(await updateValidator({ ...deps, confirmedVersion: '1.22.0' }), { status: 'updated', from: '1.21.0', to: '1.22.0' })
-  assert.equal(await versionIn(envDir), 'prism-validator 1.22.0')
-  assert.equal(compileCall(runner)[compileCall(runner).indexOf('--exclude-newer') + 1], '2026-11-03T10:00:01.000Z')
-})
-
-test('(r3) confirmed version: a version that failed before is tried again', async () => {
-  const runner = updateRunner({ newVersion: '1.22.0' })
-  const { deps, stateFile } = await setup({ installed: '1.21.0', runner, fetchJson: async () => YOUNG })
-  await mkdir(dirname(stateFile), { recursive: true })
-  await writeFile(stateFile, JSON.stringify({ failedVersion: '1.22.0' }))
-  assert.equal((await updateValidator({ ...deps, confirmedVersion: '1.22.0' })).status, 'updated')
-})
-
-test('(r4) a release newer than the confirmed one appeared meanwhile: nothing is built, the new number is reported to confirm again', async () => {
-  const later = { releases: { ...YOUNG.releases, '1.23.0': [file('2026-11-04T11:00:00Z')] } }
-  const runner = updateRunner({ newVersion: '1.23.0' })
-  const { deps, envDir } = await setup({ installed: '1.21.0', runner, fetchJson: async () => later })
-  assert.deepEqual(await updateValidator({ ...deps, confirmedVersion: '1.22.0' }), { status: 'current', from: '1.21.0', newer: '1.23.0' })
-  assert.equal(compileCall(runner), undefined)
-  assert.equal(await versionIn(envDir), 'prism-validator 1.21.0')
-})
-
-test('(r5) the confirmed version is gone from PyPI (yanked): nothing is built', async () => {
-  const yanked = { releases: { ...PYPI.releases, '1.22.0': [file('2026-11-03T10:00:00Z', true)] } }
-  const runner = updateRunner()
-  const { deps } = await setup({ installed: '1.21.0', runner, fetchJson: async () => yanked })
-  assert.equal((await updateValidator({ ...deps, confirmedVersion: '1.22.0' })).status, 'current')
-  assert.equal(compileCall(runner), undefined)
-})
-
-test('(r7) the cutoff for a confirmed version lies after the LAST non-yanked file (a wheel may follow the sdist)', () => {
-  const r = pickRelease({ releases: { '1.0.0': [file('2026-10-01T10:00:00Z'), file('2026-10-01T10:05:00Z'), file('2026-10-02T10:00:00Z', true)] } }, { now: NOW, cooldownDays: 3 })
-  assert.equal(r.includedBy, '2026-10-01T10:05:01.000Z')
 })

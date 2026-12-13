@@ -23,6 +23,7 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **BIDS problems are easier to read**, and a file or folder that is not part of BIDS can be left out of the check with one button (`.bidsignore`). It is still saved and sent. Thumbs.db and Office lock files no longer stop a send, and lock files are no longer saved.
 - **New PRISM study:** the app asks for authors and keywords, which PRISM needs before data can be sent.
 - **PRISM validator updated** to 1.27.1. A study without session folders that holds only behavioural or structural data is no longer rejected with "No subjects found".
+- **Validator updates no longer wait 3 days.** A new `prism-validator` release is installed at the next start; the packages it depends on still wait. The **Update now** button is gone, as there is nothing left to skip.
 
 ## 0.9.0
 

@@ -54,22 +54,6 @@ export function createUpdateChecks({ disabled, guard, update, notices }) {
     dropNotice(tool, version) {
       status.notices = status.notices.filter((n) => !(n.tool === tool && n.latest === version))
     },
-    // The user's "Update now" click, for the exact version they confirmed (no cooldown). Same lock as Install; never throws.
-    async updateNow(onChange, confirmedVersion) {
-      if (disabled) return { status: 'disabled' }
-      if (typeof confirmedVersion !== 'string' || !/^\d+(\.\d+)*$/.test(confirmedVersion)) return { status: 'current' }
-      const changed = () => { try { onChange() } catch {} }
-      const onWaiting = () => {
-        status.waiting = true
-        changed()
-      }
-      const result = await guard.run(() => update({ confirmedVersion, onWaiting })).catch(() => ({ status: 'deferred' }))
-      status.waiting = false
-      // Anything else keeps the "newer version" line and the button; a newer release found meanwhile replaces the number.
-      if (result.status === 'updated' || (result.status === 'current' && result.newer)) status.validator = result
-      changed()
-      return result
-    },
     async start(onChange) {
       if (disabled || started) return
       started = true

@@ -91,7 +91,7 @@ test('an ordinary project from start to end: save what you pick, branch, send, c
   assert.equal(await kind(project), null)
 
   const backup = join(root, 'backup copy')
-  sh(root, 'git', 'init', '-q', '--bare', '-b', base, backup)
+  await adapter.prepareFolderRemote(backup)
   await ok('addRemote', { projectPath: project, remoteName: 'backup', url: backup })
   await ok('push', { projectPath: project, remoteName: 'backup' })
   // The copy holds the saves and the large file.

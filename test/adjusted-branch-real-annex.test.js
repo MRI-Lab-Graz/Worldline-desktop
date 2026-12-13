@@ -82,3 +82,23 @@ test('Send and Get updates work from a freshly downloaded adjusted branch', { sk
   const updated = await adapter.runCommand('update', { projectPath: project })
   assert.equal(updated.ok, true, updated.stdout + updated.stderr)
 })
+
+// git-annex settles a conflict on an adjusted branch (every Windows folder) by itself: the file is replaced by two
+// "variant" files. Saying only "completed" would leave the person searching for their file.
+test('Get updates names both versions when two people changed the same file', { skip }, async () => {
+  const { server, project } = downloadedProject()
+  const adapter = new DataLadAdapter()
+  writeFileSync(join(server, 'notes.txt'), 'theirs\n')
+  sh(server, 'datalad', 'save', '-m', 'theirs')
+  writeFileSync(join(project, 'notes.txt'), 'mine\n')
+  sh(project, 'datalad', 'save', '-m', 'mine')
+
+  const got = await adapter.runCommand('update', { projectPath: project })
+  assert.equal(got.ok, true, got.stderr)
+  const kept = got.warnings.find((warning) => warning.code === 'BOTH_VERSIONS_KEPT')
+  assert.match(kept.message, /^Two people changed the same file, so both versions were kept: notes\.variant-\w+\.txt, notes\.variant-\w+\.txt\. /)
+
+  // Nothing new the next time: the old variants are not reported again.
+  const again = await adapter.runCommand('update', { projectPath: project })
+  assert.equal(again.warnings.some((warning) => warning.code === 'BOTH_VERSIONS_KEPT'), false)
+})

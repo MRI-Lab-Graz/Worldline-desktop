@@ -18,8 +18,11 @@ test.before(async () => {
   const top = join(root, 'top')
   run('datalad', ['create', top])
   run('datalad', ['create', '-d', top, join(top, 'derivatives')])
-  run('git', ['init', '-q', '--bare', join(root, 'server.git')])
-  run('git', ['-C', top, 'remote', 'add', 'origin', join(root, 'server.git')])
+  // An ordinary repository, not a backup folder: the app makes no place in it for the nested folder. (A bare one can
+  // turn into a backup folder by itself where git-annex keeps adjusted branches.)
+  run('git', ['init', '-q', join(root, 'server')])
+  run('git', ['-C', join(root, 'server'), 'checkout', '-q', '-b', 'parked'])
+  run('git', ['-C', top, 'remote', 'add', 'origin', join(root, 'server')])
   run('datalad', ['-C', top, 'push', '--to', 'origin'])
   await new DataLadAdapter().trackRemote(top, 'origin') // as the app does, also on Windows' adjusted branches
   await writeFile(join(top, 'a.txt'), 'a')

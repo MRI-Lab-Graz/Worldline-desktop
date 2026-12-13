@@ -975,6 +975,14 @@ export class DataLadAdapter {
       stderr: redactUrlCredentials(raw.stderr)
     }
     const warnings = this.#extractCommandWarnings(commandName, result)
+    if (raw.bothKept) {
+      const names = `${raw.bothKept.slice(0, 4).join(', ')}${raw.bothKept.length > 4 ? ', …' : ''}`
+      warnings.push({
+        code: 'BOTH_VERSIONS_KEPT',
+        severity: 'warning',
+        message: `Two people changed the same file, so both versions were kept: ${names}. Keep the one you want, delete the other, then Save. If one is not downloaded yet, download it on the Files tab first.`
+      })
+    }
     const runWarning = await checkRun?.()
     if (runWarning) {
       warnings.push({ message: runWarning })
@@ -1205,6 +1213,7 @@ export class DataLadAdapter {
       return { ...fetched, exitCode: 1, failed: true, stderr: `${fetched.stderr}\n${problem}`.trim() }
     }
     let result = fetched
+    const before = adjusted ? (await look('rev-parse', 'HEAD')).stdout?.trim() : null
     for (const { ref, name } of incoming) {
       const label = name.replace(/^refs\/remotes\//, "remote-tracking branch '").replace(/^refs\/heads\//, "branch '")
       const merged = adjusted
@@ -1215,6 +1224,12 @@ export class DataLadAdapter {
         result.stderr += merged.stdout // git reports conflicts on stdout
         break
       }
+    }
+    // On an adjusted branch git-annex settles a conflict itself, replacing the file by two "variant" files.
+    if (before && !result.failed) {
+      const added = await look('diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', before, 'HEAD')
+      const variants = (added.stdout ?? '').split('\0').filter((path) => /\.variant-[0-9a-f]{4}(?=\.[^/]*$|$)/.test(path))
+      if (variants.length > 0) result = { ...result, bothKept: variants }
     }
     return result
   }
@@ -1302,7 +1317,8 @@ export class DataLadAdapter {
     if (await inAnalysis(this.runner, projectPath)) return { ...result, skipped: 'analysis' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
     const backup = origin && localPath(origin, projectPath)
-    if (backup) return this.#prepareBackupSubjects(projectPath, remoteName, backup, result, { trustFolder, madeFolder })
+    // resolve: on Windows git gives the path with forward slashes; show and record it the usual way.
+    if (backup) return this.#prepareBackupSubjects(projectPath, remoteName, resolve(backup), result, { trustFolder, madeFolder })
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }
     if (!underFavorite(parsed, favorites)) return { ...result, skipped: 'not-a-favorite' }

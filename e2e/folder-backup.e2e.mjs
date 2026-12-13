@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DataLadAdapter } from '../src/datalad/adapter.js'
 import { launchApp } from './electron-driver.mjs'
 
 let app
@@ -52,7 +53,7 @@ test('with the drive gone, Send says what to check', async () => {
   assert.match(await app.page.textContent('#last-action-state'), /^The other end was not found: .*usb stick[^.]*\. Is the drive plugged in/)
 })
 
-test('a conflict from Get updates says to decide on the Save tab', async () => {
+test('a conflict from Get updates says what to do', async () => {
   await rename(`${backup} unplugged`, backup)
   const colleague = `${projectPath} colleague`
   datalad('install', '-s', projectPath, colleague)
@@ -60,10 +61,12 @@ test('a conflict from Get updates says to decide on the Save tab', async () => {
   await writeFile(join(colleague, 'notes.txt'), 'theirs\n')
   datalad('-C', projectPath, 'save', '-m', 'mine')
   datalad('-C', colleague, 'save', '-m', 'theirs')
-  // The colleague's save reaches the drive first.
-  const branch = git('-C', colleague, 'branch', '--show-current')
-  git('-C', colleague, 'push', backup, `${branch}:${branch}`)
+  // The colleague's save reaches the drive first, sent as the app sends it (on Windows their branch is an adjusted one).
+  git('-C', colleague, 'remote', 'add', 'usb', backup)
+  const sent = await new DataLadAdapter().runCommand('push', { projectPath: colleague, remoteName: 'usb' })
+  assert.equal(sent.ok, true, sent.stderr || sent.stdout)
   await app.page.evaluate(() => document.getElementById('update-project').click())
-  await app.page.waitForFunction(() => /changed the same file|failed/i.test(document.getElementById('last-action-state').textContent), undefined, { timeout: 120_000 })
-  assert.equal(await app.page.textContent('#last-action-state'), 'You and someone else changed the same file. Choose which version to keep on the Save tab.')
+  await app.page.waitForFunction(() => /changed the same file|failed/i.test(document.getElementById('last-action-state').textContent), undefined, { timeout: 120_000 }).catch(() => {})
+  // Where git-annex keeps adjusted branches (Windows) it settles the conflict itself and keeps both files.
+  assert.match(await app.page.textContent('#last-action-state'), /^(You and someone else changed the same file\. Choose which version to keep on the Save tab\.|Two people changed the same file, so both versions were kept: notes\.variant-)/)
 })

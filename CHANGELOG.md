@@ -19,7 +19,7 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **Fixed: a backup to a folder or drive now holds everything.** Participant folders were left out, while the app said your saves were sent. After updating, press **Send my saves** once to add them.
 - **Fixed: a colleague can get a copy from your backup folder.** It used to stop with "Clone failed".
 - **Never "synced" while something is only here.** The Sync tab, the status line and "Before you publish" name folders that the other end does not have.
-- **Messages say what to do:** get updates first when someone else sent first; check the drive or share when it is not there; choose on the Save tab after a conflict.
+- **Messages say what to do:** get updates first when someone else sent first; check the drive or share when it is not there; choose on the Save tab after a conflict. Where git-annex keeps both versions of a file itself (Windows), Get updates now names them instead of only saying it finished.
 - **BIDS problems are easier to read**, and a file or folder that is not part of BIDS can be left out of the check with one button (`.bidsignore`). It is still saved and sent. Thumbs.db and Office lock files no longer stop a send, and lock files are no longer saved.
 - **New PRISM study:** the app asks for authors and keywords, which PRISM needs before data can be sent.
 

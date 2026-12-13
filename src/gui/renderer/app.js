@@ -3675,10 +3675,12 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     if (result.notSent) {
       setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning')
     } else if (result.ok) {
+      // A file replaced by two copies must be said here, not only in the details below.
+      const both = result.warnings?.find((warning) => warning.code === 'BOTH_VERSIONS_KEPT')
       setLastActionState(
-        result.warnings?.length
+        both?.message ?? (result.warnings?.length
           ? `${actionLabel(commandName)} completed with advisories.`
-          : `${actionLabel(commandName)} completed.`,
+          : `${actionLabel(commandName)} completed.`),
         result.warnings?.length ? 'warning' : 'success'
       )
     } else if (result.cancelled) {

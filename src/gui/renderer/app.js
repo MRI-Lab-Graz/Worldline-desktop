@@ -3667,8 +3667,10 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     } else if (result.cancelled) {
       setLastActionState('Stopped.', 'warning')
     } else {
-      // These two name what to do; anything else is read in the details below.
-      const said = ['OTHER_END_AHEAD', 'OTHER_END_MISSING'].includes(result.userError?.code) ? result.userError.message : null
+      // These name what to do; anything else is read in the details below.
+      const code = result.userError?.code
+      const says = ['OTHER_END_AHEAD', 'OTHER_END_MISSING'].includes(code) || (code === 'MERGE_CONFLICT' && commandName === 'update')
+      const said = says ? result.userError.message : null
       setLastActionState(said ?? `${actionLabel(commandName)} failed.`, 'error')
     }
 

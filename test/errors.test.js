@@ -206,3 +206,10 @@ test('a drive that is not there is named, for Send and for Get updates (real dat
     assert.equal(mapped.message, 'The other end was not found: /Volumes/USB/study. Is the drive plugged in, or the share connected?')
   }
 })
+
+test('a conflict from Get updates says where to decide', () => {
+  const stdout = 'update(ok): . (dataset)\nAuto-merging results.csv\nCONFLICT (content): Merge conflict in results.csv'
+  const mapped = mapCommandError('update', { stdout, stderr: stdout })
+  assert.equal(mapped.code, 'MERGE_CONFLICT')
+  assert.equal(mapped.message, 'You and someone else changed the same file. Choose which version to keep on the Save tab.')
+})

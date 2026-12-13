@@ -51,3 +51,19 @@ test('with the drive gone, Send says what to check', async () => {
   await app.page.waitForFunction(() => /not found|failed/i.test(document.getElementById('last-action-state').textContent), undefined, { timeout: 120_000 })
   assert.match(await app.page.textContent('#last-action-state'), /^The other end was not found: .*usb stick[^.]*\. Is the drive plugged in/)
 })
+
+test('a conflict from Get updates says to decide on the Save tab', async () => {
+  await rename(`${backup} unplugged`, backup)
+  const colleague = `${projectPath} colleague`
+  datalad('install', '-s', projectPath, colleague)
+  await writeFile(join(projectPath, 'notes.txt'), 'mine\n')
+  await writeFile(join(colleague, 'notes.txt'), 'theirs\n')
+  datalad('-C', projectPath, 'save', '-m', 'mine')
+  datalad('-C', colleague, 'save', '-m', 'theirs')
+  // The colleague's save reaches the drive first.
+  const branch = git('-C', colleague, 'branch', '--show-current')
+  git('-C', colleague, 'push', backup, `${branch}:${branch}`)
+  await app.page.evaluate(() => document.getElementById('update-project').click())
+  await app.page.waitForFunction(() => /changed the same file|failed/i.test(document.getElementById('last-action-state').textContent), undefined, { timeout: 120_000 })
+  assert.equal(await app.page.textContent('#last-action-state'), 'You and someone else changed the same file. Choose which version to keep on the Save tab.')
+})

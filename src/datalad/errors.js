@@ -225,8 +225,9 @@ export function mapCommandError(commandName, runResult) {
     return {
       code: 'MERGE_CONFLICT',
       title: 'Resolve conflicts before continuing',
-      message:
-        'This action stopped because merge conflicts were detected. Resolve conflicts, then retry your branch or update action.',
+      message: commandName === 'update'
+        ? 'You and someone else changed the same file. Choose which version to keep on the Save tab.'
+        : 'This action stopped because merge conflicts were detected. Resolve conflicts, then retry your branch or update action.',
       technicalDetails: details
     }
   }

@@ -1,7 +1,7 @@
 // Real DataLad and git-annex: a backup folder (USB drive, share) as the app makes it, with a nested subject dataset.
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from './helpers-annex-part.js'
@@ -56,4 +56,66 @@ test('the app can clone a backup folder, subject data included, and git still gu
 
   const guard = await new ProcessRunner().run('git', ['config', '--get', 'safe.bareRepository'])
   assert.equal(guard.stdout.trim(), 'explicit')
+})
+
+async function connected(name = 'usb stick') {
+  const made = await study()
+  const backup = join(made.root, name)
+  await made.adapter.prepareFolderRemote(backup)
+  await made.ok('addRemote', { projectPath: made.project, remoteName: 'usb', url: backup })
+  const prepare = (hooks = {}) => made.adapter.prepareSubjectRemotes(made.project, { remoteName: 'usb', ...hooks })
+  return { ...made, backup, prepare }
+}
+
+test('sending to a backup folder sends the subject data too, and a copy of the backup holds it', { skip }, async () => {
+  const { root, project, backup, prepare, ok } = await connected()
+  // A backup made with an earlier version: the top was sent, the subject never was.
+  await ok('push', { projectPath: project, remoteName: 'usb' }).catch(() => {})
+  const trusted = []
+  const made = []
+  const prep = await prepare({ trustFolder: async (path) => trusted.push(path), madeFolder: (path) => made.push(path) })
+  assert.deepEqual([prep.folders, prep.refused], [['sub-01'], []])
+  assert.deepEqual([trusted, made], [[backup], [join(backup, 'sub-01')]])
+  const sent = await ok('push', { projectPath: project, remoteName: 'usb' })
+  assert.equal(sent.notSent, undefined)
+
+  const second = join(root, 'colleague')
+  await ok('cloneInstall', { source: backup, targetPath: second })
+  await ok('get', { projectPath: join(second, 'sub-01'), paths: ['T1w.bin'] })
+  assert.deepEqual(await readFile(join(second, 'sub-01', 'T1w.bin')), BRAIN)
+
+  // A second time there is nothing left to do.
+  assert.deepEqual((await prepare()).folders, [])
+})
+
+test('nothing is written into a backup folder that is not trusted', { skip }, async () => {
+  const { backup, prepare } = await connected()
+  await assert.rejects(prepare({ trustFolder: async () => { throw new Error('Not pushed: the remote folder was not trusted.') } }), /not trusted/)
+  await assert.rejects(stat(join(backup, 'sub-01')), /ENOENT/)
+})
+
+test('a link or somebody else’s files where the subject folder would go are left alone', { skip }, async () => {
+  const linked = await connected()
+  const elsewhere = await mkdtemp(join(tmpdir(), 'elsewhere '))
+  await symlink(elsewhere, join(linked.backup, 'sub-01'), 'junction')
+  let prep = await linked.prepare()
+  assert.deepEqual([prep.folders, prep.refused.map((r) => r.name)], [[], ['sub-01']])
+  assert.deepEqual(await readdir(elsewhere), [])
+
+  const taken = await connected()
+  await mkdir(join(taken.backup, 'sub-01'))
+  await writeFile(join(taken.backup, 'sub-01', 'mine.txt'), 'x')
+  prep = await taken.prepare()
+  assert.deepEqual([prep.folders, prep.refused.map((r) => r.name)], [[], ['sub-01']])
+  assert.deepEqual(await readdir(join(taken.backup, 'sub-01')), ['mine.txt'])
+})
+
+// The backup is itself a repository: a folder of the project with one of its names must not be written into it.
+test('a nested folder named like a part of the repository is refused', { skip }, async () => {
+  const { project, backup, prepare, ok } = await connected()
+  await ok('createSubdataset', { projectPath: project, relativePath: 'hooks' })
+  const before = (await readdir(join(backup, 'hooks'))).sort()
+  const prep = await prepare()
+  assert.deepEqual([prep.folders, prep.refused.map((r) => r.name)], [['sub-01'], ['hooks']])
+  assert.deepEqual((await readdir(join(backup, 'hooks'))).sort(), before)
 })

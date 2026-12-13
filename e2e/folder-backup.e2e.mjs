@@ -1,0 +1,45 @@
+// A study with a participant of its own, backed up to an empty folder (a USB drive): connecting sends the participant's
+// data too, not only the top folder.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { launchApp } from './electron-driver.mjs'
+
+let app
+let projectPath
+let backup
+const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x.io', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x.io' }
+const datalad = (...args) => execFileSync('datalad', args, { stdio: 'ignore', env })
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+
+test.before(async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dlad-e2e-backup-'))
+  projectPath = join(root, 'dataset')
+  backup = join(root, 'usb stick')
+  await mkdir(backup)
+  datalad('create', projectPath)
+  datalad('create', '-d', projectPath, join(projectPath, 'sub-01'))
+  await writeFile(join(projectPath, 'sub-01', 'T1w.bin'), Buffer.alloc(4096, 7))
+  datalad('-C', projectPath, 'save', '-r', '-m', 'first participant')
+  app = await launchApp({ trustedPaths: [projectPath] })
+  app.page.on('dialog', (dialog) => dialog.accept().catch(() => {}))
+  await app.openProject(projectPath)
+})
+test.after(async () => { await app?.close() })
+
+test('connecting a backup folder sends the participant folders too', async () => {
+  await app.page.evaluate((folder) => {
+    document.getElementById('add-remote-location').value = folder
+    document.getElementById('add-remote-name').value = 'usb'
+    document.getElementById('add-remote-connect').click()
+  }, backup)
+  await app.page.waitForFunction(() => /Connected to usb|Not sent|failed/i.test(document.getElementById('last-action-state').textContent), undefined, { timeout: 120_000 })
+  const said = await app.page.textContent('#last-action-state')
+  assert.match(said, /Connected to usb and sent your saves\./)
+  const copy = join(backup, 'sub-01')
+  const branch = git('-C', join(projectPath, 'sub-01'), 'branch', '--show-current').replace(/^adjusted\/(.+)\(.*$/, '$1')
+  assert.match(git('--git-dir', copy, 'annex', 'find', `--branch=${branch}`, '--in=here'), /T1w\.bin/)
+})

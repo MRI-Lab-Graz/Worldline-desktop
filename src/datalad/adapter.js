@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
@@ -134,6 +134,23 @@ export const CURATED_COMMANDS = new Set([
 ])
 // What `git init --bare` creates: the only things cleaned up after a failed folder-remote setup.
 const BARE_REPOSITORY_ENTRIES = ['HEAD', 'config', 'description', 'hooks', 'info', 'objects', 'refs', 'branches', 'packed-refs']
+// Names a nested folder may not have inside a backup folder, which is itself a repository. Compared without case and
+// without trailing dots or spaces (Windows ignores both); "git~1" is Windows' short name for ".git".
+const BACKUP_OWN_NAMES = new Set([...BARE_REPOSITORY_ENTRIES, 'annex', 'git~1'].map((name) => name.toLowerCase()))
+
+// Why nothing may be written at <backup>/<segments>, or null. Never follows a link out of the backup folder.
+async function unfitBackupPlace(backup, segments) {
+  if (segments.some((name) => name.startsWith('.') || BACKUP_OWN_NAMES.has(name.replace(/[. ]+$/, '').toLowerCase()))) {
+    return 'a folder with this name cannot be kept in a backup folder'
+  }
+  let at = backup
+  for (const name of segments) {
+    at = join(at, name)
+    const info = await lstat(at).catch(() => null)
+    if (info && !info.isDirectory()) return 'something else is already in its place in the backup folder'
+  }
+  return null
+}
 const MAX_SUBDATASET_DEPTH = 8 // symlinked or hostile nesting cannot recurse forever
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{4,64}$/i
 // Windows folders sit on git-annex's adjusted branch, whose own commit touches every file and is never sent: not a save.
@@ -1231,12 +1248,14 @@ export class DataLadAdapter {
 
   // Before Send: make sure each installed subject has its own folder on the server and its origin points there.
   // Never throws for server trouble: that comes back as `failed` so the send itself can still go ahead.
-  async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh } = {}) {
+  async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh, trustFolder, madeFolder } = {}) {
     assertSafeRemoteName(remoteName)
     const result = { created: [], exists: [], refused: [], pointed: [], kept: [] }
     // An analysis sends no raw subject, so no server folder is made and no subject is repointed from here.
     if (await inAnalysis(this.runner, projectPath)) return { ...result, skipped: 'analysis' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
+    const backup = origin && localPath(origin, projectPath)
+    if (backup) return this.#prepareBackupSubjects(projectPath, remoteName, backup, result, { trustFolder, madeFolder })
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }
     if (!underFavorite(parsed, favorites)) return { ...result, skipped: 'not-a-favorite' }
@@ -1277,6 +1296,47 @@ export class DataLadAdapter {
       if (!(await this.runner.run('git', args)).failed) result.pointed.push(t.name)
     }
     return result
+  }
+
+  // A backup folder (drive, share) needs one more repository inside it per nested folder, at the same path: there a
+  // copy of the backup looks for them. Without these the nested data is never sent.
+  async #prepareBackupSubjects(projectPath, remoteName, backup, result, { trustFolder, madeFolder }) {
+    const nested = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root')
+    if (nested.length === 0) return { ...result, skipped: 'no-subjects' }
+    await trustFolder?.(backup)
+    if (!(await this.isPreparedFolderRemote(backup))) return { ...result, skipped: 'no-ssh-origin' }
+    const made = { ...result, place: 'folder', folders: [] }
+    for (const { path: folder, relativePath } of nested) {
+      // Not installed here (nothing to send), or a link that could point at another repository.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      const segments = relativePath.split('/')
+      const target = join(backup, ...segments)
+      let reason = await unfitBackupPlace(backup, segments)
+      if (!reason && !(await this.isPreparedFolderRemote(target))) {
+        if ((await readdir(target).catch(() => [])).length > 0) {
+          reason = 'there are other files in its place in the backup folder'
+        } else {
+          try {
+            await this.prepareFolderRemote(target)
+            madeFolder?.(target)
+            made.folders.push(relativePath)
+          } catch {
+            reason = 'the backup folder could not be written to'
+          }
+        }
+      }
+      if (reason) {
+        made.refused.push({ name: relativePath, reason })
+        continue
+      }
+      const current = await this.#remoteUrl(folder, remoteName)
+      if (current === null) {
+        await this.runner.run('git', ['-C', folder, 'remote', 'add', remoteName, target])
+      } else if (resolve(localPath(current, folder) ?? current) !== resolve(target)) {
+        made.kept.push(relativePath)
+      }
+    }
+    return made
   }
 
   async #remoteUrl(folder, remote) {

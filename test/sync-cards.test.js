@@ -161,7 +161,7 @@ test('wiring: the remote block renders from remoteSettingsState on Setup open an
 test('wiring: Add a Remote and Disconnect also write their outcome into #setup-remote-note with textContent', () => {
   const app = read('../src/gui/renderer/app.js')
   const add = app.slice(app.indexOf('async function connectAddRemote'), app.indexOf("elements.disconnectRemoteButton.addEventListener('click'"))
-  assert.match(add, /setSetupRemoteNote\(`Connected to \$\{remoteName\} and sent your saves\.`, projectPath\)/)
+  assert.match(add, /`Connected to \$\{remoteName\} and sent your saves\.`\n\s*setLastActionState\(text, [^\n]*\n\s*setSetupRemoteNote\(text, projectPath\)/)
   assert.match(add, /setSetupRemoteNote\(`Add a Remote failed[^`]*`, projectPath\)/)
   assert.match(add, /runWorkflowCommand\('addRemote'/)
   assert.match(app, /function setSetupRemoteNote\(text, projectPath\) \{[\s\S]*?elements\.setupRemoteNote\.textContent = shown/)

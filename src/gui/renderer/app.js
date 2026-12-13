@@ -1591,6 +1591,7 @@ async function prepareServerFolders(projectPath, remoteName, button) {
     const prep = await api.prepareSubjectRemotes(projectPath, remoteName, favorites.map((f) => f.address))
     const made = prep?.created?.length ?? 0
     const madeText = `Created ${made} subject ${made === 1 ? 'folder' : 'folders'} on the server.`
+    const added = prep?.folders?.length ?? 0 // a backup folder rather than a server
     if (prep?.failed) {
       prepNote = { text: `Could not check the server folders for your subjects: ${prep.failed}`, tone: 'warning' }
     } else if (prep?.refused?.length > 0) {
@@ -1600,6 +1601,8 @@ async function prepareServerFolders(projectPath, remoteName, button) {
       prepNote = { text: made > 0 ? `${madeText} ${failText}` : `${failText} Sending your saves carried on without it.`, tone: 'warning' }
     } else if (made > 0) {
       prepNote = { text: madeText, tone: 'success' }
+    } else if (added > 0) {
+      prepNote = { text: `Added ${added} ${added === 1 ? 'folder' : 'folders'} to the backup.`, tone: 'success' }
     }
   } catch {
     // The send goes ahead; the server folders can be set up on the next try.
@@ -1625,7 +1628,8 @@ async function finishSend(projectPath, remoteName, result, prepNote, notSentPref
   }
   // A failed send keeps its own error line; the server-folder note would hide it.
   if (prepNote && result?.ok === true) setLastActionState(prepNote.text, prepNote.tone)
-  if (result?.notSent) setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning') // matters more than the note
+  // Matters more than a success note; a note that says why a folder could not be set up says more.
+  if (result?.notSent && prepNote?.tone !== 'warning') setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning')
   if (isSourceRefusal('push', result)) {
     // Learn from the refusal (wording only): a network problem or a stop never gets here.
     try {
@@ -1786,6 +1790,7 @@ async function connectAddRemote() {
       setSetupRemoteNote(text, projectPath)
       return
     }
+    const prepNote = await prepareServerFolders(projectPath, remoteName, elements.addRemoteConnect)
     const pushed = await runWorkflowCommand('push', { projectPath, remoteName }, elements.addRemoteConnect)
     if (!pushed?.ok) {
       const failed = (await undoAddedRemote(projectPath, remoteName)) ? 'Sending your saves did not work, so the remote was not kept.' : `Sending your saves did not work. ${notRemoved}`
@@ -1798,8 +1803,11 @@ async function connectAddRemote() {
       if (!(await undoAddedRemote(projectPath, remoteName))) leftOver = notRemoved
       throw error
     }
-    setLastActionState(`Connected to ${remoteName} and sent your saves.`, 'success')
-    setSetupRemoteNote(`Connected to ${remoteName} and sent your saves.`, projectPath)
+    // Never "sent" when folders were left out.
+    const leftOut = prepNote?.tone === 'warning' ? prepNote.text : pushed.notSent ? notSentText(pushed.notSent, { hasAnalyses: hasAnalyses() }) : null
+    const text = leftOut ? `Connected to ${remoteName}. ${leftOut}` : `Connected to ${remoteName} and sent your saves.`
+    setLastActionState(text, leftOut ? 'warning' : 'success')
+    setSetupRemoteNote(text, projectPath)
   } catch (error) {
     elements.commandOutput.textContent = String(error.message)
     setLastActionState('Add a Remote failed.', 'error')

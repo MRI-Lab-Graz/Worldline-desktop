@@ -1,7 +1,7 @@
 // Real DataLad and git-annex: a backup folder (USB drive, share) as the app makes it, with a nested subject dataset.
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from './helpers-annex-part.js'
@@ -117,6 +117,18 @@ test('a nested folder named like a part of the repository is refused', { skip },
   const before = (await readdir(join(backup, 'hooks'))).sort()
   const prep = await prepare()
   assert.deepEqual([prep.folders, prep.refused.map((r) => r.name)], [['sub-01'], ['hooks']])
+  assert.deepEqual((await readdir(join(backup, 'hooks'))).sort(), before)
+})
+
+// Windows reads a backslash in .gitmodules as a folder separator, so the name check must too.
+test('a backslash path into a part of the backup repository is refused', { skip }, async () => {
+  const { project, backup, prepare } = await connected()
+  await mkdir(join(project, 'hooks\\sub'), { recursive: true })
+  sh(join(project, 'hooks\\sub'), 'git', 'init')
+  await appendFile(join(project, '.gitmodules'), '[submodule "odd"]\n\tpath = hooks\\sub\n\turl = ./odd\n')
+  const before = (await readdir(join(backup, 'hooks'))).sort()
+  const prep = await prepare()
+  assert.deepEqual(prep.refused.map((r) => r.name), ['hooks\\sub'])
   assert.deepEqual((await readdir(join(backup, 'hooks'))).sort(), before)
 })
 

@@ -140,7 +140,8 @@ const BACKUP_OWN_NAMES = new Set([...BARE_REPOSITORY_ENTRIES, 'annex', 'git~1'].
 
 // Why nothing may be written at <backup>/<segments>, or null. Never follows a link out of the backup folder.
 async function unfitBackupPlace(backup, segments) {
-  if (segments.some((name) => name.startsWith('.') || BACKUP_OWN_NAMES.has(name.replace(/[. ]+$/, '').toLowerCase()))) {
+  // A backslash is a second separator on Windows: it would hide a folder name, or a junction, from these checks.
+  if (segments.some((name) => name.startsWith('.') || name.includes('\\') || BACKUP_OWN_NAMES.has(name.replace(/[. ]+$/, '').toLowerCase()))) {
     return 'a folder with this name cannot be kept in a backup folder'
   }
   let at = backup

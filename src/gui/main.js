@@ -705,6 +705,11 @@ handle('adapter:readGitignore', async (_event, payload = {}) => {
   return adapter.readGitignore(payload.projectPath, payload.relativeDatasetPath)
 })
 
+handle('adapter:leaveOutOfCheck', async (_event, payload = {}) => {
+  requireAuthorizedRoot(payload.projectPath)
+  return adapter.leaveOutOfCheck(payload.projectPath, payload.path)
+})
+
 handle('adapter:addIgnorePatterns', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   return adapter.addIgnorePatterns(payload.projectPath, payload.relativeDatasetPaths, payload.patterns)
@@ -844,14 +849,21 @@ handle('adapter:prepareFolderRemote', async (event, payload = {}) => {
   return result
 })
 
-// Send creates the nested subjects' folders on the server first. It writes to a remote, so the trust gate comes first.
+// Send creates the nested subjects' folders on the server or backup folder first. It writes to a remote, so the trust gate comes first.
 handle('adapter:prepareSubjectRemotes', async (event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   await trustGate().require(payload.projectPath, { event })
   const favorites = (Array.isArray(payload.favorites) ? payload.favorites : [])
     .filter((f) => typeof f === 'string' && f.length <= 500)
     .slice(0, 50)
-  return adapter.prepareSubjectRemotes(payload.projectPath, { remoteName: payload.remoteName, favorites, runSsh })
+  return adapter.prepareSubjectRemotes(payload.projectPath, {
+    remoteName: payload.remoteName,
+    favorites,
+    runSsh,
+    // A backup folder is written into (one repository per participant folder): the same question as before a send.
+    trustFolder: (folder) => trustGate().require(folder, { kind: 'remote', event }),
+    madeFolder: (folder) => trustGate().createdByApp(folder)
+  })
 })
 
 handle('adapter:trackRemote', async (_event, payload = {}) => {

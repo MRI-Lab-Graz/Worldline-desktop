@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, readlink, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export const PRISM_MARKER = 'project.json'
 export const BIDS_MARKER = 'dataset_description.json'
@@ -120,11 +120,64 @@ async function repoRoot({ runner, projectPath }) {
   throw new Error(`git could not find the project: ${result.stderr || `exit ${result.exitCode}`}`)
 }
 
-const oneLine = (issue) => `${issue.file_path ?? issue.code ?? 'problem'}: ${String(issue.message ?? '').replace(/\s+/g, ' ').trim()}`
+// Where a problem is, inside the project (forward slashes), or null.
+function insideProject(root, file) {
+  if (!root || typeof file !== 'string' || !isAbsolute(file)) return null
+  const path = relative(root, file)
+  return path && !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`) ? path.replaceAll('\\', '/') : null
+}
+
+// The two answers a scientist meets daily, in plain words.
+const PLAIN = {
+  BIDS_NOT_INCLUDED: 'is not part of the BIDS layout',
+  BIDS_EXTENSION_MISMATCH: 'is not the kind of file BIDS expects here'
+}
+
+const plain = (issue) => (typeof issue.code === 'string' && Object.hasOwn(PLAIN, issue.code) ? PLAIN[issue.code] : null)
+
+function oneLine(issue, root) {
+  const where = insideProject(root, issue.file_path) ?? issue.file_path ?? issue.code ?? 'problem'
+  let message = plain(issue) ?? String(issue.message ?? '')
+  if (root) for (const prefix of [`${root}${sep}`, `${root}/`]) message = message.replaceAll(prefix, '')
+  return `${where}: ${message.replace(/\s+/g, ' ').trim()}`
+}
+
+// What may be offered for .bidsignore: files and folders BIDS does not know, outside the participant folders. A file in
+// a folder that is itself unknown is covered by the folder.
+function leftOutOffers(errors, root) {
+  const found = errors.filter(plain)
+    .map((issue) => ({ path: insideProject(root, issue.file_path), folder: /[\\/]$/.test(issue.file_path ?? '') }))
+    .filter(({ path }) => path && !/^(?:sub-|\.)/i.test(path))
+  const folders = found.filter((entry) => entry.folder).map((entry) => entry.path)
+  const offers = found.map((entry) => entry.path).filter((path) => !folders.some((folder) => path.startsWith(`${folder}/`)))
+  return [...new Set(offers)].slice(0, MAX_LISTED_ERRORS)
+}
+
+// Files git ignores (Thumbs.db, Office lock files) are never sent, so what the validator says about them does not count.
+// Only files that exist: a problem about a missing file stays, whatever git would think of its name.
+// ponytail: one git call per named file, at most 200; batch per folder if a study ever has that many.
+async function neverSent(runner, root, stdout) {
+  const ignored = new Set()
+  let issues
+  try {
+    issues = JSON.parse(stdout).issues.filter((issue) => issue?.severity === 'ERROR')
+  } catch {
+    return ignored
+  }
+  const files = [...new Set(issues.map((issue) => issue.file_path))].filter((file) => insideProject(root, file)).slice(0, 200)
+  for (const file of files) {
+    const info = await lstat(file).catch(() => null)
+    if (!info || info.isDirectory()) continue
+    // From the file's own folder, so that a nested dataset answers for its files.
+    const listed = await runner.run('git', ['-C', dirname(file), 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', basename(file)])
+    if (listed.exitCode === 0 && listed.stdout) ignored.add(file)
+  }
+  return ignored
+}
 
 // prism-validator >= 1.20 `--format json`: { valid, issues: [{ code, severity, message, file_path }], summary: { errors } }.
 // Warnings never block. PRISM902 means the BIDS check could not run: the data was never judged.
-export function interpretReport(stdout) {
+export function interpretReport(stdout, { root, neverSent: unsent = new Set() } = {}) {
   let report
   try {
     report = JSON.parse(stdout)
@@ -138,13 +191,21 @@ export function interpretReport(stdout) {
   if (issues.some((issue) => issue?.code === 'PRISM902')) {
     return { verdict: 'unknown', reason: 'The BIDS validator could not run.' }
   }
-  const errors = issues.filter((issue) => issue?.severity === 'ERROR')
-  const total = Math.max(report.summary?.errors ?? 0, errors.length)
-  if (report.valid && total === 0) return { verdict: 'valid' }
+  const all = issues.filter((issue) => issue?.severity === 'ERROR')
+  const errors = all.filter((issue) => !unsent.has(issue.file_path))
+  const dropped = all.length - errors.length
+  const total = Math.max((report.summary?.errors ?? 0) - dropped, errors.length)
+  if ((report.valid || dropped > 0) && total === 0) return { verdict: 'valid' }
   // BIDS_ errors first (they block other tools and must not be cut off behind many PRISM ones); sort is stable.
   const isBids = (issue) => typeof issue.code === 'string' && issue.code.startsWith('BIDS_')
   const ordered = [...errors.filter(isBids), ...errors.filter((issue) => !isBids(issue))]
-  return { verdict: 'invalid', errorCount: total, errors: ordered.slice(0, MAX_LISTED_ERRORS).map(oneLine) }
+  const leaveOut = leftOutOffers(ordered, root)
+  return {
+    verdict: 'invalid',
+    errorCount: total,
+    errors: ordered.slice(0, MAX_LISTED_ERRORS).map((issue) => oneLine(issue, root)),
+    ...(leaveOut.length > 0 ? { leaveOut } : {})
+  }
 }
 
 const blocked = (code, title, message, extra = {}, commandName = 'save') => ({
@@ -216,7 +277,7 @@ export async function gateSave({ runner, projectPath, validatorBin, checkValidat
   }
 
   // The validator exits non-zero for invalid data, so the report (not the exit code) decides.
-  const report = interpretReport(run.stdout)
+  const report = interpretReport(run.stdout, { root, neverSent: await neverSent(runner, root, run.stdout) })
   if (report.verdict === 'valid') {
     const keep = checked && (() => keepForBadge({ runner, projectPath, validatorBin, args, cache, checked, kind: prism ? 'prism' : 'bids' }).catch(() => {}))
     return { allow: true, saveAll: true, ...(keep ? { keep } : {}) }
@@ -348,10 +409,10 @@ export async function checkProject({ runner, projectPath, validatorBin, checkVal
     if (!fresh && now && kept?.now === now && clock() - (kept.at ?? 0) < KEPT_FOR_MS) return kept.result
     const run = await runner.run(validatorBin, args, { signal, onOutput, timeoutMs })
     if (run.cancelled) return { kind, verdict: 'unchecked', reason: 'cancelled' }
-    const report = interpretReport(run.stdout)
+    const report = interpretReport(run.stdout, { root: projectPath, neverSent: await neverSent(runner, projectPath, run.stdout) })
     let result = { kind, verdict: 'unchecked', reason: 'unreadable' }
     if (report.verdict === 'valid') result = { kind, verdict: 'valid' }
-    if (report.verdict === 'invalid') result = { kind, verdict: 'invalid', errorCount: report.errorCount, errors: report.errors }
+    if (report.verdict === 'invalid') result = { kind, ...report }
     if (now && result.verdict !== 'unchecked') cache.set(projectPath, { now, result, at: clock() })
     return result
   } catch {

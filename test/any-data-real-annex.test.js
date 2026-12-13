@@ -91,15 +91,14 @@ test('an ordinary project from start to end: save what you pick, branch, send, c
   assert.equal(await kind(project), null)
 
   const backup = join(root, 'backup copy')
-  sh(root, 'git', 'init', '-q', '--bare', '-b', base, backup)
+  await adapter.prepareFolderRemote(backup)
   await ok('addRemote', { projectPath: project, remoteName: 'backup', url: backup })
   await ok('push', { projectPath: project, remoteName: 'backup' })
   // The copy holds the saves and the large file.
   assert.equal(sh(backup, 'git', '--git-dir=.', 'rev-parse', base).trim(), git('rev-parse', base))
   assert.match(sh(backup, 'git', '--git-dir=.', 'annex', 'find', '--branch', base, '--include=*'), /sound recording\.bin/)
-  // Cloned from the project itself: the app cannot yet clone from the bare folder copy (safe.bareRepository).
   const second = join(root, 'second computer')
-  await ok('cloneInstall', { source: project, targetPath: second })
+  await ok('cloneInstall', { source: backup, targetPath: second })
   await ok('get', { projectPath: second, paths: ['sound recording.bin'] })
   assert.deepEqual(await readFile(join(second, 'sound recording.bin')), sound)
   await ok('drop', { projectPath: second, paths: ['sound recording.bin'] })

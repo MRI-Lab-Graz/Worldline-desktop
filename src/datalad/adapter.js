@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
@@ -134,6 +134,24 @@ export const CURATED_COMMANDS = new Set([
 ])
 // What `git init --bare` creates: the only things cleaned up after a failed folder-remote setup.
 const BARE_REPOSITORY_ENTRIES = ['HEAD', 'config', 'description', 'hooks', 'info', 'objects', 'refs', 'branches', 'packed-refs']
+// Names a nested folder may not have inside a backup folder, which is itself a repository. Compared without case and
+// without trailing dots or spaces (Windows ignores both); "git~1" is Windows' short name for ".git".
+const BACKUP_OWN_NAMES = new Set([...BARE_REPOSITORY_ENTRIES, 'annex', 'git~1'].map((name) => name.toLowerCase()))
+
+// Why nothing may be written at <backup>/<segments>, or null. Never follows a link out of the backup folder.
+async function unfitBackupPlace(backup, segments) {
+  // A backslash is a second separator on Windows: it would hide a folder name, or a junction, from these checks.
+  if (segments.some((name) => name.startsWith('.') || name.includes('\\') || BACKUP_OWN_NAMES.has(name.replace(/[. ]+$/, '').toLowerCase()))) {
+    return 'a folder with this name cannot be kept in a backup folder'
+  }
+  let at = backup
+  for (const name of segments) {
+    at = join(at, name)
+    const info = await lstat(at).catch(() => null)
+    if (info && !info.isDirectory()) return 'something else is already in its place in the backup folder'
+  }
+  return null
+}
 const MAX_SUBDATASET_DEPTH = 8 // symlinked or hostile nesting cannot recurse forever
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{4,64}$/i
 // Windows folders sit on git-annex's adjusted branch, whose own commit touches every file and is never sent: not a save.
@@ -203,7 +221,7 @@ const BIDS_TOP_LEVEL_DIR_NAMES = ['rawdata', 'derivatives', 'sourcedata']
 // Written to each dataset's .git/info/exclude (untracked, local-only) rather
 // than the shared .gitignore — these are artifacts of the researcher's own
 // OS, not something to commit and push to collaborators/the studies server.
-const OS_NOISE_PATTERNS = ['.DS_Store', '._*', 'Thumbs.db', 'desktop.ini']
+const OS_NOISE_PATTERNS = ['.DS_Store', '._*', 'Thumbs.db', 'desktop.ini', '~$*'] // ~$*: Office lock files
 // pip/pipx launchers embed the installing Python's path; these are the OS errors when it is gone.
 const BROKEN_LAUNCHER_PATTERN = /(fatal error in launcher|bad interpreter)/i
 const NO_COMMITS_PATTERN = /(does not have any commits yet|has no commits yet)/i
@@ -414,9 +432,38 @@ export class DataLadAdapter {
     }
 
     const name = metadata.name?.trim() || basename(projectPath)
-    const content = `${JSON.stringify({ ...(fields ?? { Name: name, DatasetType: 'raw' }), BIDSVersion: '1.8.0' }, null, 2)}\n`
+    const description = { ...(fields ?? { Name: name, DatasetType: 'raw' }), BIDSVersion: '1.8.0' }
+    // PRISM requires both; only what the person typed is written, and never over what is there.
+    for (const [key, typed] of [['Authors', metadata.authors], ['Keywords', metadata.keywords]]) {
+      const values = (Array.isArray(typed) ? typed : []).filter((value) => typeof value === 'string').map((value) => value.trim()).filter(Boolean).slice(0, 50)
+      if (values.length > 0 && description[key] === undefined) description[key] = values
+    }
+    const content = `${JSON.stringify(description, null, 2)}\n`
     await writeFile(markerPath, content, { encoding: 'utf8', flag: current === undefined ? 'wx' : 'w' })
     return { created: true, markerPath }
+  }
+
+  // Adds one file or folder to .bidsignore, BIDS' own way to keep something in a study without checking it. Only what
+  // exists, outside the participant folders (there a misnamed scan would be hidden), and never through a link.
+  async leaveOutOfCheck(projectPath, relativePath) {
+    await this.#ensureGitProject(projectPath)
+    const refuse = () => new Error('This cannot be left out of the check.')
+    if (typeof relativePath !== 'string' || /[\r\n\0\\]/.test(relativePath)) throw refuse()
+    const segments = relativePath.split('/')
+    if (isAbsolute(relativePath) || segments.some((name) => !name || name.startsWith('.')) || /^sub-/i.test(segments[0])) throw refuse()
+    if (!(await lstat(join(projectPath, ...segments)).catch(() => null))) throw refuse()
+
+    const file = join(projectPath, '.bidsignore')
+    const refusal = await this.#analysisGate(this.runner, 'addIgnorePatterns', { projectPath, paths: ['.bidsignore'] })
+    if (refusal) throw Object.assign(new Error(refusal.message), { code: refusal.code })
+    const info = await lstat(file).catch(() => null)
+    if (info && !info.isFile()) throw new Error('.bidsignore is a link or a folder, so nothing was changed.')
+    const content = info ? await readFile(file, 'utf8') : ''
+    const line = `/${segments.join('/').replace(/[*?[\]]/g, '\\$&').replace(/ $/, '\\ ')}`
+    if (content.split(/\r?\n/).includes(line)) return { added: false }
+    const joined = content === '' || content.endsWith('\n') ? content : `${content}\n`
+    await writeFile(file, `${joined}${line}\n`, { encoding: 'utf8', flag: info ? 'w' : 'wx' })
+    return { added: true }
   }
 
   // The least PRISM Studio's own new project.json holds (_create_project_metadata, new_marker), so a new folder is
@@ -928,6 +975,14 @@ export class DataLadAdapter {
       stderr: redactUrlCredentials(raw.stderr)
     }
     const warnings = this.#extractCommandWarnings(commandName, result)
+    if (raw.bothKept) {
+      const names = `${raw.bothKept.slice(0, 4).join(', ')}${raw.bothKept.length > 4 ? ', …' : ''}`
+      warnings.push({
+        code: 'BOTH_VERSIONS_KEPT',
+        severity: 'warning',
+        message: `Two people changed the same file, so both versions were kept: ${names}. Keep the one you want, delete the other, then Save. If one is not downloaded yet, download it on the Files tab first.`
+      })
+    }
     const runWarning = await checkRun?.()
     if (runWarning) {
       warnings.push({ message: runWarning })
@@ -1158,6 +1213,7 @@ export class DataLadAdapter {
       return { ...fetched, exitCode: 1, failed: true, stderr: `${fetched.stderr}\n${problem}`.trim() }
     }
     let result = fetched
+    const before = adjusted ? (await look('rev-parse', 'HEAD')).stdout?.trim() : null
     for (const { ref, name } of incoming) {
       const label = name.replace(/^refs\/remotes\//, "remote-tracking branch '").replace(/^refs\/heads\//, "branch '")
       const merged = adjusted
@@ -1168,6 +1224,12 @@ export class DataLadAdapter {
         result.stderr += merged.stdout // git reports conflicts on stdout
         break
       }
+    }
+    // On an adjusted branch git-annex settles a conflict itself, replacing the file by two "variant" files.
+    if (before && !result.failed) {
+      const added = await look('diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', before, 'HEAD')
+      const variants = (added.stdout ?? '').split('\0').filter((path) => /\.variant-[0-9a-f]{4}(?=\.[^/]*$|$)/.test(path))
+      if (variants.length > 0) result = { ...result, bothKept: variants }
     }
     return result
   }
@@ -1248,12 +1310,15 @@ export class DataLadAdapter {
 
   // Before Send: make sure each installed subject has its own folder on the server and its origin points there.
   // Never throws for server trouble: that comes back as `failed` so the send itself can still go ahead.
-  async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh } = {}) {
+  async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh, trustFolder, madeFolder } = {}) {
     assertSafeRemoteName(remoteName)
     const result = { created: [], exists: [], refused: [], pointed: [], kept: [] }
     // An analysis sends no raw subject, so no server folder is made and no subject is repointed from here.
     if (await inAnalysis(this.runner, projectPath)) return { ...result, skipped: 'analysis' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
+    const backup = origin && localPath(origin, projectPath)
+    // resolve: on Windows git gives the path with forward slashes; show and record it the usual way.
+    if (backup) return this.#prepareBackupSubjects(projectPath, remoteName, resolve(backup), result, { trustFolder, madeFolder })
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }
     if (!underFavorite(parsed, favorites)) return { ...result, skipped: 'not-a-favorite' }
@@ -1294,6 +1359,47 @@ export class DataLadAdapter {
       if (!(await this.runner.run('git', args)).failed) result.pointed.push(t.name)
     }
     return result
+  }
+
+  // A backup folder (drive, share) needs one more repository inside it per nested folder, at the same path: there a
+  // copy of the backup looks for them. Without these the nested data is never sent.
+  async #prepareBackupSubjects(projectPath, remoteName, backup, result, { trustFolder, madeFolder }) {
+    const nested = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root')
+    if (nested.length === 0) return { ...result, skipped: 'no-subjects' }
+    await trustFolder?.(backup)
+    if (!(await this.isPreparedFolderRemote(backup))) return { ...result, skipped: 'no-ssh-origin' }
+    const made = { ...result, place: 'folder', folders: [] }
+    for (const { path: folder, relativePath } of nested) {
+      // Not installed here (nothing to send), or a link that could point at another repository.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      const segments = relativePath.split('/')
+      const target = join(backup, ...segments)
+      let reason = await unfitBackupPlace(backup, segments)
+      if (!reason && !(await this.isPreparedFolderRemote(target))) {
+        if ((await readdir(target).catch(() => [])).length > 0) {
+          reason = 'there are other files in its place in the backup folder'
+        } else {
+          try {
+            await this.prepareFolderRemote(target)
+            madeFolder?.(target)
+            made.folders.push(relativePath)
+          } catch {
+            reason = 'the backup folder could not be written to'
+          }
+        }
+      }
+      if (reason) {
+        made.refused.push({ name: relativePath, reason })
+        continue
+      }
+      const current = await this.#remoteUrl(folder, remoteName)
+      if (current === null) {
+        await this.runner.run('git', ['-C', folder, 'remote', 'add', remoteName, target])
+      } else if (resolve(localPath(current, folder) ?? current) !== resolve(target)) {
+        made.kept.push(relativePath)
+      }
+    }
+    return made
   }
 
   async #remoteUrl(folder, remote) {
@@ -2179,6 +2285,9 @@ export class DataLadAdapter {
     if (/permission denied|authentication failed|could not read (username|password)|terminal prompts disabled/i.test(said)) {
       return { ok: false, reason: 'The server asked for a password, and a check never asks for one.' }
     }
+    if (/does not appear to be a git repository/.test(said)) {
+      return { ok: false, reason: 'The other end was not found. Is the drive plugged in, or the share connected?' }
+    }
     return { ok: false, reason: 'The server could not be reached.' }
   }
 
@@ -2191,20 +2300,23 @@ export class DataLadAdapter {
       this.getSourceAccepts(projectPath)
     ])
 
+    const nested = await this.#withNestedUnsent(projectPath, sync)
+
     return {
       projectPath,
       ...sync,
-      ahead: await this.#withNestedUnsent(projectPath, sync),
+      ...nested,
       ...missingContent,
       sourceAccepts
     }
   }
 
   // Send also sends the nested folders (push -r), so their unsent saves count too. null = could not tell, never 0.
-  // A nested folder without that remote is skipped: Send cannot send it.
+  // A nested folder without that remote has nothing to count: Send cannot send it, so it is named in notThere.
   async #withNestedUnsent(projectPath, { upstream, ahead }) {
+    const notThere = []
     if (!Number.isInteger(ahead)) {
-      return ahead
+      return { ahead, notThere }
     }
     const remoteName = upstream.split('/')[0]
     const nested = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root')
@@ -2213,9 +2325,11 @@ export class DataLadAdapter {
     // At most 8 at a time (Windows spawns are slow).
     await Promise.all(Array.from({ length: Math.min(8, nested.length) }, async () => {
       while (next < nested.length && total !== null) {
-        const { path } = nested[next++]
+        const { path, relativePath } = nested[next++]
         // An uninstalled nested folder is empty: git there would answer for the parent project.
-        if (!(await fileExists(join(path, '.git'))) || (await this.runner.run('git', ['-C', path, 'remote', 'get-url', remoteName])).failed) {
+        if (!(await fileExists(join(path, '.git')))) continue
+        if ((await this.runner.run('git', ['-C', path, 'remote', 'get-url', remoteName])).failed) {
+          notThere.push(relativePath)
           continue
         }
         const current = this.#firstLine((await this.runner.run('git', ['-C', path, 'branch', '--show-current'])).stdout) ?? ''
@@ -2225,7 +2339,9 @@ export class DataLadAdapter {
         total = count.failed || !Number.isFinite(unsent) || total === null ? null : total + unsent
       }
     }))
-    return total
+    // An analysis never sends the raw folders it was made from.
+    const analysis = notThere.length > 0 && await inAnalysis(this.runner, projectPath)
+    return { ahead: total, notThere: notThere.filter((path) => !analysis || isDerivatives(path.split('/')[0])).sort() }
   }
 
   async #checkPython() {

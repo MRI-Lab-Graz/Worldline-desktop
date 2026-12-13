@@ -201,7 +201,7 @@ test('the quick choice is a pressed-state button above the Folder / Web address 
 
 // The real Connect handler, on stubs. results: what each workflow command returns; disconnect: what removing the
 // remote again returns (or throws).
-async function connect({ write = false, results = {}, trackRemote = async () => ({ ok: true }), disconnect = { ok: true } }) {
+async function connect({ write = false, results = {}, trackRemote = async () => ({ ok: true }), disconnect = { ok: true }, prepNote = null }) {
   const notes = []
   const ran = []
   const field = (value = '') => ({ value, checked: false, textContent: '' })
@@ -217,7 +217,9 @@ async function connect({ write = false, results = {}, trackRemote = async () => 
     readProjectPath: () => '/p', state: { addRemotePlace: 'openneuro', projectHealthSnapshot: { projectPath: '/p', hasUpstream: false } },
     placeAddress: () => 'https://github.com/OpenNeuroDatasets/ds000001', elements, api, createRunId: () => 'r',
     runWorkflowCommand: async (name) => { ran.push(name); return results[name] ?? { ok: true } },
-    setSetupRemoteNote: (text) => notes.push(text), setLastActionState() {}, refreshProjectHealth: async () => {}
+    setSetupRemoteNote: (text) => notes.push(text), setLastActionState() {}, refreshProjectHealth: async () => {},
+    prepareServerFolders: async () => { ran.push('prepareServerFolders'); return prepNote },
+    notSentText: (folders) => `Not sent: ${folders.join(', ')}.`, hasAnalyses: () => false
   })
   await fns.connectAddRemote()
   return { note: notes.at(-1), ran }
@@ -239,6 +241,16 @@ test('when a failed connect cannot remove the remote again, the note says so ins
       assert.match(note, /openneuro could not be removed again/)
     }
   }
+})
+
+test('a first connect that left folders out says so, not "sent your saves"', async () => {
+  const whole = await connect({ write: true })
+  assert.equal(whole.note, 'Connected to openneuro and sent your saves.')
+  assert.deepEqual(whole.ran.slice(0, 3), ['addRemote', 'prepareServerFolders', 'push'])
+  const short = await connect({ write: true, results: { push: { ok: true, notSent: ['sub-01'] } } })
+  assert.equal(short.note, 'Connected to openneuro. Not sent: sub-01.')
+  const why = await connect({ write: true, results: { push: { ok: true, notSent: ['sub-01'] } }, prepNote: { text: 'Could not set up sub-01: no room.', tone: 'warning' } })
+  assert.equal(why.note, 'Connected to openneuro. Could not set up sub-01: no room.')
 })
 
 test('switching read / read and write while Connect is busy keeps "Working…" and brings back the label that fits', () => {

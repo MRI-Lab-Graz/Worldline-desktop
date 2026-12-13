@@ -255,3 +255,8 @@ test('file rows are rebuilt when the remote becomes known after they were drawn'
   const health = between(app, 'state.projectHealthSnapshot = health', 'return health')
   assert.match(health, /state\.fileRowsHaveRemote\s*!==\s*Boolean\(health\.hasUpstream\)[\s\S]{0,120}refreshFileBrowser\(projectPath\)/)
 })
+
+test('the Get-all question says "1 file is", not "1 files are"', () => {
+  const source = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8')
+  assert.match(source, /missing === 1 \? 'file in this folder is' : 'files in this folder are'/)
+})

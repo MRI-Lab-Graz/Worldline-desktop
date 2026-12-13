@@ -48,7 +48,8 @@ export function describeSync(health) {
       ? `${name} does not accept changes from you, so sending will most likely be turned down. Your saves stay safe on this computer; add your own remote below to share them. You can still try. (called Publish)`
       : `Copy the saves you made here to ${name}, so others can get them. (called Publish)`
   publish.warn = health.sourceAccepts === 'no' // then the explanation is shown, not only a tooltip
-  publish.countText = count(ahead, 'nothing to send')
+  const away = health.notThere?.length ?? 0 // folders inside the project that the other end does not have
+  publish.countText = ahead === 0 && away > 0 ? `${plural(away, 'folder', 'folders')} not there` : count(ahead, 'nothing to send')
   return { remoteLine, update, publish }
 }
 
@@ -65,18 +66,22 @@ export function describeCheck({ health, check, unsaved, time = clock }) {
   const mine = ahead > 0 ? `${plural(ahead, 'save', 'saves')} of yours ${ahead === 1 ? 'is' : 'are'} not there yet` : ''
   const theirs = behind > 0 ? `${plural(behind, 'new save', 'new saves')} from others` : ''
   const local = unsaved > 0 ? `${plural(unsaved, 'change', 'changes')} not saved yet` : ''
+  const away = health?.notThere ?? []
+  const folders = away.length > 0
+    ? `${plural(away.length, 'folder', 'folders')} only on this computer (${away.slice(0, 3).join(', ')}${away.length > 3 ? ', …' : ''})`
+    : ''
   const list = (...parts) => parts.filter(Boolean).join(' · ')
   const said = (tone, text, trusted = false) => ({ tone, text, trusted })
   if (check?.running) return said('busy', 'Asking the server what is new…')
   if (!check?.ok) {
-    const here = list(mine, local)
+    const here = list(mine, folders, local)
     const first = !check
       ? 'Not checked with the server yet.'
       : `Could not check the server: ${check.reason}${check.lastOkAt ? ` Last successful check: ${time(check.lastOkAt)}.` : ''}`
     return said('unknown', here ? `${first} ${here}.` : first)
   }
   const checked = `Checked at ${time(check.at)}.`
-  const waiting = list(mine, theirs, local)
+  const waiting = list(mine, folders, theirs, local)
   if (waiting) return said('waiting', `Waiting: ${waiting}. ${checked}`, true)
   if (![ahead, behind, unsaved].every(known)) return said('unknown', `Could not compare everything. ${checked}`, true)
   return said('good', `✓ Everything is synced. ${checked}`, true)

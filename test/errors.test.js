@@ -188,3 +188,28 @@ test('mapCommandError explains a push to a server copy that has the branch open 
   }
   assert.notEqual(mapCommandError('get', { stdout: text, stderr: '' }).code, 'REMOTE_BRANCH_CHECKED_OUT')
 })
+
+test('a send refused because the other end has newer saves says to get updates first (real datalad output)', () => {
+  for (const why of ['fetch first', 'non-fast-forward']) {
+    const stdout = `publish(error): . (dataset) [refs/heads/main->usb:refs/heads/main [rejected] (${why})]\naction summary:\n  publish (error: 1)`
+    const mapped = mapCommandError('push', { stdout, stderr: '' })
+    assert.equal(mapped.code, 'OTHER_END_AHEAD', why)
+    assert.equal(mapped.message, 'There are newer saves at the other end. Press Get updates, then send again.')
+  }
+})
+
+test('a drive that is not there is named, for Send and for Get updates (real datalad output)', () => {
+  const said = "fatal: '/Volumes/USB/study' does not appear to be a git repository\nfatal: Could not read from remote repository."
+  for (const [command, result] of [['push', { stdout: '', stderr: said }], ['update', { stdout: `update(error): . (dataset) [Fetch failed: ${said}]`, stderr: '' }]]) {
+    const mapped = mapCommandError(command, result)
+    assert.equal(mapped.code, 'OTHER_END_MISSING', command)
+    assert.equal(mapped.message, 'The other end was not found: /Volumes/USB/study. Is the drive plugged in, or the share connected?')
+  }
+})
+
+test('a conflict from Get updates says where to decide', () => {
+  const stdout = 'update(ok): . (dataset)\nAuto-merging results.csv\nCONFLICT (content): Merge conflict in results.csv'
+  const mapped = mapCommandError('update', { stdout, stderr: stdout })
+  assert.equal(mapped.code, 'MERGE_CONFLICT')
+  assert.equal(mapped.message, 'You and someone else changed the same file. Choose which version to keep on the Save tab.')
+})

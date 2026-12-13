@@ -62,7 +62,7 @@ test('a server that cannot be reached is not checked, with a plain reason and no
   git(mine, 'remote', 'set-url', 'origin', join(base, 'gone', 'secret-token.git'))
   const result = await new DataLadAdapter().checkRemote(mine)
   assert.equal(result.ok, false)
-  assert.equal(result.reason, 'The server could not be reached.')
+  assert.equal(result.reason, 'The other end was not found. Is the drive plugged in, or the share connected?')
   assert.doesNotMatch(JSON.stringify(result), /secret-token/)
 })
 

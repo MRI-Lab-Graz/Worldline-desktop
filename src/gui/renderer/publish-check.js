@@ -12,7 +12,7 @@ const known = (n) => Number.isFinite(n)
  * @returns {Array<{ id: 'saved'|'sent'|'valid'|'version'|'readme'|'license', ok: boolean, text: string }>}
  */
 export function publishChecklist(health) {
-  const { unsaved, hasUpstream, ahead, kind, check, versions, description, docs } = health ?? {}
+  const { unsaved, hasUpstream, ahead, notThere, kind, check, versions, description, docs } = health ?? {}
   const item = (id, ok, text) => ({ id, ok, text })
   const list = [
     unsaved === 0
@@ -20,7 +20,9 @@ export function publishChecklist(health) {
       : item('saved', false, known(unsaved) ? `${plural(unsaved, 'change is', 'changes are')} not saved yet. Save first.` : 'Not checked yet whether everything is saved.'),
     !hasUpstream
       ? item('sent', false, 'No remote is connected, so nothing can be sent yet.')
-      : ahead === 0
+      : ahead === 0 && notThere?.length > 0
+        ? item('sent', false, `${plural(notThere.length, 'folder is', 'folders are')} only on this computer.`)
+        : ahead === 0
         ? item('sent', true, 'Your saves are sent to the remote.')
         : item('sent', false, known(ahead) ? `${plural(ahead, 'save is', 'saves are')} not sent yet. Use Send my saves.` : 'Not checked yet whether everything is sent.')
   ]

@@ -225,8 +225,9 @@ export function mapCommandError(commandName, runResult) {
     return {
       code: 'MERGE_CONFLICT',
       title: 'Resolve conflicts before continuing',
-      message:
-        'This action stopped because merge conflicts were detected. Resolve conflicts, then retry your branch or update action.',
+      message: commandName === 'update'
+        ? 'You and someone else changed the same file. Choose which version to keep on the Save tab.'
+        : 'This action stopped because merge conflicts were detected. Resolve conflicts, then retry your branch or update action.',
       technicalDetails: details
     }
   }
@@ -284,6 +285,28 @@ export function mapCommandError(commandName, runResult) {
       code: 'REMOTE_EXISTS',
       title: 'That remote name is already used',
       message: 'This project already has a remote with this name. Pick a different name.',
+      technicalDetails: details || stdout.trim()
+    }
+  }
+
+  // Someone else sent first. "[rejected]" is Git's own refusal; "[remote rejected]" (a server rule) is not this.
+  if (commandName === 'push' && /\[rejected\] \((?:fetch first|non-fast-forward)\)/.test(`${stdout}\n${stderr}`)) {
+    return {
+      code: 'OTHER_END_AHEAD',
+      title: 'Get updates first',
+      message: 'There are newer saves at the other end. Press Get updates, then send again.',
+      technicalDetails: details || stdout.trim()
+    }
+  }
+
+  // A drive that is not plugged in, a share that is not connected, a folder that was moved.
+  const gone = (commandName === 'push' || commandName === 'update') &&
+    /fatal: '([^'\n]+)' does not appear to be a git repository/.exec(`${stdout}\n${stderr}`)
+  if (gone) {
+    return {
+      code: 'OTHER_END_MISSING',
+      title: 'The other end was not found',
+      message: `The other end was not found: ${gone[1]}. Is the drive plugged in, or the share connected?`,
       technicalDetails: details || stdout.trim()
     }
   }

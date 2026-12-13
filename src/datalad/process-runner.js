@@ -54,6 +54,9 @@ function childEnv(extra = {}) {
   // A dataset's committed .datalad/config can name datalad.clone.reckless (e.g. shared-0777, which
   // makes every subdataset's .git world-writable); an empty environment value overrides it.
   env.DATALAD_CLONE_RECKLESS = ''
+  // After cloning from a folder, DataLad runs git inside that folder to copy its remotes. In a bare backup folder that
+  // is refused by safe.bareRepository=explicit above, and the clone failed. Skip that step; the guard stays.
+  env.DATALAD_INSTALL_INHERIT__LOCAL__ORIGIN = '0'
   env.NoDefaultCurrentDirectoryInExePath = '1'
   return env
 }

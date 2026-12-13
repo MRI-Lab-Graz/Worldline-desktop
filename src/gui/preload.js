@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
     return () => ipcRenderer.removeListener('updates:changed', listener)
   },
   listDatasets: (projectPath) => ipcRenderer.invoke('adapter:listDatasets', projectPath),
+  leaveOutOfCheck: (projectPath, path) => ipcRenderer.invoke('adapter:leaveOutOfCheck', { projectPath, path }),
   ignoreOsNoiseFiles: (projectPath) => ipcRenderer.invoke('adapter:ignoreOsNoiseFiles', projectPath),
   readGitignore: (projectPath, relativeDatasetPath) =>
     ipcRenderer.invoke('adapter:readGitignore', { projectPath, relativeDatasetPath }),

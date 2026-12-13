@@ -175,6 +175,9 @@ const elements = {
   createProjectNameRow: document.getElementById('create-project-name-row'),
   createProjectPathLabel: document.getElementById('create-project-path-label'),
   createProjectKindRow: document.getElementById('create-project-kind-row'),
+  createPrismDetails: document.getElementById('create-prism-details'),
+  createPrismAuthors: document.getElementById('create-prism-authors'),
+  createPrismKeywords: document.getElementById('create-prism-keywords'),
   createProjectFoundBids: document.getElementById('create-project-found-bids'),
   createProjectFoundBidsRow: document.getElementById('create-project-found-bids-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
@@ -216,6 +219,7 @@ const elements = {
   saveValidityBusy: document.getElementById('save-validity-busy'),
   saveValidityElapsed: document.getElementById('save-validity-elapsed'),
   saveValidityProblems: document.getElementById('save-validity-problems'),
+  saveValidityLeaveOutHint: document.getElementById('save-validity-leaveout-hint'),
   saveValidityRecheck: document.getElementById('save-validity-recheck'),
   messageNudge: document.getElementById('message-nudge'),
   saveTipsToggle: document.getElementById('save-tips-toggle'),
@@ -920,6 +924,15 @@ function updateGetRemoteMode() {
 elements.getRemoteModeUrlRadio.addEventListener('change', updateGetRemoteMode)
 elements.getRemoteModeNetworkRadio.addEventListener('change', updateGetRemoteMode)
 
+// PRISM requires authors and keywords: asked for only when a PRISM study is chosen, the author filled in from the name
+// already set up for saves.
+function updateCreateKindFields() {
+  const prism = document.getElementById('create-kind-prism').checked
+  elements.createPrismDetails.hidden = !prism
+  if (prism && !elements.createPrismAuthors.value) elements.createPrismAuthors.value = state.gitIdentity?.name ?? ''
+}
+for (const radio of document.querySelectorAll('input[name="create-project-kind"]')) radio.addEventListener('change', updateCreateKindFields)
+
 function updateCreateProjectSourceMode() {
   const mode = createMode()
   elements.createRemoteSourcePanel.hidden = mode !== 'remote'
@@ -1197,7 +1210,10 @@ async function runCreateNewProject(targetPath) {
   // Without the markers nothing could recognise the empty project as BIDS or PRISM afterwards. PRISM is BIDS too.
   let failure = ''
   try {
-    if (kind !== 'plain') await api.ensureBidsMarker(targetPath)
+    const asked = kind === 'prism'
+      ? { authors: elements.createPrismAuthors.value.split(';'), keywords: elements.createPrismKeywords.value.split(',') }
+      : undefined
+    if (kind !== 'plain') await api.ensureBidsMarker(targetPath, asked)
     if (kind === 'prism') await api.ensurePrismMarker(targetPath)
   } catch (error) {
     failure = markerFailedNote(kind, error)
@@ -1592,6 +1608,7 @@ async function prepareServerFolders(projectPath, remoteName, button) {
     const prep = await api.prepareSubjectRemotes(projectPath, remoteName, favorites.map((f) => f.address))
     const made = prep?.created?.length ?? 0
     const madeText = `Created ${made} subject ${made === 1 ? 'folder' : 'folders'} on the server.`
+    const added = prep?.folders?.length ?? 0 // a backup folder rather than a server
     if (prep?.failed) {
       prepNote = { text: `Could not check the server folders for your subjects: ${prep.failed}`, tone: 'warning' }
     } else if (prep?.refused?.length > 0) {
@@ -1601,6 +1618,8 @@ async function prepareServerFolders(projectPath, remoteName, button) {
       prepNote = { text: made > 0 ? `${madeText} ${failText}` : `${failText} Sending your saves carried on without it.`, tone: 'warning' }
     } else if (made > 0) {
       prepNote = { text: madeText, tone: 'success' }
+    } else if (added > 0) {
+      prepNote = { text: `Added ${added} ${added === 1 ? 'folder' : 'folders'} to the backup.`, tone: 'success' }
     }
   } catch {
     // The send goes ahead; the server folders can be set up on the next try.
@@ -1626,7 +1645,8 @@ async function finishSend(projectPath, remoteName, result, prepNote, notSentPref
   }
   // A failed send keeps its own error line; the server-folder note would hide it.
   if (prepNote && result?.ok === true) setLastActionState(prepNote.text, prepNote.tone)
-  if (result?.notSent) setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning') // matters more than the note
+  // Matters more than a success note; a note that says why a folder could not be set up says more.
+  if (result?.notSent && prepNote?.tone !== 'warning') setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning')
   if (isSourceRefusal('push', result)) {
     // Learn from the refusal (wording only): a network problem or a stop never gets here.
     try {
@@ -1787,6 +1807,7 @@ async function connectAddRemote() {
       setSetupRemoteNote(text, projectPath)
       return
     }
+    const prepNote = await prepareServerFolders(projectPath, remoteName, elements.addRemoteConnect)
     const pushed = await runWorkflowCommand('push', { projectPath, remoteName }, elements.addRemoteConnect)
     if (!pushed?.ok) {
       const failed = (await undoAddedRemote(projectPath, remoteName)) ? 'Sending your saves did not work, so the remote was not kept.' : `Sending your saves did not work. ${notRemoved}`
@@ -1799,8 +1820,11 @@ async function connectAddRemote() {
       if (!(await undoAddedRemote(projectPath, remoteName))) leftOver = notRemoved
       throw error
     }
-    setLastActionState(`Connected to ${remoteName} and sent your saves.`, 'success')
-    setSetupRemoteNote(`Connected to ${remoteName} and sent your saves.`, projectPath)
+    // Never "sent" when folders were left out.
+    const leftOut = prepNote?.tone === 'warning' ? prepNote.text : pushed.notSent ? notSentText(pushed.notSent, { hasAnalyses: hasAnalyses() }) : null
+    const text = leftOut ? `Connected to ${remoteName}. ${leftOut}` : `Connected to ${remoteName} and sent your saves.`
+    setLastActionState(text, leftOut ? 'warning' : 'success')
+    setSetupRemoteNote(text, projectPath)
   } catch (error) {
     elements.commandOutput.textContent = String(error.message)
     setLastActionState('Add a Remote failed.', 'error')
@@ -2875,7 +2899,7 @@ async function runDataAction(action, button, relativePath) {
       return
     }
     const missing = projectPath === state.rootProjectPath ? state.projectHealthSnapshot?.missingContentCount : null
-    const how = typeof missing === 'number' ? `${missing} ${missing === 1 ? 'file' : 'files'} in this folder are not downloaded yet.` : 'How many files and how big they are is not known.'
+    const how = typeof missing === 'number' ? `${missing} ${missing === 1 ? 'file in this folder is' : 'files in this folder are'} not downloaded yet.` : 'How many files and how big they are is not known.'
     if (!window.confirm(`Download everything that is not on this computer yet?\n\n${how}\nThis can take a long time and use a lot of disk space.\n\nContinue?`)) {
       return
     }
@@ -3651,16 +3675,21 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     if (result.notSent) {
       setLastActionState(notSentText(result.notSent, { hasAnalyses: hasAnalyses() }), 'warning')
     } else if (result.ok) {
+      // A file replaced by two copies must be said here, not only in the details below.
+      const both = result.warnings?.find((warning) => warning.code === 'BOTH_VERSIONS_KEPT')
       setLastActionState(
-        result.warnings?.length
+        both?.message ?? (result.warnings?.length
           ? `${actionLabel(commandName)} completed with advisories.`
-          : `${actionLabel(commandName)} completed.`,
+          : `${actionLabel(commandName)} completed.`),
         result.warnings?.length ? 'warning' : 'success'
       )
     } else if (result.cancelled) {
       setLastActionState('Stopped.', 'warning')
     } else {
-      setLastActionState(`${actionLabel(commandName)} failed.`, 'error')
+      // These name what to do; anything else is read in the details below.
+      const code = result.userError?.code
+      const says = ['OTHER_END_AHEAD', 'OTHER_END_MISSING'].includes(code) || (code === 'MERGE_CONFLICT' && commandName === 'update')
+      setLastActionState(says ? result.userError.message : `${actionLabel(commandName)} failed.`, 'error')
     }
 
     return result
@@ -5317,8 +5346,33 @@ function renderSaveValidity() {
   const lines = problems.slice()
   const moreLine = problems.length ? moreProblemsLine(check.errorCount, problems.length) : null
   if (moreLine) lines.push(moreLine)
-  elements.saveValidityProblems.replaceChildren(...lines.map((line) => Object.assign(document.createElement('li'), { textContent: line })))
+  const items = lines.map((line) => Object.assign(document.createElement('li'), { textContent: line }))
+  const offers = problems.length && Array.isArray(check.leaveOut) ? check.leaveOut : []
+  let offered = 0
+  for (const path of offers) {
+    const item = items[problems.findIndex((line) => line.startsWith(`${path}: `))]
+    if (!item) continue
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'button button-ghost button-mini', textContent: 'Leave out of the check' })
+    button.addEventListener('click', () => void leaveOutOfCheck(state.rootProjectPath, path, button))
+    item.append(' ', button)
+    offered += 1
+  }
+  elements.saveValidityProblems.replaceChildren(...items)
+  elements.saveValidityLeaveOutHint.hidden = offered === 0
   elements.saveValidityRecheck.disabled = check.verdict === 'checking'
+}
+
+async function leaveOutOfCheck(projectPath, path, button) {
+  button.disabled = true
+  try {
+    await api.leaveOutOfCheck(projectPath, path)
+    setLastActionState(`${path} is left out of the check. Save to keep that.`, 'success')
+    await refreshWorkingTreeStatus(projectPath)
+    await refreshValidity(projectPath, { fresh: true })
+  } catch (error) {
+    button.disabled = false
+    setLastActionState(String(error.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error')
+  }
 }
 
 for (const badge of [elements.currentProjectBidsBadge, elements.currentProjectPrismBadge]) {
@@ -5462,6 +5516,7 @@ function renderPublishChecklist() {
     unsaved: tree ? (tree.totalChanged ?? tree.files?.length ?? null) : null,
     hasUpstream: Boolean(health?.hasUpstream),
     ahead: health?.ahead ?? null,
+    notThere: health?.notThere,
     kind: projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }),
     check: state.rootProjectCheck,
     versions: state.ownVersionCount,

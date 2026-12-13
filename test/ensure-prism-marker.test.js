@@ -110,17 +110,35 @@ test('the BIDS marker names DatasetType raw, which PRISM requires', async () => 
   assert.equal(JSON.parse(await readFile(join(root, 'dataset_description.json'), 'utf8')).DatasetType, 'raw')
 })
 
+// PRISM also requires Authors (at least 1) and Keywords (at least 3). The app does not know them, so it asks.
+test('the authors and keywords the person typed are written into the description, and nothing else is made up', async () => {
+  const root = await fresh()
+  await adapter().ensureBidsMarker(root, { authors: [' Ada Lovelace ', '', 'Müller, Jörg'], keywords: ['memory', ' fMRI', 'ageing', ''] })
+  const written = JSON.parse(await readFile(join(root, 'dataset_description.json'), 'utf8'))
+  assert.deepEqual(written.Authors, ['Ada Lovelace', 'Müller, Jörg'])
+  assert.deepEqual(written.Keywords, ['memory', 'fMRI', 'ageing'])
+  const bare = await fresh()
+  await adapter().ensureBidsMarker(bare, { authors: [''], keywords: [] })
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(join(bare, 'dataset_description.json'), 'utf8'))), ['Name', 'DatasetType', 'BIDSVersion'])
+})
+
+test('a description that already has authors keeps them', async () => {
+  const root = await fresh()
+  await writeFile(join(root, 'dataset_description.json'), '{"Name":"x","Authors":["Theirs"]}')
+  await adapter().ensureBidsMarker(root, { authors: ['Mine'], keywords: ['a', 'b', 'c'] })
+  const written = JSON.parse(await readFile(join(root, 'dataset_description.json'), 'utf8'))
+  assert.deepEqual([written.Authors, written.Keywords], [['Theirs'], ['a', 'b', 'c']])
+})
+
 // The validator the app installs, on this computer. Skipped where it is not installed (CI).
-// todo: PRISM's dataset_description schema also requires Authors (at least 1) and Keywords (at least 3), which the app
-// does not know; deciding where they come from (git identity? PRISM Studio's default keywords?) is open.
 const installed = [
   join(homedir(), 'Library', 'Application Support', 'worldline-desktop', 'env', 'bin', 'prism-validator'),
   join(process.env.APPDATA ?? '', 'worldline-desktop', 'env', 'Scripts', 'prism-validator.exe'),
   join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'worldline-desktop', 'env', 'bin', 'prism-validator')
 ].find((path) => existsSync(path))
-test('the real PRISM validator finds the files of a new PRISM project valid', { skip: installed ? false : 'prism-validator not installed', todo: 'Authors and Keywords not written yet', timeout: 300_000 }, async () => {
+test('the real PRISM validator finds the files of a new PRISM project valid', { skip: installed ? false : 'prism-validator not installed', timeout: 300_000 }, async () => {
   const root = await fresh()
-  await adapter().ensureBidsMarker(root)
+  await adapter().ensureBidsMarker(root, { authors: ['A. Researcher'], keywords: ['memory', 'fMRI', 'ageing'] })
   await adapter().ensurePrismMarker(root)
   let stdout
   try {
@@ -150,6 +168,6 @@ test('after the person chose a kind, a failed marker write is shown, not swallow
 test('the PRISM choice says when the Save check starts', () => {
   const html = read('src/gui/renderer/index.html')
   assert.match(html, /From the second Save on, the app checks it with PRISM\./)
-  assert.match(html, /Open the project in PRISM Studio to add authors and keywords first\./)
+  assert.match(html, /id="create-prism-authors"[\s\S]*id="create-prism-keywords"[\s\S]*PRISM asks for both before data can be sent\./)
   assert.doesNotMatch(html, /Each Save checks it with PRISM/)
 })

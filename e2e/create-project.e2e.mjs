@@ -159,3 +159,19 @@ test('with the validator saying valid, a new PRISM project saves the first and t
   await said('Saved')
   assert.match(tracked(path), /notes\.txt/)
 })
+
+test('a PRISM study asks for authors and keywords, and writes what was typed', async () => {
+  await click('#create-source-new')
+  await click('#create-kind-plain')
+  assert.equal(await run(() => document.getElementById('create-prism-details').hidden), true)
+  await click('#create-kind-prism')
+  assert.equal(await run(() => document.getElementById('create-prism-details').hidden), false)
+  assert.equal(await run(() => document.getElementById('create-prism-authors').value), 'E2E Test', 'filled from the name set up for saves')
+  await run(() => {
+    document.getElementById('create-prism-authors').value = 'Ada Lovelace; Müller, Jörg'
+    document.getElementById('create-prism-keywords').value = 'memory, fMRI , ageing'
+  })
+  const path = await create('prism three', 'prism')
+  const written = JSON.parse(await readFile(join(path, 'dataset_description.json'), 'utf8'))
+  assert.deepEqual([written.Authors, written.Keywords], [['Ada Lovelace', 'Müller, Jörg'], ['memory', 'fMRI', 'ageing']])
+})

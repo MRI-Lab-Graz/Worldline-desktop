@@ -8,6 +8,12 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **Send needs valid data.** In a BIDS or PRISM project, Send is refused unless everything is saved and a fresh check passes. Deleting the project's marker file does not get around this. If the check cannot run (validator missing, no readable report, stopped, too slow), Send is refused too. Only the branch you are on is sent.
 - **Buttons:** **Validate and save** in BIDS and PRISM projects. With a server connected, **Save and send** (checks once) and a second button that saves on this computer only. The Sync tab says which branch is sent and which stay on this computer.
 - Merges and updates are not checked when they are made, but are now caught when you Send.
+- **Fixed: a backup to a folder or drive now holds everything.** Participant folders were left out, while the app said your saves were sent. After updating, press **Send my saves** once to add them.
+- **Fixed: a colleague can get a copy from your backup folder.** It used to stop with "Clone failed".
+- **Never "synced" while something is only here.** The Sync tab, the status line and "Before you publish" name folders that the other end does not have.
+- **Messages say what to do:** get updates first when someone else sent first; check the drive or share when it is not there; choose on the Save tab after a conflict.
+- **BIDS problems are easier to read**, and a file or folder that is not part of BIDS can be left out of the check with one button (`.bidsignore`). It is still saved and sent. Thumbs.db and Office lock files no longer stop a send, and lock files are no longer saved.
+- **New PRISM study:** the app asks for authors and keywords, which PRISM needs before data can be sent.
 
 ## 0.9.0
 

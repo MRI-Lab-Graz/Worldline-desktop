@@ -2898,7 +2898,7 @@ async function runDataAction(action, button, relativePath) {
       return
     }
     const missing = projectPath === state.rootProjectPath ? state.projectHealthSnapshot?.missingContentCount : null
-    const how = typeof missing === 'number' ? `${missing} ${missing === 1 ? 'file' : 'files'} in this folder are not downloaded yet.` : 'How many files and how big they are is not known.'
+    const how = typeof missing === 'number' ? `${missing} ${missing === 1 ? 'file in this folder is' : 'files in this folder are'} not downloaded yet.` : 'How many files and how big they are is not known.'
     if (!window.confirm(`Download everything that is not on this computer yet?\n\n${how}\nThis can take a long time and use a lot of disk space.\n\nContinue?`)) {
       return
     }

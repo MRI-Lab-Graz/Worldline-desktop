@@ -24,7 +24,7 @@ they are (`safe.bareRepository=explicit`, trust gate, validation).
 | 3 | Rejected send / missing drive: generic error | `mapCommandError` knows neither. |
 | 4 | Stray files block Send, in jargon | The gate shows the validator's line as it is; files git never sends also block. |
 | 5a | New PRISM project can never be sent | The app writes no `Authors` or `Keywords`. |
-| 5b | anat-only / beh-only PRISM: "No subjects found" | Upstream bug in prism-validator 1.26.1 and 1.27.0, studies without `ses-*` folders only: `_validate_subject` skips BIDS modality folders in a BIDS run before counting their subject. Issue drafted 2026-12-13, not yet filed. |
+| 5b | anat-only / beh-only PRISM: "No subjects found" | Upstream bug in prism-validator 1.26.1 and 1.27.0, studies without `ses-*` folders only: `_validate_subject` skips BIDS modality folders in a BIDS run before counting their subject. Fixed in prism-studio PR #404 (not released as of 2026-12-13). |
 | 6 | Merge conflict: Sync tab says only "Get updates failed" | No message for the conflict outside the Save tab. |
 
 ---
@@ -103,8 +103,9 @@ is a prepared folder backup (bare + annex): for each installed nested dataset, s
 
 ## Decisions for the user (not built without a yes)
 
-1. **5b, the validator bug.** Fix it in PRISM Studio (call `_count_modality_files` before the `continue`), release,
-   bump the pin. Recommended over hiding the error in Worldline.
+1. **5b, the validator bug: no Worldline change.** Once a prism-validator release holds PR #404, bump the pin in
+   `build/prism-requirements.txt` and `PRISM_MARKER_VERSION`, after testing on Windows. Until then behaviour-only and
+   structural-only studies without sessions cannot be sent.
 2. **A colleague pushing to a shared backup** is asked about each subject folder unless they pick "Trust everything
    inside this folder" at the first question. Changing that relaxes the trust gate.
 

@@ -220,7 +220,7 @@ const BIDS_TOP_LEVEL_DIR_NAMES = ['rawdata', 'derivatives', 'sourcedata']
 // Written to each dataset's .git/info/exclude (untracked, local-only) rather
 // than the shared .gitignore — these are artifacts of the researcher's own
 // OS, not something to commit and push to collaborators/the studies server.
-const OS_NOISE_PATTERNS = ['.DS_Store', '._*', 'Thumbs.db', 'desktop.ini']
+const OS_NOISE_PATTERNS = ['.DS_Store', '._*', 'Thumbs.db', 'desktop.ini', '~$*'] // ~$*: Office lock files
 // pip/pipx launchers embed the installing Python's path; these are the OS errors when it is gone.
 const BROKEN_LAUNCHER_PATTERN = /(fatal error in launcher|bad interpreter)/i
 const NO_COMMITS_PATTERN = /(does not have any commits yet|has no commits yet)/i
@@ -414,9 +414,38 @@ export class DataLadAdapter {
     }
 
     const name = metadata.name?.trim() || basename(projectPath)
-    const content = `${JSON.stringify({ ...(fields ?? { Name: name, DatasetType: 'raw' }), BIDSVersion: '1.8.0' }, null, 2)}\n`
+    const description = { ...(fields ?? { Name: name, DatasetType: 'raw' }), BIDSVersion: '1.8.0' }
+    // PRISM requires both; only what the person typed is written, and never over what is there.
+    for (const [key, typed] of [['Authors', metadata.authors], ['Keywords', metadata.keywords]]) {
+      const values = (Array.isArray(typed) ? typed : []).filter((value) => typeof value === 'string').map((value) => value.trim()).filter(Boolean).slice(0, 50)
+      if (values.length > 0 && description[key] === undefined) description[key] = values
+    }
+    const content = `${JSON.stringify(description, null, 2)}\n`
     await writeFile(markerPath, content, { encoding: 'utf8', flag: current === undefined ? 'wx' : 'w' })
     return { created: true, markerPath }
+  }
+
+  // Adds one file or folder to .bidsignore, BIDS' own way to keep something in a study without checking it. Only what
+  // exists, outside the participant folders (there a misnamed scan would be hidden), and never through a link.
+  async leaveOutOfCheck(projectPath, relativePath) {
+    await this.#ensureGitProject(projectPath)
+    const refuse = () => new Error('This cannot be left out of the check.')
+    if (typeof relativePath !== 'string' || /[\r\n\0\\]/.test(relativePath)) throw refuse()
+    const segments = relativePath.split('/')
+    if (isAbsolute(relativePath) || segments.some((name) => !name || name.startsWith('.')) || /^sub-/i.test(segments[0])) throw refuse()
+    if (!(await lstat(join(projectPath, ...segments)).catch(() => null))) throw refuse()
+
+    const file = join(projectPath, '.bidsignore')
+    const refusal = await this.#analysisGate(this.runner, 'addIgnorePatterns', { projectPath, paths: ['.bidsignore'] })
+    if (refusal) throw Object.assign(new Error(refusal.message), { code: refusal.code })
+    const info = await lstat(file).catch(() => null)
+    if (info && !info.isFile()) throw new Error('.bidsignore is a link or a folder, so nothing was changed.')
+    const content = info ? await readFile(file, 'utf8') : ''
+    const line = `/${segments.join('/').replace(/[*?[\]]/g, '\\$&').replace(/ $/, '\\ ')}`
+    if (content.split(/\r?\n/).includes(line)) return { added: false }
+    const joined = content === '' || content.endsWith('\n') ? content : `${content}\n`
+    await writeFile(file, `${joined}${line}\n`, { encoding: 'utf8', flag: info ? 'w' : 'wx' })
+    return { added: true }
   }
 
   // The least PRISM Studio's own new project.json holds (_create_project_metadata, new_marker), so a new folder is

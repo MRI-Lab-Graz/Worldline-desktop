@@ -174,6 +174,9 @@ const elements = {
   createProjectNameRow: document.getElementById('create-project-name-row'),
   createProjectPathLabel: document.getElementById('create-project-path-label'),
   createProjectKindRow: document.getElementById('create-project-kind-row'),
+  createPrismDetails: document.getElementById('create-prism-details'),
+  createPrismAuthors: document.getElementById('create-prism-authors'),
+  createPrismKeywords: document.getElementById('create-prism-keywords'),
   createProjectFoundBids: document.getElementById('create-project-found-bids'),
   createProjectFoundBidsRow: document.getElementById('create-project-found-bids-row'),
   createRemoteSourcePanel: document.getElementById('create-remote-source-panel'),
@@ -215,6 +218,7 @@ const elements = {
   saveValidityBusy: document.getElementById('save-validity-busy'),
   saveValidityElapsed: document.getElementById('save-validity-elapsed'),
   saveValidityProblems: document.getElementById('save-validity-problems'),
+  saveValidityLeaveOutHint: document.getElementById('save-validity-leaveout-hint'),
   saveValidityRecheck: document.getElementById('save-validity-recheck'),
   messageNudge: document.getElementById('message-nudge'),
   saveTipsToggle: document.getElementById('save-tips-toggle'),
@@ -919,6 +923,15 @@ function updateGetRemoteMode() {
 elements.getRemoteModeUrlRadio.addEventListener('change', updateGetRemoteMode)
 elements.getRemoteModeNetworkRadio.addEventListener('change', updateGetRemoteMode)
 
+// PRISM requires authors and keywords: asked for only when a PRISM study is chosen, the author filled in from the name
+// already set up for saves.
+function updateCreateKindFields() {
+  const prism = document.getElementById('create-kind-prism').checked
+  elements.createPrismDetails.hidden = !prism
+  if (prism && !elements.createPrismAuthors.value) elements.createPrismAuthors.value = state.gitIdentity?.name ?? ''
+}
+for (const radio of document.querySelectorAll('input[name="create-project-kind"]')) radio.addEventListener('change', updateCreateKindFields)
+
 function updateCreateProjectSourceMode() {
   const mode = createMode()
   elements.createRemoteSourcePanel.hidden = mode !== 'remote'
@@ -1196,7 +1209,10 @@ async function runCreateNewProject(targetPath) {
   // Without the markers nothing could recognise the empty project as BIDS or PRISM afterwards. PRISM is BIDS too.
   let failure = ''
   try {
-    if (kind !== 'plain') await api.ensureBidsMarker(targetPath)
+    const asked = kind === 'prism'
+      ? { authors: elements.createPrismAuthors.value.split(';'), keywords: elements.createPrismKeywords.value.split(',') }
+      : undefined
+    if (kind !== 'plain') await api.ensureBidsMarker(targetPath, asked)
     if (kind === 'prism') await api.ensurePrismMarker(targetPath)
   } catch (error) {
     failure = markerFailedNote(kind, error)
@@ -5328,8 +5344,33 @@ function renderSaveValidity() {
   const lines = problems.slice()
   const moreLine = problems.length ? moreProblemsLine(check.errorCount, problems.length) : null
   if (moreLine) lines.push(moreLine)
-  elements.saveValidityProblems.replaceChildren(...lines.map((line) => Object.assign(document.createElement('li'), { textContent: line })))
+  const items = lines.map((line) => Object.assign(document.createElement('li'), { textContent: line }))
+  const offers = problems.length && Array.isArray(check.leaveOut) ? check.leaveOut : []
+  let offered = 0
+  for (const path of offers) {
+    const item = items[problems.findIndex((line) => line.startsWith(`${path}: `))]
+    if (!item) continue
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'button button-ghost button-mini', textContent: 'Leave out of the check' })
+    button.addEventListener('click', () => void leaveOutOfCheck(state.rootProjectPath, path, button))
+    item.append(' ', button)
+    offered += 1
+  }
+  elements.saveValidityProblems.replaceChildren(...items)
+  elements.saveValidityLeaveOutHint.hidden = offered === 0
   elements.saveValidityRecheck.disabled = check.verdict === 'checking'
+}
+
+async function leaveOutOfCheck(projectPath, path, button) {
+  button.disabled = true
+  try {
+    await api.leaveOutOfCheck(projectPath, path)
+    setLastActionState(`${path} is left out of the check. Save to keep that.`, 'success')
+    await refreshWorkingTreeStatus(projectPath)
+    await refreshValidity(projectPath, { fresh: true })
+  } catch (error) {
+    button.disabled = false
+    setLastActionState(String(error.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error')
+  }
 }
 
 for (const badge of [elements.currentProjectBidsBadge, elements.currentProjectPrismBadge]) {

@@ -365,6 +365,7 @@ test('ignoreOsNoiseFiles writes OS noise patterns to .git/info/exclude for the r
   assert.match(content, /^\._\*$/m)
   assert.match(content, /^Thumbs\.db$/m)
   assert.match(content, /^desktop\.ini$/m)
+  assert.match(content, /^~\$\*$/m) // Office lock files
 })
 
 test('ignoreOsNoiseFiles is idempotent and preserves pre-existing custom exclude entries', async () => {

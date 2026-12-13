@@ -700,6 +700,11 @@ handle('adapter:readGitignore', async (_event, payload = {}) => {
   return adapter.readGitignore(payload.projectPath, payload.relativeDatasetPath)
 })
 
+handle('adapter:leaveOutOfCheck', async (_event, payload = {}) => {
+  requireAuthorizedRoot(payload.projectPath)
+  return adapter.leaveOutOfCheck(payload.projectPath, payload.path)
+})
+
 handle('adapter:addIgnorePatterns', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   return adapter.addIgnorePatterns(payload.projectPath, payload.relativeDatasetPaths, payload.patterns)

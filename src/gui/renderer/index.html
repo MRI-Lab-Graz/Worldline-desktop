@@ -463,7 +463,18 @@
                 <input type="radio" name="create-project-kind" id="create-kind-prism" value="prism" />
                 PRISM study
               </label>
-              <p class="hint-inline">A BIDS study that also holds surveys and other measures. From the second Save on, the app checks it with PRISM. Open the project in PRISM Studio to add authors and keywords first.</p>
+              <p class="hint-inline">A BIDS study that also holds surveys and other measures. From the second Save on, the app checks it with PRISM.</p>
+              <div id="create-prism-details" hidden>
+                <label class="field">
+                  <span>Authors (separate with ;)</span>
+                  <input id="create-prism-authors" type="text" placeholder="Ada Lovelace; Alan Turing" />
+                </label>
+                <label class="field">
+                  <span>Keywords (3 or more, separated by commas)</span>
+                  <input id="create-prism-keywords" type="text" placeholder="memory, fMRI, ageing" />
+                </label>
+                <p class="hint-inline">PRISM asks for both before data can be sent. You can also add them later in PRISM Studio.</p>
+              </div>
             </fieldset>
 
             <p class="hint-inline" id="create-project-path-hint">
@@ -649,6 +660,7 @@
                 <p id="save-validity-elapsed" class="lede-small" aria-hidden="true"></p>
               </div>
               <ul id="save-validity-problems" class="validity-problems"></ul>
+              <p id="save-validity-leaveout-hint" class="hint-inline" hidden>A file that is not BIDS can go into the <code>code</code> or <code>sourcedata</code> folder, or be left out of the check. A file left out is still saved and sent.</p>
               <button id="save-validity-recheck" class="button button-ghost button-inline" type="button">Check again</button>
             </section>
           </div>

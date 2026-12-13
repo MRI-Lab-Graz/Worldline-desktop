@@ -24,7 +24,7 @@ they are (`safe.bareRepository=explicit`, trust gate, validation).
 | 3 | Rejected send / missing drive: generic error | `mapCommandError` knows neither. |
 | 4 | Stray files block Send, in jargon | The gate shows the validator's line as it is; files git never sends also block. |
 | 5a | New PRISM project can never be sent | The app writes no `Authors` or `Keywords`. |
-| 5b | anat-only / beh-only PRISM: "No subjects found" | Upstream bug in prism-validator 1.26.1 and 1.27.0: `_validate_subject` skips BIDS modality folders when run with `--bids`, before counting their subject. |
+| 5b | anat-only / beh-only PRISM: "No subjects found" | Upstream bug in prism-validator 1.26.1 and 1.27.0, studies without `ses-*` folders only: `_validate_subject` skips BIDS modality folders in a BIDS run before counting their subject. Issue drafted 2026-12-13, not yet filed. |
 | 6 | Merge conflict: Sync tab says only "Get updates failed" | No message for the conflict outside the Save tab. |
 
 ---

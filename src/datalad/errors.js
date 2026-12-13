@@ -288,6 +288,28 @@ export function mapCommandError(commandName, runResult) {
     }
   }
 
+  // Someone else sent first. "[rejected]" is Git's own refusal; "[remote rejected]" (a server rule) is not this.
+  if (commandName === 'push' && /\[rejected\] \((?:fetch first|non-fast-forward)\)/.test(`${stdout}\n${stderr}`)) {
+    return {
+      code: 'OTHER_END_AHEAD',
+      title: 'Get updates first',
+      message: 'There are newer saves at the other end. Press Get updates, then send again.',
+      technicalDetails: details || stdout.trim()
+    }
+  }
+
+  // A drive that is not plugged in, a share that is not connected, a folder that was moved.
+  const gone = (commandName === 'push' || commandName === 'update') &&
+    /fatal: '([^'\n]+)' does not appear to be a git repository/.exec(`${stdout}\n${stderr}`)
+  if (gone) {
+    return {
+      code: 'OTHER_END_MISSING',
+      title: 'The other end was not found',
+      message: `The other end was not found: ${gone[1]}. Is the drive plugged in, or the share connected?`,
+      technicalDetails: details || stdout.trim()
+    }
+  }
+
   // Git refuses a push to the branch that is open in a normal (non-bare) copy on the server. Push only.
   if (commandName === 'push' && hasPattern(`${stderr}\n${stdout}`, /branch is currently checked out/)) {
     return {

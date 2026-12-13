@@ -2222,6 +2222,9 @@ export class DataLadAdapter {
     if (/permission denied|authentication failed|could not read (username|password)|terminal prompts disabled/i.test(said)) {
       return { ok: false, reason: 'The server asked for a password, and a check never asks for one.' }
     }
+    if (/does not appear to be a git repository/.test(said)) {
+      return { ok: false, reason: 'The other end was not found. Is the drive plugged in, or the share connected?' }
+    }
     return { ok: false, reason: 'The server could not be reached.' }
   }
 

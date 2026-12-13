@@ -3667,7 +3667,9 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     } else if (result.cancelled) {
       setLastActionState('Stopped.', 'warning')
     } else {
-      setLastActionState(`${actionLabel(commandName)} failed.`, 'error')
+      // These two name what to do; anything else is read in the details below.
+      const said = ['OTHER_END_AHEAD', 'OTHER_END_MISSING'].includes(result.userError?.code) ? result.userError.message : null
+      setLastActionState(said ?? `${actionLabel(commandName)} failed.`, 'error')
     }
 
     return result

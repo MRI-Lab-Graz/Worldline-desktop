@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchApp } from './electron-driver.mjs'
@@ -42,4 +42,12 @@ test('connecting a backup folder sends the participant folders too', async () =>
   const copy = join(backup, 'sub-01')
   const branch = git('-C', join(projectPath, 'sub-01'), 'branch', '--show-current').replace(/^adjusted\/(.+)\(.*$/, '$1')
   assert.match(git('--git-dir', copy, 'annex', 'find', `--branch=${branch}`, '--in=here'), /T1w\.bin/)
+})
+
+test('with the drive gone, Send says what to check', async () => {
+  await rename(backup, `${backup} unplugged`)
+  await app.page.waitForFunction(() => !document.getElementById('publish-project').disabled, undefined, { timeout: 60_000 })
+  await app.page.evaluate(() => document.getElementById('publish-project').click())
+  await app.page.waitForFunction(() => /not found|failed/i.test(document.getElementById('last-action-state').textContent), undefined, { timeout: 120_000 })
+  assert.match(await app.page.textContent('#last-action-state'), /^The other end was not found: .*usb stick[^.]*\. Is the drive plugged in/)
 })

@@ -16,13 +16,17 @@ export function computeSyncStatusChip(health) {
     return { tone: 'neutral', label: `Tracking ${health.upstream}` }
   }
 
-  if (health.ahead === 0 && health.behind === 0) {
+  const away = health.notThere?.length ?? 0
+  if (health.ahead === 0 && health.behind === 0 && away === 0) {
     return { tone: 'good', label: `In sync with ${health.upstream}` }
   }
 
   const parts = []
   if (health.ahead > 0) {
     parts.push(`${health.ahead} not sent yet`)
+  }
+  if (away > 0) {
+    parts.push(`${plural(away, 'folder', 'folders')} only on this computer`)
   }
   if (health.behind > 0) {
     parts.push(`${health.behind} to get`)

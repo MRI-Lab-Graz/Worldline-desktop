@@ -119,3 +119,13 @@ test('a nested folder named like a part of the repository is refused', { skip },
   assert.deepEqual([prep.folders, prep.refused.map((r) => r.name)], [['sub-01'], ['hooks']])
   assert.deepEqual((await readdir(join(backup, 'hooks'))).sort(), before)
 })
+
+test('a participant folder that is not at the other end is named, and gone from the list once it is sent', { skip }, async () => {
+  const { adapter, project, prepare, ok } = await connected()
+  await ok('push', { projectPath: project, remoteName: 'usb' })
+  await adapter.trackRemote(project, 'usb')
+  assert.deepEqual((await adapter.getProjectHealth(project)).notThere, ['sub-01'])
+  await prepare()
+  await ok('push', { projectPath: project, remoteName: 'usb' })
+  assert.deepEqual((await adapter.getProjectHealth(project)).notThere, [])
+})

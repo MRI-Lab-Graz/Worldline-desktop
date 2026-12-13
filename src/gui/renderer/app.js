@@ -5469,6 +5469,7 @@ function renderPublishChecklist() {
     unsaved: tree ? (tree.totalChanged ?? tree.files?.length ?? null) : null,
     hasUpstream: Boolean(health?.hasUpstream),
     ahead: health?.ahead ?? null,
+    notThere: health?.notThere,
     kind: projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }),
     check: state.rootProjectCheck,
     versions: state.ownVersionCount,

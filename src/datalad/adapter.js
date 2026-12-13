@@ -2234,20 +2234,23 @@ export class DataLadAdapter {
       this.getSourceAccepts(projectPath)
     ])
 
+    const nested = await this.#withNestedUnsent(projectPath, sync)
+
     return {
       projectPath,
       ...sync,
-      ahead: await this.#withNestedUnsent(projectPath, sync),
+      ...nested,
       ...missingContent,
       sourceAccepts
     }
   }
 
   // Send also sends the nested folders (push -r), so their unsent saves count too. null = could not tell, never 0.
-  // A nested folder without that remote is skipped: Send cannot send it.
+  // A nested folder without that remote has nothing to count: Send cannot send it, so it is named in notThere.
   async #withNestedUnsent(projectPath, { upstream, ahead }) {
+    const notThere = []
     if (!Number.isInteger(ahead)) {
-      return ahead
+      return { ahead, notThere }
     }
     const remoteName = upstream.split('/')[0]
     const nested = (await this.listDatasets(projectPath)).filter((dataset) => dataset.kind !== 'root')
@@ -2256,9 +2259,11 @@ export class DataLadAdapter {
     // At most 8 at a time (Windows spawns are slow).
     await Promise.all(Array.from({ length: Math.min(8, nested.length) }, async () => {
       while (next < nested.length && total !== null) {
-        const { path } = nested[next++]
+        const { path, relativePath } = nested[next++]
         // An uninstalled nested folder is empty: git there would answer for the parent project.
-        if (!(await fileExists(join(path, '.git'))) || (await this.runner.run('git', ['-C', path, 'remote', 'get-url', remoteName])).failed) {
+        if (!(await fileExists(join(path, '.git')))) continue
+        if ((await this.runner.run('git', ['-C', path, 'remote', 'get-url', remoteName])).failed) {
+          notThere.push(relativePath)
           continue
         }
         const current = this.#firstLine((await this.runner.run('git', ['-C', path, 'branch', '--show-current'])).stdout) ?? ''
@@ -2268,7 +2273,9 @@ export class DataLadAdapter {
         total = count.failed || !Number.isFinite(unsent) || total === null ? null : total + unsent
       }
     }))
-    return total
+    // An analysis never sends the raw folders it was made from.
+    const analysis = notThere.length > 0 && await inAnalysis(this.runner, projectPath)
+    return { ahead: total, notThere: notThere.filter((path) => !analysis || isDerivatives(path.split('/')[0])).sort() }
   }
 
   async #checkPython() {

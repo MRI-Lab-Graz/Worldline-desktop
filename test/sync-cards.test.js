@@ -304,3 +304,20 @@ test('a click-started download from one remote (fetchRemote) also stops a runnin
     assert.equal(new Function('PUSHES', 'FETCHES', 'payload', `return ${stops}`)(new Set(['push', 'pushTags']), new Set(['fetchRemote']), { commandName }), true, commandName)
   }
 })
+
+test('folders that exist only here are never "synced"', () => {
+  const health = { hasUpstream: true, ahead: 0, behind: 0, notThere: ['sub-01', 'sub-02', 'sub-03', 'sub-04'] }
+  assert.deepEqual(describeCheck({ health, check: { ok: true, at: 0 }, unsaved: 0, time: () => '14:05' }),
+    { tone: 'waiting', text: 'Waiting: 4 folders only on this computer (sub-01, sub-02, sub-03, …). Checked at 14:05.', trusted: true })
+  assert.match(describeCheck({ health: { ...health, notThere: ['sub-01'] }, check: null, unsaved: 0 }).text, /1 folder only on this computer \(sub-01\)\./)
+})
+
+test('the Send button and the status line do not say "nothing to send" about folders that are only here', async () => {
+  const health = { hasUpstream: true, upstream: 'usb/main', ahead: 0, behind: 0, notThere: ['sub-01'] }
+  assert.equal(describeSync(health).publish.countText, '1 folder not there')
+  const { computeSyncStatusChip } = await import('../src/gui/renderer/project-health-chips.js')
+  assert.deepEqual(computeSyncStatusChip(health), { tone: 'warning', label: '1 folder only on this computer' })
+  const { publishChecklist } = await import('../src/gui/renderer/publish-check.js')
+  assert.deepEqual(publishChecklist({ unsaved: 0, hasUpstream: true, ahead: 0, notThere: ['sub-01'] }).find((i) => i.id === 'sent'),
+    { id: 'sent', ok: false, text: '1 folder is only on this computer.' })
+})

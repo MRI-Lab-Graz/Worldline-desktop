@@ -5,12 +5,14 @@ const known = (n) => Number.isFinite(n)
 
 /**
  * @param {{ unsaved?: number|null, hasUpstream?: boolean, ahead?: number|null, kind?: 'flat'|'bids'|'prism', check?: { verdict?: string }|null,
- *   versions?: number|null, description?: { License?: unknown, Authors?: unknown }|null } | null | undefined} health
- * description: the parsed dataset_description.json, or null when that file is not there (then no license item).
- * @returns {Array<{ id: 'saved'|'sent'|'valid'|'version'|'license', ok: boolean, text: string }>}
+ *   versions?: number|null, description?: { License?: unknown, Authors?: unknown }|null,
+ *   docs?: { readme: boolean, license: boolean }|null } | null | undefined} health
+ * description: the parsed dataset_description.json, or null when that file is not there (then a LICENSE file counts).
+ * docs: which of those files are in the project's top folder; null when not known.
+ * @returns {Array<{ id: 'saved'|'sent'|'valid'|'version'|'readme'|'license', ok: boolean, text: string }>}
  */
 export function publishChecklist(health) {
-  const { unsaved, hasUpstream, ahead, notThere, kind, check, versions, description } = health ?? {}
+  const { unsaved, hasUpstream, ahead, kind, check, versions, description, docs } = health ?? {}
   const item = (id, ok, text) => ({ id, ok, text })
   const list = [
     unsaved === 0
@@ -37,6 +39,11 @@ export function publishChecklist(health) {
       ? item('version', true, 'A version is marked, so a paper can name this exact state.')
       : item('version', false, 'No version is marked yet. Mark one in History so a paper can name this exact state.')
   )
+  list.push(
+    docs?.readme
+      ? item('readme', true, 'There is a README file.')
+      : item('readme', false, docs ? 'No README file yet. Add one that says what the data is.' : 'Not checked yet whether there is a README file.')
+  )
   if (description?.unreadable === true) {
     list.push(item('license', false, 'Could not read dataset_description.json. Check that it is valid JSON.'))
   } else if (description && typeof description === 'object') {
@@ -46,6 +53,12 @@ export function publishChecklist(health) {
       license && authors
         ? item('license', true, 'The license and the authors are named.')
         : item('license', false, `${license ? '' : 'No license is named. '}${authors ? '' : 'No authors are named. '}Add them to dataset_description.json.`.trim())
+    )
+  } else {
+    list.push(
+      docs?.license
+        ? item('license', true, 'There is a license file.')
+        : item('license', false, docs ? 'No license file. Add one so others know what they may do with the data.' : 'Not checked yet whether there is a license file.')
     )
   }
   return list

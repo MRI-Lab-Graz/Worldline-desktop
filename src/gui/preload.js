@@ -92,6 +92,7 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
   getFileDiff: (projectPath, request) => ipcRenderer.invoke('adapter:getFileDiff', { projectPath, request }),
   listChangesSince: (projectPath, commitHash) => ipcRenderer.invoke('adapter:listChangesSince', { projectPath, commitHash }),
   readDatasetDescription: (projectPath) => ipcRenderer.invoke('adapter:readDatasetDescription', projectPath),
+  readTopLevelDocs: (projectPath) => ipcRenderer.invoke('adapter:readTopLevelDocs', projectPath),
   listOwnTags: (projectPath) => ipcRenderer.invoke('adapter:listOwnTags', projectPath),
   getProjectHealth: (projectPath) => ipcRenderer.invoke('adapter:getProjectHealth', projectPath),
   clearRepositoryLock: (projectPath) => ipcRenderer.invoke('adapter:clearRepositoryLock', projectPath),

@@ -48,7 +48,7 @@ clear provenance, and a controlled path for urgent corrections.
 
    ![History: the save history, newest first](../_static/screenshots/06-time-machine.png)
 
-10. Send the updated branches with **Send my saves**. On the **Sync** tab, **Publish your data…** shows a **Before you publish** list that shows what is still open: everything saved, everything sent, the data check (BIDS and PRISM projects), a marked version, and a license and authors in `dataset_description.json` (when that file exists). **Where to publish** says in one line each when to choose OpenNeuro, Zenodo or OSF.
+10. Send the updated branches with **Send my saves**. On the **Sync** tab, **Publish your data…** shows a **Before you publish** list that shows what is still open: everything saved, everything sent, the data check (BIDS and PRISM projects), a marked version, a README file, and a license (a license file, or the license and authors in `dataset_description.json` when that file exists). A note under the list reminds you to look for personal data yourself: names, birth dates and faces in scans. **Where to publish** says in one line each when to choose OpenNeuro, Zenodo or OSF.
 
     ![Sync: Get updates and Send my saves, with where your saves are shared above](../_static/screenshots/11-sync.png)
 

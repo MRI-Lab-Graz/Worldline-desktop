@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
@@ -366,6 +366,23 @@ export class DataLadAdapter {
     const isRepository = names.has('.git') || names.has('.datalad')
 
     return { folderPath, exists: true, isDirectory: true, isEmpty: entries.length === 0, isRepository, study, subjects: subjectDirs.length }
+  }
+
+  // For the pre-publish list: is there a README and a license file in the top folder? Names only, nothing is opened
+  // or followed. A link counts only when it is an annexed file (locked: a link into .git/annex). null = not readable.
+  async readTopLevelDocs(projectPath) {
+    const entries = await readdir(projectPath, { withFileTypes: true }).catch(() => null)
+    if (!entries) return null
+    const has = async (name) => {
+      for (const entry of entries.filter((candidate) => name.test(candidate.name))) {
+        if (entry.isFile()) return true
+        if (!entry.isSymbolicLink()) continue
+        const target = await readlink(join(projectPath, entry.name)).catch(() => '')
+        if (target.replaceAll('\\', '/').includes('.git/annex/objects/')) return true
+      }
+      return false
+    }
+    return { readme: await has(/^readme(\..+)?$/i), license: await has(/^(licen[cs]e|copying)(\..+)?$/i) }
   }
 
   // For the pre-publish list: License and Authors from dataset_description.json, and nothing else. null = no such

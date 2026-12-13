@@ -148,6 +148,7 @@ const state = {
   rootProjectCheck: null,
   ownVersionCount: null, // versions this person marked; null = not known
   projectDescription: null, // License and Authors from dataset_description.json; null = no such file
+  topLevelDocs: null, // { readme, license } files in the top folder; null = not known
   rootProjectCheckedSignature: null,
   createProjectBidsCandidate: null,
   bidsChoicePath: null // the folder "This is a BIDS study" was offered for: a tick never carries over to another
@@ -5464,7 +5465,8 @@ function renderPublishChecklist() {
     kind: projectKind({ isBids: Boolean(state.rootProjectPath) && state.rootProjectIsBids, prism: state.rootProjectPrism }),
     check: state.rootProjectCheck,
     versions: state.ownVersionCount,
-    description: state.projectDescription
+    description: state.projectDescription,
+    docs: state.topLevelDocs
   })
   elements.publishChecklist.replaceChildren(
     ...items.map((item) => {
@@ -5478,13 +5480,15 @@ function renderPublishChecklist() {
 
 // The two answers the list needs from disk. An answer for another project is dropped.
 async function refreshPublishFacts(projectPath) {
-  const [tags, description] = await Promise.all([
+  const [tags, description, docs] = await Promise.all([
     api.listOwnTags(projectPath).catch(() => null),
-    api.readDatasetDescription(projectPath).catch(() => null)
+    api.readDatasetDescription(projectPath).catch(() => null),
+    api.readTopLevelDocs(projectPath).catch(() => null)
   ])
   if (projectPath !== state.rootProjectPath) return
   state.ownVersionCount = Array.isArray(tags) ? tags.length : null
   state.projectDescription = description
+  state.topLevelDocs = docs
   renderPublishChecklist()
 }
 

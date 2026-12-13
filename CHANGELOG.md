@@ -8,6 +8,14 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **Send needs valid data.** In a BIDS or PRISM project, Send is refused unless everything is saved and a fresh check passes. Deleting the project's marker file does not get around this. If the check cannot run (validator missing, no readable report, stopped, too slow), Send is refused too. Only the branch you are on is sent.
 - **Buttons:** **Validate and save** in BIDS and PRISM projects. With a server connected, **Save and send** (checks once) and a second button that saves on this computer only. The Sync tab says which branch is sent and which stay on this computer.
 - Merges and updates are not checked when they are made, but are now caught when you Send.
+- **Save notes and shortcuts.** An optional **More notes** box under the save message, **Ctrl+S** (Cmd+S) saves, and recent projects are listed on the start screen.
+- **How was this file made?** Each file in **Files** leads to the save that last changed it, with its recorded command and inputs if there is one. A marked version offers **Copy citation text**.
+- **Before you publish** now also asks for a README and a license file in ordinary projects, and reminds you to look for personal data yourself.
+- **History** shows the date and time of each save, and **Mark as version** is here now.
+- **Tidier tabs.** File actions are always visible. Ignore rules are under **Setup → This project**. "Branches & Ignore" is now **Analyses**. **Run & record** is under a new last tab, **Advanced**.
+- **Check Data Integrity** also covers nested folders and is now under **Setup → This project**; the Health tab is gone.
+- The command log says why a send goes through every folder.
+- **Fixed:** Save stays blocked while a save is running; the menu of the switch at the top can be clicked again; on Windows, **Mark** could mark a commit of git-annex's own that is never sent.
 
 ## 0.9.0
 

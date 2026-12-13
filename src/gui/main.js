@@ -304,6 +304,11 @@ handle('adapter:readDatasetDescription', async (_event, projectPath) => {
   return adapter.readDatasetDescription(projectPath)
 })
 
+handle('adapter:readTopLevelDocs', async (_event, projectPath) => {
+  requireAuthorizedRoot(projectPath)
+  return adapter.readTopLevelDocs(projectPath)
+})
+
 handle('adapter:ensurePrismMarker', async (_event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   return adapter.ensurePrismMarker(payload.projectPath, payload.metadata)

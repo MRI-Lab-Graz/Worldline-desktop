@@ -12,7 +12,7 @@ const known = (n) => Number.isFinite(n)
  * @returns {Array<{ id: 'saved'|'sent'|'valid'|'version'|'readme'|'license', ok: boolean, text: string }>}
  */
 export function publishChecklist(health) {
-  const { unsaved, hasUpstream, ahead, kind, check, versions, description, docs } = health ?? {}
+  const { unsaved, hasUpstream, ahead, notThere, kind, check, versions, description, docs } = health ?? {}
   const item = (id, ok, text) => ({ id, ok, text })
   const list = [
     unsaved === 0

@@ -211,7 +211,7 @@ async function hasConflictMarkers(file) {
 
 // PRISM.Version in a new project.json names the PRISM that added it: the validator the app ships
 // (build/prism-requirements.txt; a test keeps the two equal).
-const PRISM_MARKER_VERSION = '1.26.1'
+const PRISM_MARKER_VERSION = '1.27.1'
 // Detection probes must answer promptly; a hung one falls back to the
 // .datalad/config marker instead of stalling project open. Kept below the e2e
 // driver's 60s openProject wait.

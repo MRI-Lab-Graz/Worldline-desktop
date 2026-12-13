@@ -22,6 +22,7 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **Messages say what to do:** get updates first when someone else sent first; check the drive or share when it is not there; choose on the Save tab after a conflict. Where git-annex keeps both versions of a file itself (Windows), Get updates now names them instead of only saying it finished.
 - **BIDS problems are easier to read**, and a file or folder that is not part of BIDS can be left out of the check with one button (`.bidsignore`). It is still saved and sent. Thumbs.db and Office lock files no longer stop a send, and lock files are no longer saved.
 - **New PRISM study:** the app asks for authors and keywords, which PRISM needs before data can be sent.
+- **PRISM validator updated** to 1.27.1. A study without session folders that holds only behavioural or structural data is no longer rejected with "No subjects found".
 
 ## 0.9.0
 

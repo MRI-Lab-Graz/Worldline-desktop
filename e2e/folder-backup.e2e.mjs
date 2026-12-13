@@ -13,6 +13,7 @@ let app
 let projectPath
 let backup
 const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x.io', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x.io' }
+Object.assign(process.env, env) // the colleague sends from this process, and a CI runner has no Git identity
 const datalad = (...args) => execFileSync('datalad', args, { stdio: 'ignore', env })
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 

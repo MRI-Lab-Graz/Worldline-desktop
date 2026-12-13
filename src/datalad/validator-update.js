@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { MANAGED_ENV, UV_ENV, describeEnvFailure, ensureEnv, envBin, envStatus } from './managed-env.js'
 import { interpretReport } from './prism-gate.js'
 
-export const PRISM_COOLDOWN_DAYS = 3
+// The validator itself is installed as soon as it is released (this app's maintainer publishes it too).
+// Its dependencies are other people's packages: they wait, in case a problem turns up.
+export const DEPENDENCY_COOLDOWN_DAYS = 3
 
 export function parseVersion(text) {
   if (typeof text !== 'string') return null
@@ -25,24 +27,20 @@ export function compareVersions(a, b) {
   return 0
 }
 
-export function pickRelease(pypiJson, { now, cooldownDays }) {
+// Newest stable release with a file that was not withdrawn.
+export function pickRelease(pypiJson) {
   const releases = pypiJson?.releases
   if (!releases || typeof releases !== 'object' || Array.isArray(releases)) return null
-  const cutoffMs = now.getTime() - cooldownDays * 86400000
   let best = null
   let bestIncludedBy = null
   for (const [version, files] of Object.entries(releases)) {
     if (!/^\d+(\.\d+)*$/.test(version) || !isSafe(version) || !Array.isArray(files)) continue
-    let earliest = Infinity
     let latest = -Infinity
     for (const f of files) {
       if (!f || f.yanked) continue
-      const t = Date.parse(f.upload_time_iso_8601)
-      earliest = Number.isNaN(t) ? NaN : Math.min(earliest, t)
-      latest = Math.max(latest, t)
-      if (Number.isNaN(earliest)) break
+      latest = Math.max(latest, Date.parse(f.upload_time_iso_8601)) // NaN stays NaN
     }
-    if (!(earliest <= cutoffMs)) continue // also rejects NaN and no non-yanked file
+    if (!Number.isFinite(latest)) continue
     const c = best && compareVersions(version, best)
     if (!best || c > 0 || (c === 0 && version.length > best.length)) {
       best = version
@@ -50,14 +48,13 @@ export function pickRelease(pypiJson, { now, cooldownDays }) {
       bestIncludedBy = new Date(latest + 1000).toISOString()
     }
   }
-  return best && { version: best, cutoff: new Date(cutoffMs).toISOString(), includedBy: bestIncludedBy }
+  return best && { version: best, includedBy: bestIncludedBy }
 }
 
 const PYPI_URL = 'https://pypi.org/pypi/prism-validator/json'
 const STATE = 'validator-update.json'
 const COMPILE_TIMEOUT_MS = 120000
 export const BUILD_TIMEOUT_MS = 20 * 60 * 1000
-const CHECK_WAIT_MS = 10 * 60 * 1000 // a check is stopped after 5 minutes; two can follow each other
 const LATER = 'It will try again when an even newer version comes out.'
 const DOWNLOAD_FAILED = `The newer version could not be installed, so the current one stays. ${LATER}`
 const NOT_COMPATIBLE = `The new version did not pass the safety test, so the current one stays. ${LATER}`
@@ -108,7 +105,7 @@ function notTheVersionsFault(failure, uvPath) {
 // silent, nothing remembered. 'failed' = the version's own fault (install error, wrong version, safety test, broken after
 // the swap): remembered and shown once.
 // `rename` (synchronous) is injectable so tests can simulate a Windows file lock (EBUSY/EPERM).
-export async function updateValidator({ runner, uvPath, envDir, userDataDir, fetchJson, now, isBusy, confirmedVersion, platform = process.platform, rename = renameSync, onWaiting, waitMs = CHECK_WAIT_MS, pollMs = 500 }) {
+export async function updateValidator({ runner, uvPath, envDir, userDataDir, fetchJson, now, isBusy, platform = process.platform, rename = renameSync }) {
   const next = `${envDir}.next`
   const old = `${envDir}.old`
   const stateFile = join(userDataDir, STATE)
@@ -122,19 +119,10 @@ export async function updateValidator({ runner, uvPath, envDir, userDataDir, fet
 
     let pypi
     try { pypi = await fetchJson(PYPI_URL) } catch { return { status: 'retry', from, reason: OFFLINE } }
-    // confirmedVersion = the user clicked "Update now" and confirmed exactly this version: no cooldown, and a version that
-    // failed before may be retried. Only that version is ever installed: if PyPI now has a newer one, nothing is built and
-    // the newer number is reported, so the user confirms again. Its cutoff is the release's own upload time, so dependencies
-    // published after it are not pulled in.
-    const pick = pickRelease(pypi, { now: now(), cooldownDays: confirmedVersion ? 0 : PRISM_COOLDOWN_DAYS })
-    const wanted = confirmedVersion ? pick?.version === confirmedVersion : pick
-    if (!wanted || !from || compareVersions(from, pick.version) >= 0) {
-      // Tell the UI about a newer release that is only waiting out the cooldown (or that appeared after the confirmation).
-      const newest = pickRelease(pypi, { now: now(), cooldownDays: 0 })
-      return from && newest && compareVersions(from, newest.version) < 0 ? { status: 'current', from, newer: newest.version } : { status: 'current' }
-    }
+    const pick = pickRelease(pypi)
+    if (!pick || !from || compareVersions(from, pick.version) >= 0) return { status: 'current' }
     const state = await readFile(stateFile, 'utf8').then(JSON.parse).catch(() => null)
-    if (!confirmedVersion && state?.failedVersion === pick.version) return { status: 'current' }
+    if (state?.failedVersion === pick.version) return { status: 'current' }
     const to = pick.version
     retry = (reason) => ({ status: 'retry', from, to, reason })
 
@@ -151,12 +139,13 @@ export async function updateValidator({ runner, uvPath, envDir, userDataDir, fet
     const input = join(tmp, 'in.txt')
     const lockPath = join(tmp, 'requirements.txt')
     await writeFile(input, `prism-validator==${to}\n`)
-    // Same rules as the install: --exclude-newer with the same cutoff (dependencies obey the cooldown too),
-    // hashes for --require-hashes, wheels only (no package build code runs, not even to read metadata),
+    // --exclude-newer holds every dependency to the cooldown; --exclude-newer-package lifts it for the validator only.
+    // Same rules as the install: hashes for --require-hashes, wheels only (no package build code runs, not even to read metadata),
     // the one fixed index, no uv.toml or UV_* index variables.
     const compiled = await runner.run(uvPath, ['pip', 'compile', '--no-config', '--python-version', MANAGED_ENV.python,
       '--universal', '--generate-hashes', '--no-header', '--only-binary', ':all:', '--index-url', 'https://pypi.org/simple',
-      '--exclude-newer', confirmedVersion ? pick.includedBy : pick.cutoff, '-o', lockPath, input], { timeoutMs: COMPILE_TIMEOUT_MS, env: UV_ENV })
+      '--exclude-newer', new Date(now().getTime() - DEPENDENCY_COOLDOWN_DAYS * 86400000).toISOString(),
+      '--exclude-newer-package', `prism-validator=${pick.includedBy}`, '-o', lockPath, input], { timeoutMs: COMPILE_TIMEOUT_MS, env: UV_ENV })
     // A dependency still inside the cooldown can fail the resolve now and resolve later: never remember this version as bad.
     if (compiled.failed) return retry(notTheVersionsFault(compiled, uvPath) ?? NOT_PREPARED)
     const built = await ensureEnv({ runner, uvPath, envDir: next, lockPath, platform, source: 'auto-update', timeoutMs: BUILD_TIMEOUT_MS })
@@ -165,16 +154,10 @@ export async function updateValidator({ runner, uvPath, envDir, userDataDir, fet
     if (!got || compareVersions(got, to) !== 0) return await failed(DOWNLOAD_FAILED)
     if (!(await compatCheck({ runner, envDir: next, platform, tmpDir: tmp }))) return await failed(NOT_COMPATIBLE)
 
-    // Never swap under a running Save/validation. After a click, wait for it instead of throwing the new version away;
-    // the background update just builds again next start.
-    if (confirmedVersion && isBusy()) {
-      try { onWaiting?.() } catch {}
-      const end = Date.now() + waitMs
-      while (isBusy() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, pollMs))
-    }
+    // Never swap under a running Save/validation: it builds again next start.
     if (isBusy()) {
       await removeDir(next)
-      return { status: 'deferred', from, to, busy: 'check' }
+      return { status: 'deferred', from, to }
     }
     // Synchronous on purpose: no event-loop turn between isBusy() and the renames, so no Save can start in between.
     const moved = (a, b) => { try { rename(a, b); return true } catch { return false } }

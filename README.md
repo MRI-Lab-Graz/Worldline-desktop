@@ -79,7 +79,7 @@ Everything else — macOS and Windows script installs, first launch (name and em
 folder trust question, PRISM projects, running from source, network shares — is in the
 **[Install guide](https://worldline-desktop.readthedocs.io/en/latest/install.html)**.
 
-The app tells you when DataLad or git-annex have a newer version (it never installs those). If you installed the PRISM validator, the app also keeps it up to date in the background, using only releases that are at least 3 days old. Administrators can turn all of this off, see [SECURITY.md](SECURITY.md).
+The app tells you when DataLad or git-annex have a newer version (it never installs those). If you installed the PRISM validator, the app also keeps it up to date in the background: a new release is installed at the next start. Administrators can turn all of this off, see [SECURITY.md](SECURITY.md).
 
 `worldline /path/to/project` opens that project (the trust prompt still applies); a second start hands the path to the running window.
 

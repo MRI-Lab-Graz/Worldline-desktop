@@ -55,7 +55,6 @@ contextBridge.exposeInMainWorld('worldlineDesktop', {
   getManagedEnvStatus: () => ipcRenderer.invoke('env:status'),
   ensureManagedEnv: (runId) => ipcRenderer.invoke('env:ensure', runId),
   getUpdateStatus: () => ipcRenderer.invoke('updates:status'),
-  updateValidatorNow: () => ipcRenderer.invoke('updates:validator-now'),
   skipUpdateNotice: ({ tool, version }) => ipcRenderer.invoke('updates:skip', { tool, version }),
   onUpdatesChanged: (callback) => {
     const listener = () => callback()

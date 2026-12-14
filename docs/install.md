@@ -137,8 +137,13 @@ from the source code instead of a script install.
 git clone https://github.com/MRI-Lab-Graz/Worldline-desktop.git
 cd Worldline-desktop
 npm install
+node scripts/fetch-uv.mjs x86_64-pc-windows-msvc
 npm start
 ```
+
+The `fetch-uv` line downloads the helper that installs and updates the PRISM Validator (it is not stored in
+git). Run it once per copy of the repository, and again after `scripts/fetch-uv.mjs` changes. On a Mac with
+Apple silicon end the line with `aarch64-apple-darwin`, on Linux with `x86_64-unknown-linux-gnu`.
 
 These commands work the same in PowerShell, cmd, or a Unix shell — there's nothing macOS/Linux-specific
 about running from source.

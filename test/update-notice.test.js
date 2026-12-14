@@ -63,3 +63,20 @@ test('an updated validator asks for the Setup status line to be refreshed; nothi
   const body = app.slice(app.indexOf('async function refreshUpdateNotice'), app.indexOf('refreshUpdateNotice()\napi.onUpdatesChanged'))
   assert.match(body, /if \(refreshEnv\) refreshPrismEnvStatus\(\)\.catch\(/)
 })
+
+// A newer validator that could not be installed this start used to be silent: Setup just said "Ready (old version)".
+test('a blocked update says which version and why, in Setup only', () => {
+  const reason = 'The update helper could not start.'
+  const { lines, refreshEnv } = describeUpdates({ disabled: false, validator: { status: 'retry', from: '1.20.0', to: '1.27.1', reason }, notices: [] })
+  assert.deepEqual(lines, [{ text: `Could not update prism-validator to 1.27.1: ${reason}`, setupOnly: true }])
+  assert.ok(!refreshEnv)
+})
+
+test('the Setup line takes the validator line; the start screen strip leaves a Setup-only line out', () => {
+  const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const body = app.slice(app.indexOf('async function refreshUpdateNotice'), app.indexOf('refreshUpdateNotice()\napi.onUpdatesChanged'))
+  assert.match(body, /const shown = lines\.filter\(\(line\) => !line\.setupOnly\)/)
+  assert.match(body, /\.\.\.shown\.map\(/)
+  assert.match(body, /updateNotice\.hidden = shown\.length === 0/)
+  assert.match(body, /const validatorLine = lines\.find\(\(line\) => !line\.skip\)/)
+})

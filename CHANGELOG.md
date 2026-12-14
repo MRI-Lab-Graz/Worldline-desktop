@@ -2,8 +2,11 @@
 
 Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0, v0.9.0.
 
-## Next release (not yet tagged)
+## 0.9.0
 
+Easier first steps, and an easier way back to an earlier version.
+
+- **Fixed: a backup to a folder or drive now holds everything.** Participant folders were left out, while the app said your saves were sent. After updating, press **Send my saves** once to add them.
 - **Save always works.** In a BIDS or PRISM project, Save no longer refuses when the data has problems. It saves, checks the data, and tells you "Not ready to send yet" if the data does not pass or could not be checked. (Three cases still save nothing: git cannot tell what the project is, the first PRISM save while git ignores one of its marker files, and pressing Stop during the check.)
 - **Send needs valid data.** In a BIDS or PRISM project, Send is refused unless everything is saved and a fresh check passes. Deleting the project's marker file does not get around this. If the check cannot run (validator missing, no readable report, stopped, too slow), Send is refused too. Only the branch you are on is sent.
 - **Buttons:** **Validate and save** in BIDS and PRISM projects. With a server connected, **Save and send** (checks once) and a second button that saves on this computer only. The Sync tab says which branch is sent and which stay on this computer.
@@ -16,7 +19,6 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **Check Data Integrity** also covers nested folders and is now under **Setup → This project**; the Health tab is gone.
 - The command log says why a send goes through every folder.
 - **Fixed:** Save stays blocked while a save is running; the menu of the switch at the top can be clicked again; on Windows, **Mark** could mark a commit of git-annex's own that is never sent.
-- **Fixed: a backup to a folder or drive now holds everything.** Participant folders were left out, while the app said your saves were sent. After updating, press **Send my saves** once to add them.
 - **Fixed: a colleague can get a copy from your backup folder.** It used to stop with "Clone failed".
 - **Never "synced" while something is only here.** The Sync tab, the status line and "Before you publish" name folders that the other end does not have.
 - **Messages say what to do:** get updates first when someone else sent first; check the drive or share when it is not there; choose on the Save tab after a conflict. Where git-annex keeps both versions of a file itself (Windows), Get updates now names them instead of only saying it finished.
@@ -24,11 +26,6 @@ Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.
 - **New PRISM study:** the app asks for authors and keywords, which PRISM needs before data can be sent.
 - **PRISM validator updated** to 1.27.1. A study without session folders that holds only behavioural or structural data is no longer rejected with "No subjects found".
 - **Validator updates no longer wait 3 days.** A new `prism-validator` release is installed at the next start; the packages it depends on still wait. The **Update now** button is gone, as there is nothing left to skip.
-
-## 0.9.0
-
-Easier first steps, and an easier way back to an earlier version.
-
 - **The project tabs are always visible**, with **Save** first. The "Work on this project" button is gone.
 - **The switch at the top starts analyses.** It reads **Raw data | Derivatives** in BIDS and PRISM projects and **Original | Analysis** in other projects, and offers **New analysis…**.
 - **Plain words** instead of Git words, and a status line without commit IDs.

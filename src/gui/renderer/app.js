@@ -1090,8 +1090,9 @@ async function refreshUpdateNotice() {
     const updateStatus = await api.getUpdateStatus()
     const { lines, refreshEnv } = describeUpdates(updateStatus)
     if (refreshEnv) refreshPrismEnvStatus().catch(() => {})
+    const shown = lines.filter((line) => !line.setupOnly)
     elements.updateNotice.replaceChildren(
-      ...lines.map((line) => {
+      ...shown.map((line) => {
         const row = document.createElement('div')
         row.className = 'update-row'
         const text = document.createElement('span')
@@ -1113,8 +1114,8 @@ async function refreshUpdateNotice() {
         return row
       })
     )
-    elements.updateNotice.hidden = lines.length === 0
-    const validatorLine = lines.find((line) => !line.skip && line.text.startsWith('prism-validator'))
+    elements.updateNotice.hidden = shown.length === 0
+    const validatorLine = lines.find((line) => !line.skip)
     elements.prismUpdateStatus.hidden = !validatorLine
     elements.prismUpdateStatus.textContent = validatorLine?.text ?? ''
   } catch {

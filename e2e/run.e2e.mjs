@@ -60,17 +60,14 @@ test('Run & record from its panel saves the result together with its command, th
   await app.page.waitForSelector('.run-chip', { timeout: 30_000 })
 })
 
+// Through the form, as a person would: the screen holds its status refresh back while a command runs. Started behind
+// its back, the refresh (`git status` writes the index) can take index.lock just as DataLad commits.
 test('braces in a command run exactly as typed (awk, JSON, ${VAR} would otherwise be refused as placeholders)', async () => {
-  const result = await call(
-    {
-      projectPath: project,
-      message: 'braces',
-      command: `node -e "require('fs').writeFileSync('braces.txt', JSON.stringify({a: 1}))"`,
-      outputs: ['braces.txt']
-    },
-    'e2e-run-braces'
-  )
-  assert.equal(result.ok, true, result.stdout + result.stderr)
+  await openRun()
+  await app.page.fill('#run-command', `node -e "require('fs').writeFileSync('braces.txt', JSON.stringify({a: 1}))"`)
+  await app.page.fill('#run-outputs', 'braces.txt')
+  await app.page.click('#run-submit')
+  await app.page.waitForFunction(() => document.getElementById('run-command').value === '', null, { timeout: 60_000 })
   assert.equal(await readFile(join(project, 'braces.txt'), 'utf8'), '{"a":1}')
   assert.equal(sh('git', ['status', '--porcelain'], project).trim(), '')
 })

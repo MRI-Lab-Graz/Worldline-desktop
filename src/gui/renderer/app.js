@@ -2880,6 +2880,7 @@ async function runDataAction(action, button, relativePath) {
       ? state.projectHealthSnapshot?.missingContentCount ?? null
       : null
   await runWorkflowCommand(action, { projectPath, paths }, button, undefined, { progressTotal })
+  if (action !== 'unlock') recheckAfterData()
   await refreshFileBrowser(projectPath)
 }
 
@@ -2901,8 +2902,14 @@ function describeCount(files) {
   return `${count} ${count === 1 ? 'file' : 'files'}${unknownSize >= count ? ', size unknown' : `, about ${formatBytes(bytes)}`}`
 }
 
+// Downloads and removals change what the validator sees, but nothing git records, so the kept answer looks current.
+function recheckAfterData() {
+  if (state.rootProjectCheck) void refreshValidity(state.rootProjectPath, { fresh: true })
+}
+
 // Batches run quietly; the status, health and file list are refreshed once when the whole sequence is over.
 async function refreshAfterSequence(projectPath) {
+  recheckAfterData()
   void refreshLastCommitMeta(projectPath)
   void refreshWorkingTreeStatus(projectPath)
   void refreshProjectHealth(projectPath, { fresh: true })

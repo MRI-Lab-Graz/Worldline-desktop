@@ -249,6 +249,7 @@ const elements = {
   saveTabMarkerText: document.getElementById('save-tab-marker-text'),
   projectStatusLine: document.getElementById('project-status-line'),
   lastActionState: document.getElementById('last-action-state'),
+  lastActionCopy: document.getElementById('last-action-copy'),
   lastCommitMeta: document.getElementById('last-commit-meta'),
   createProjectPath: document.getElementById('create-project-path'),
   createProjectName: document.getElementById('create-project-name'),
@@ -1606,7 +1607,7 @@ async function finishSend(projectPath, remoteName, result, prepNote, notSentPref
       return
     }
     if (!result?.ok) {
-      setLastActionState(`${notSentPrefix}: ${result?.userError?.message ?? 'try Send my saves again.'}`, 'warning')
+      setLastActionState(`${notSentPrefix}: ${result?.userError?.message ?? 'try Send my saves again.'}`, 'warning', result?.userError?.copyText)
       return
     }
     setLastActionState('Saved and sent.', 'success')
@@ -3664,8 +3665,8 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     } else {
       // These name what to do; anything else is read in the details below.
       const code = result.userError?.code
-      const says = ['OTHER_END_AHEAD', 'OTHER_END_MISSING'].includes(code) || (code === 'MERGE_CONFLICT' && commandName === 'update')
-      setLastActionState(says ? result.userError.message : `${actionLabel(commandName)} failed.`, 'error')
+      const says = ['OTHER_END_AHEAD', 'OTHER_END_MISSING', 'REMOTE_BRANCH_CHECKED_OUT'].includes(code) || (code === 'MERGE_CONFLICT' && commandName === 'update')
+      setLastActionState(says ? result.userError.message : `${actionLabel(commandName)} failed.`, 'error', says ? result.userError.copyText : undefined)
     }
 
     return result
@@ -5839,7 +5840,8 @@ function setButtonBusy(button, busy, busyLabel = 'Working…') {
   updateDataPanelButtons()
 }
 
-function setLastActionState(text, tone) {
+// copyText: a note the person can copy for someone else (the server admin), offered beside the chip.
+function setLastActionState(text, tone, copyText) {
   elements.lastActionState.classList.remove('state-idle', 'state-success', 'state-warning', 'state-error')
 
   if (tone === 'success') {
@@ -5853,7 +5855,22 @@ function setLastActionState(text, tone) {
   }
 
   elements.lastActionState.textContent = text
+  elements.lastActionCopy.hidden = !copyText
+  elements.lastActionCopy.dataset.copyText = copyText ?? ''
+  elements.lastActionCopy.textContent = 'Copy note for the server admin'
 }
+
+// execCommand on a temporary textarea, not navigator.clipboard: the app refuses every permission request.
+function copyLastActionNote() {
+  const area = document.createElement('textarea')
+  area.value = elements.lastActionCopy.dataset.copyText
+  document.body.append(area)
+  area.select()
+  const copied = document.execCommand('copy')
+  area.remove()
+  elements.lastActionCopy.textContent = copied ? 'Copied' : 'Could not copy'
+}
+elements.lastActionCopy.addEventListener('click', copyLastActionNote)
 
 function setBranchStatus(text, tone) {
   elements.branchStatus.classList.remove('branch-status-idle', 'branch-status-success', 'branch-status-error')

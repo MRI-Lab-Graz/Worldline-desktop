@@ -317,7 +317,11 @@ export function mapCommandError(commandName, runResult) {
       code: 'REMOTE_BRANCH_CHECKED_OUT',
       title: 'The server copy does not accept saves yet',
       message:
-        'Your saves are safe on this computer, but the server refused them: its copy of the project is a normal working folder with this branch open. Ask whoever runs the server to allow it (on the server, in that project: git config receive.denyCurrentBranch updateInstead), or to use a shared copy without open files.',
+        'Your saves are safe on this computer. The server is not set up to accept them yet. Copy the note for whoever runs the server, send it to them, then press Send my saves again.',
+      copyText:
+        'Worldline Desktop could not send a project to this server, because the server refuses saves to the branch that is open in its copy. ' +
+        'Please run this once on the server, inside the project folder (and inside each sub-... folder that has its own .git):\n' +
+        'git config receive.denyCurrentBranch updateInstead',
       technicalDetails: details || stdout.trim()
     }
   }

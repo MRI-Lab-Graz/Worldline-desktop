@@ -184,7 +184,11 @@ test('mapCommandError explains a push to a server copy that has the branch open 
     const mapped = mapCommandError('push', result)
     assert.equal(mapped.code, 'REMOTE_BRANCH_CHECKED_OUT')
     assert.match(mapped.message, /server/i)
-    assert.match(mapped.message, /receive\.denyCurrentBranch/)
+    assert.match(mapped.message, /safe on this computer/)
+    // Plain words on screen; the git command is in the copyable note for whoever runs the server.
+    assert.doesNotMatch(mapped.message, /receive\.|git config|working folder/)
+    assert.match(mapped.copyText, /git config receive\.denyCurrentBranch updateInstead/)
+    assert.match(mapped.copyText, /Worldline Desktop/)
   }
   assert.notEqual(mapCommandError('get', { stdout: text, stderr: '' }).code, 'REMOTE_BRANCH_CHECKED_OUT')
 })

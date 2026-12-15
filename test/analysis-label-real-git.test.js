@@ -103,7 +103,7 @@ test('a project without an analysis is just raw data, on any branch or none', as
   const r = await makeRepo({ rawConfig: null })
   r.git('branch', 'feature')
   assert.deepEqual(await r.info(), {
-    rawBranch: null, current: 'main', kind: 'raw', analyses: [], closed: false,
+    rawBranch: null, current: 'main', kind: 'raw', analyses: [],
     branches: [{ name: 'feature', kind: 'other' }, { name: 'main', kind: 'other' }]
   })
   r.git('checkout', '-q', '--detach')
@@ -119,7 +119,7 @@ test('a branch with a valid label is an analysis', async () => {
   r.git('branch', 'git-annex')
   r.git('branch', 'synced/main')
   assert.deepEqual(await r.info(), {
-    rawBranch: 'main', current: 'main', kind: 'raw', analyses: ['analysis/a'], closed: false,
+    rawBranch: 'main', current: 'main', kind: 'raw', analyses: ['analysis/a'],
     branches: [{ name: 'analysis/a', kind: 'analysis' }, { name: 'feature', kind: 'other' }, { name: 'main', kind: 'raw' }]
   })
   r.git('checkout', '-q', 'analysis/a')

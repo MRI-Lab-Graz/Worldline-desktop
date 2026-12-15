@@ -69,7 +69,7 @@ test('an analysis folder, or one that cannot be told apart, starts, marks and op
 
 test('info, start and mark pass checked values on', async () => {
   const { actions, log } = setup()
-  assert.deepEqual(await actions.info('/p'), { kind: 'raw', branches: [], inAnalysisFolder: false })
+  assert.deepEqual(await actions.info('/p'), { kind: 'raw', branches: [], closed: false, inAnalysisFolder: false })
   await actions.start('/p', 'analysis/a')
   await actions.mark('/p', 'idea', false)
   assert.deepEqual(log, ['start /p analysis/a', 'mark /p idea false'])

@@ -2,6 +2,7 @@
 // page sends is checked here, and the page never names a folder to create.
 import * as analysis from '../datalad/analysis.js'
 import * as folders from '../datalad/analysis-folder.js'
+import { rawDataClosed } from '../datalad/closed-raw.js'
 import { cleanPath } from './trust-gate.js'
 
 const MAX_NAME = 200
@@ -27,7 +28,12 @@ export function createAnalysisActions({ adapter, trustGate, confirm, run, lib = 
 
   return {
     async info(path) {
-      return { ...(await lib.analysisInfo(runner, path)), inAnalysisFolder: await inAnalysisFolder(path) }
+      // `closed` is for the banner only: the guards read the info without it.
+      return {
+        ...(await lib.analysisInfo(runner, path)),
+        closed: await rawDataClosed(runner, path).catch(() => false),
+        inAnalysisFolder: await inAnalysisFolder(path)
+      }
     },
 
     async start(path, name) {

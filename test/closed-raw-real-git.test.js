@@ -414,7 +414,9 @@ test('closedRefusal: finishing a merge with a conflict on rawdata is refused', a
   p.git('commit', '-qam', 'ours')
   assert.throws(() => p.git('merge', '-q', '--no-commit', 'theirs')) // the two rawdata versions conflict
   isClosed(await ask(p.dir, 'finishMerge'), 'rawdata')
-  // Taken away here, moved by the teammate: HEAD has nothing there. "rawdata." is rawdata on Windows.
+  // Taken away here, moved by the teammate: HEAD has nothing there. "rawdata." is rawdata on Windows, where git
+  // itself refuses to store that name, so only the other systems can build this case.
+  if (process.platform === 'win32') return
   const q = await makeProject()
   const gitlink = (sha) => {
     q.git('update-index', '--add', '--cacheinfo', `160000,${sha},rawdata.`)

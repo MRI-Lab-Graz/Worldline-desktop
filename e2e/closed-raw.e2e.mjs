@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { launchApp } from './electron-driver.mjs'
 import { createTempRoot } from './fixtures.mjs'
 
-// project.json makes this a PRISM project, so Save runs the validator first: a fake one that says valid (POSIX
+// The two files make this a PRISM project, so Save runs the validator first: a fake one that says valid (POSIX
 // only; on Windows only the banner is checked).
 const skip = process.platform === 'win32' ? 'the fake validator is a shell script' : false
 const FAKE = `#!/bin/sh
@@ -40,7 +40,8 @@ test.before(async () => {
   git('config', 'user.email', 'e2e@example.org')
   git('config', 'user.name', 'E2E Test')
   git('config', 'core.autocrlf', 'false')
-  await writeFile(join(project, 'project.json'), JSON.stringify({ RawData: { Status: 'closed' } }))
+  await writeFile(join(project, 'dataset_description.json'), JSON.stringify({ Name: 'closed study', BIDSVersion: '1.8.0' }))
+  await writeFile(join(project, 'project.json'), JSON.stringify({ PRISM: { Version: '1.0.0' }, RawData: { Status: 'closed' } }))
   await writeFile(join(project, 'rawdata', 'sub-01', 'a.tsv'), 'x\n1\n')
   await writeFile(join(project, 'rawdata', 'participants.tsv'), 'id\nsub-01\n')
   git('add', '.')

@@ -21,18 +21,18 @@ const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ign
 const noDatalad = !(has('datalad', ['--version']) && has('git', ['annex', 'version'])) && 'git-annex and datalad are needed'
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 
-// project / rawdata / sub-é 1, each its own dataset; project.json says closed in the last save.
+// project / rawdata / sub-01, each its own dataset (plain names: git-annex cannot open others on Windows); project.json says closed in the last save.
 async function closedProject(adjusted) {
-  const dir = join(await mkdtemp(join(tmpdir(), 'dlad-closed-annex-')), 'étude one')
+  const dir = join(await mkdtemp(join(tmpdir(), 'dlad-closed-annex-')), 'study one')
   const datalad = (...args) => execFileSync('datalad', args, { cwd: dir, stdio: 'pipe' })
   execFileSync('datalad', ['create', '-c', 'text2git', dir], { stdio: 'pipe' })
   datalad('create', '-c', 'text2git', '-d', '.', 'rawdata')
-  datalad('create', '-d', 'rawdata', join('rawdata', 'sub-é 1'))
-  await writeFile(join(dir, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\n')
-  await writeFile(join(dir, 'rawdata', 'sub-é 1', 'scan.nii'), Buffer.from([0, 9, 8, 7, 0, 6]))
+  datalad('create', '-d', 'rawdata', join('rawdata', 'sub-01'))
+  await writeFile(join(dir, 'rawdata', 'participants.tsv'), 'participant_id\nsub-01\n')
+  await writeFile(join(dir, 'rawdata', 'sub-01', 'scan.nii'), Buffer.from([0, 9, 8, 7, 0, 6]))
   await writeFile(join(dir, 'project.json'), JSON.stringify({ RawData: { Status: 'closed' } }))
   datalad('save', '-d', '.', '-r', '-m', 'closed')
-  const subject = join(dir, 'rawdata', 'sub-é 1')
+  const subject = join(dir, 'rawdata', 'sub-01')
   if (adjusted) {
     for (const repo of [subject, join(dir, 'rawdata'), dir]) {
       if (!git(repo, 'branch', '--show-current').startsWith('adjusted/')) {
@@ -54,7 +54,7 @@ for (const adjusted of [false, true]) {
     const adapter = new DataLadAdapter({ runner })
     assert.equal(await closedRefusal(runner, 'save', { projectPath: dir, message: 'x' }), null)
 
-    await writeFile(join(dir, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\nsub-02\n')
+    await writeFile(join(dir, 'rawdata', 'participants.tsv'), 'participant_id\nsub-01\nsub-02\n')
     const saved = await adapter.runCommand('save', { projectPath: dir, message: 'participants' })
     assert.equal(saved.ok, true, saved.userError?.message ?? saved.stderr)
 
@@ -63,7 +63,7 @@ for (const adjusted of [false, true]) {
     const head = git(dir, 'rev-parse', 'HEAD')
     const result = await adapter.runCommand('save', { projectPath: dir, message: 'x' })
     assert.equal(result.userError?.code, 'RAW_IS_CLOSED', result.stdout + result.stderr)
-    assert.ok(result.userError.message.includes('rawdata/sub-é 1/scan.nii'), result.userError.message)
+    assert.ok(result.userError.message.includes('rawdata/sub-01/scan.nii'), result.userError.message)
     assert.equal(git(dir, 'rev-parse', 'HEAD'), head)
   })
 
@@ -74,7 +74,7 @@ for (const adjusted of [false, true]) {
     const result = await adapter.runCommand('run', {
       projectPath: dir,
       message: 'run',
-      command: 'echo x > "rawdata/sub-é 1/new.tsv" && mkdir -p derivatives && echo y > derivatives/out.txt',
+      command: 'echo x > "rawdata/sub-01/new.tsv" && mkdir -p derivatives && echo y > derivatives/out.txt',
       outputs: ['derivatives/out.txt']
     })
     assert.equal(result.ok, true, result.userError?.message ?? result.stderr)
@@ -88,11 +88,11 @@ for (const adjusted of [false, true]) {
 // Update brings in a teammate's commits; the clone stands for the server, of the project and of rawdata.
 async function teammateSaves(adjusted, change) {
   const project = await closedProject(adjusted)
-  const clone = join(await mkdtemp(join(tmpdir(), 'dlad-closed-clone-')), 'clone é')
+  const clone = join(await mkdtemp(join(tmpdir(), 'dlad-closed-clone-')), 'clone two')
   execFileSync('datalad', ['install', '-r', '-s', project.dir, clone], { stdio: 'pipe' })
   await change(clone)
   execFileSync('datalad', ['save', '-d', clone, '-r', '-m', 'teammate'], { stdio: 'pipe' })
-  for (const repo of [join(clone, 'rawdata', 'sub-é 1'), join(clone, 'rawdata'), clone]) {
+  for (const repo of [join(clone, 'rawdata', 'sub-01'), join(clone, 'rawdata'), clone]) {
     settle(repo)
   }
   // Only what a server carries: never the clone's adjusted branch.
@@ -112,14 +112,14 @@ for (const adjusted of [false, true]) {
 
   test(`${name}: Update refuses a teammate's subject change and brings in participants.tsv`, { skip: impossible }, async () => {
     const adapter = new DataLadAdapter({ runner })
-    const subject = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'sub-é 1', 'new.tsv'), 'x\n'))
+    const subject = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'sub-01', 'new.tsv'), 'x\n'))
     const head = git(subject.dir, 'rev-parse', 'HEAD')
     const refused = await adapter.runCommand('update', { projectPath: subject.dir })
     assert.equal(refused.userError?.code, 'RAW_IS_CLOSED', refused.stdout + refused.stderr)
-    assert.ok(refused.userError.message.includes('rawdata/sub-é 1'), refused.userError.message)
+    assert.ok(refused.userError.message.includes('rawdata/sub-01'), refused.userError.message)
     assert.equal(git(subject.dir, 'rev-parse', 'HEAD'), head)
 
-    const meta = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'participants.tsv'), 'participant_id\nsub-é 1\nsub-02\n'))
+    const meta = await teammateSaves(adjusted, (clone) => writeFile(join(clone, 'rawdata', 'participants.tsv'), 'participant_id\nsub-01\nsub-02\n'))
     const before = git(meta.dir, 'rev-parse', 'HEAD')
     const updated = await adapter.runCommand('update', { projectPath: meta.dir })
     assert.equal(updated.ok, true, updated.userError?.message ?? updated.stderr)

@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
+import { inClosedProject } from './closed-raw.js'
 import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
@@ -924,6 +925,10 @@ export class DataLadAdapter {
         }
       }
       const commandSpec = this.#buildCommand(commandName, request, saveScope)
+      // Closed raw data: a run saves only the outputs it names (refused without), never what it wrote elsewhere.
+      if (commandName === 'run' && await inClosedProject(this.runner, request.projectPath)) {
+        commandSpec.args.splice(commandSpec.args.indexOf('run') + 1, 0, '--explicit')
+      }
       // The git calls of the checks around a command end with Stop too.
       const look = { signal: runOptions.signal }
       const checking = { run: (command, args, options) => this.runner.run(command, args, { ...options, signal: look.signal }) }
@@ -1194,13 +1199,16 @@ export class DataLadAdapter {
   }
 
   // "Get updates": DataLad only fetches. What to merge is then looked up, checked, and merged by commit id, so that
-  // nothing unchecked can slip in between. Not recursive: nested folders are left alone.
+  // nothing unchecked can slip in between. Nested folders are not merged.
   async #update({ projectPath }, runOptions) {
     const run = (command, args) => this.runner.run(command, args, { cwd: projectPath, ...runOptions })
     const git = (...args) => run('git', ['-C', projectPath, ...args])
     // Looking up is quick and must not be cut short: Stop then takes effect at the merge, and is reported as such.
     const look = (...args) => this.runner.run('git', ['-C', projectPath, ...args])
-    const fetched = await run('datalad', ['-C', projectPath, 'update'])
+    // Closed raw data is judged by what comes into its nested folders too (rawdata), so those are fetched as well;
+    // only the direct ones: a moved subject inside is refused as a whole. Open projects stay as they were.
+    const nested = await inClosedProject(this.runner, projectPath)
+    const fetched = await run('datalad', ['-C', projectPath, 'update', ...(nested ? ['-r', '-R', '1'] : [])])
     if (fetched.failed) {
       return fetched
     }

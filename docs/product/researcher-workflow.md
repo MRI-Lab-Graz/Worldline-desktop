@@ -52,6 +52,16 @@ Keep what was measured apart from what you computed from it. This is optional. B
 - **Send my saves** sends the branch that is open, so send each analysis from its own folder.
 - If a participant was removed from the raw data, move that folder out of the analysis folder; until then Save refuses.
 
+### When the raw data is closed (PRISM)
+
+When you close the raw data in PRISM Studio, Worldline protects it: no command changes a file inside a subject folder (`sub-...`) of `rawdata/` or `sourcedata/`. That covers saving, adding a new subject, Update, Merge and Finish Merge when they would bring in changes to subject data. Names above the subjects (for example `rawdata` itself) and patterns such as `*` that could reach them are refused too, because they could reach subject data.
+
+- You see: "The raw data is closed. Reopen it in PRISM Studio to change subject data." To change subject data again, reopen the raw data in PRISM Studio and save that change.
+- Still editable: `project.json`, `CITATION.cff`, `dataset_description.json`, the README and `participants.*`.
+- **Run** in a closed project needs its outputs named, so Worldline can see where results go.
+- **Update** also looks at the folders directly inside the project.
+- This is a safety net against accidents. Other programs are not stopped.
+
 ## Sending renamed or new subjects
 
 When you renamed a subject folder or added a new one, the lab server does not have a place for it yet. **Send my saves** takes care of this for you, when the project's remote lies on a server you saved as a **Connection Favorite**:

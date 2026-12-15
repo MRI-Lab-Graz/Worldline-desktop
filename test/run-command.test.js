@@ -151,3 +151,18 @@ test('on Windows a command is one line (cmd.exe stops at the first line break)',
   assert.doesNotThrow(() => assertCommandRequest('run', { ...ok, command: 'echo a\necho b' }, { platform: 'linux' }))
   assert.doesNotThrow(() => assertCommandRequest('run', { ...ok, command: 'echo a && echo b' }, { platform: 'win32' }))
 })
+
+test('run in a project whose raw data is closed saves only its named outputs (--explicit)', async () => {
+  const runner = new Runner()
+  const answer = runner.run.bind(runner)
+  runner.run = async (command, args = [], options = {}) => {
+    const result = await answer(command, args, options)
+    if (args.includes('--show-toplevel')) {
+      // /tmp/p is a repository at the top of the disk
+      return args[1] === '/tmp/p' ? { ...result, stdout: '/tmp/p\n\n' } : { ...result, failed: true, exitCode: 128 }
+    }
+    return args.includes('HEAD:project.json') ? { ...result, stdout: JSON.stringify({ RawData: { Status: 'closed' } }) } : result
+  }
+  await new DataLadAdapter({ runner }).runCommand('run', { ...ok, outputs: ['derivatives/out.txt'] })
+  assert.deepEqual(datalad(runner).args, ['-C', '/tmp/p', 'run', '--explicit', '--message=Summary', '--output=derivatives/out.txt', 'python summarize.py'])
+})

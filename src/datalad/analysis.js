@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { IGNORED_FILE_NAMES } from '../gui/watch-ignore.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
+import { closedRefusal, rawDataClosed } from './closed-raw.js'
 import { studyOf } from './prism-gate.js'
 
 export const LABEL_FILE = '.worldline-analysis.json'
@@ -49,7 +50,7 @@ export function parseLabel(text, branch) {
 }
 
 const gitIn = (runner, repo) => (...args) => runner.run('git', ['-C', repo, ...args], { timeoutMs: GIT_TIMEOUT_MS })
-const baseBranch = (name) => ADJUSTED_BRANCH_PATTERN.exec(name)?.[1] ?? name
+export const baseBranch = (name) => ADJUSTED_BRANCH_PATTERN.exec(name)?.[1] ?? name
 const isLocalBranch = async (git, name) => !(await git('show-ref', '--verify', '-q', `refs/heads/${name}`)).failed
 
 // What a branch's own label says, here or on the server: {rawBranch} if it is an analysis, {} if that cannot be
@@ -181,7 +182,7 @@ async function isAnalysis(git, name, { local, server }, rawBranch, textOf) {
   return (await git('merge-base', '--is-ancestor', server, local)).failed
 }
 
-export async function analysisInfo(runner, repo) {
+async function readInfo(runner, repo) {
   const git = gitIn(runner, repo)
   const rawBranch = await findRawBranch(runner, repo)
   const listed = await git('for-each-ref', '--format=%(refname) %(tree)', 'refs/heads', 'refs/remotes/origin')
@@ -231,6 +232,12 @@ export async function analysisInfo(runner, repo) {
   }
   const kind = current === rawBranch ? 'raw' : analyses.includes(current) ? 'analysis' : 'other'
   return { rawBranch, current, kind, analyses, branches }
+}
+
+// What the banner and the branches list show. `closed` only for them: the guards below read the info without it.
+export async function analysisInfo(runner, repo) {
+  const info = await readInfo(runner, repo)
+  return { ...info, closed: await rawDataClosed(runner, repo).catch(() => false) }
 }
 
 // The ref that stands for the raw data.
@@ -405,7 +412,7 @@ const MAX_NESTED_DEPTH = 8
 // Throws when git cannot say: every caller refuses then.
 const isDatasetProject = async (runner, repo) => (await studyOf({ runner, projectPath: repo })).kind !== null
 // How Windows reads a path: any case, and without the dots and spaces that end a name ('.' and '..' stay).
-const fold = (path) => path.split('/').map((name) => name.replace(/(?<=[^. ])[. ]+$/, '')).join('/').toLowerCase()
+export const fold = (path) => path.split('/').map((name) => name.replace(/(?<=[^. ])[. ]+$/, '')).join('/').toLowerCase()
 export const inDerivatives = (path) => fold(path).split('/')[0] === 'derivatives'
 const slashed = (path) => path.replaceAll('\\', '/')
 
@@ -414,13 +421,13 @@ export async function keepsDerivativesOut(runner, repo) {
   if (!(await isDatasetProject(runner, repo))) {
     return false
   }
-  const info = await analysisInfo(runner, repo)
+  const info = await readInfo(runner, repo)
   return info.kind === 'unknown' || (info.analyses.length > 0 && info.kind !== 'analysis')
 }
 
 // The repository `folder` is in, then every repository around that one, each with where the first one lies inside it.
 // prefix: where `folder` lies in the first. No levels: not in a repository. null: cannot tell.
-async function repositoriesAround(runner, folder) {
+export async function repositoriesAround(runner, folder) {
   const look = (dir) => runner.run('git', ['-C', dir, 'rev-parse', '--show-toplevel', '--show-prefix'], { timeoutMs: GIT_TIMEOUT_MS })
   const levels = []
   let prefix = ''
@@ -451,7 +458,7 @@ async function repositoriesAround(runner, folder) {
 const HIDE_NOTHING = ['-c', 'status.showUntrackedFiles=all', '-c', 'diff.ignoreSubmodules=none']
 
 // What `git status` lists, nested datasets included. null: cannot tell.
-async function statusEntries(runner, repo, pathspec) {
+export async function statusEntries(runner, repo, pathspec) {
   const status = await runner.run('git', [...HIDE_NOTHING, '--no-literal-pathspecs', '-C', repo, 'status', '--porcelain=v2', '-z', '--no-renames',
     '--untracked-files=all', '--ignore-submodules=none', ...(pathspec ? ['--', pathspec] : [])], { timeoutMs: WRITE_TIMEOUT_MS })
   if (status.failed) {
@@ -542,7 +549,7 @@ async function mergeChanges(runner, repo, diffs, pathspec) {
 
 // What a merge would add: for an open one the index, which is what gets committed; else what each incoming side
 // changed since it left this branch (this branch's own changes do not count).
-async function mergeDiffs(runner, commandName, request) {
+export async function mergeDiffs(runner, commandName, request) {
   if (commandName === 'finishMerge') {
     return [['--cached', '--end-of-options', 'HEAD']]
   }
@@ -597,7 +604,7 @@ async function derivativesRefusal(runner, commandName, request) {
     if (adds === false) {
       continue
     }
-    const info = await analysisInfo(runner, root)
+    const info = await readInfo(runner, root)
     if (info.kind === 'unknown') {
       return cannotTell(info.reason)
     }
@@ -612,7 +619,7 @@ async function derivativesRefusal(runner, commandName, request) {
 // raw data have their own history, so a result saved inside one would be sent into the raw data.
 
 // Paths given from `prefix`, as paths from the top; null if one of them cannot be placed (absolute, or leading out).
-function place(prefix, paths) {
+export function place(prefix, paths) {
   const placed = paths.map((path) => posix.join(prefix, slashed(path)).replace(/\/$/, ''))
   return paths.some(isAbsolute) || placed.some((path) => path.split('/')[0] === '..') ? null : placed
 }
@@ -1046,7 +1053,7 @@ const STAYS = { code: 'ANALYSIS_STAYS', message: 'This folder is for one analysi
 const noMerge = (message) => ({ code: 'ANALYSIS_NO_MERGE', message })
 
 // The commands that write files or commit them.
-const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge', 'addIgnorePatterns'])
+export const WRITES = new Set(['save', 'run', 'createSubdataset', 'nestSubdataset', 'nestSubdatasets', 'unlock', 'restoreFileFromCommit', 'finishMerge', 'addIgnorePatterns'])
 const IN_ANALYSIS = new Set([...WRITES, ...LEAVES_BRANCH, 'merge', 'update'])
 
 // What git-annex's link, or its pointer file, stands for; null for anything else, also for text that only mentions it.
@@ -1404,7 +1411,7 @@ async function readOnlyRefusal(runner, commandName, request) {
   }
   try {
     for (const [depth, { root, inner }] of around.levels.entries()) {
-      const info = await analysisInfo(runner, root)
+      const info = await readInfo(runner, root)
       let refusal = null
       if (depth === 0 && commandName === 'switchBranch' && info.current !== info.rawBranch &&
         await isRawData(gitIn(runner, root), request.branchName, info.rawBranch)) {
@@ -1449,7 +1456,7 @@ async function nestedProjectRefusal(runner, commandName, { targetPath }) {
     if (depth === 0 && around.prefix === '') {
       continue // the folder's own repository: nothing is inside it yet
     }
-    const info = await analysisInfo(runner, root)
+    const info = await readInfo(runner, root)
     if (info.analyses.length > 0 || info.kind === 'unknown') {
       return { code: 'INSIDE_PROJECT_WITH_ANALYSES', message: 'This folder is part of a project that has analyses, so it cannot become a project of its own.' }
     }
@@ -1482,7 +1489,7 @@ async function sendLevels(runner, folder) {
   }
   const levels = []
   for (const level of around.levels) {
-    levels.push({ ...level, info: await analysisInfo(runner, level.root) })
+    levels.push({ ...level, info: await readInfo(runner, level.root) })
   }
   return { levels, involved: levels.some(({ info }) => info.kind === 'unknown' || info.analyses.length > 0) }
 }
@@ -1838,7 +1845,8 @@ export async function watchRun(runner, projectPath) {
 // The single gate every command of the app passes: null to go ahead, else {code, message}.
 // For 'update' the adapter says what would be merged: request.incoming, as [{ref: commit id, name: full refname}].
 export async function analysisRefusal(runner, commandName, request) {
-  return (await historyRefusal(runner, commandName, request)) ??
+  return (await closedRefusal(runner, commandName, request)) ??
+    (await historyRefusal(runner, commandName, request)) ??
     (await readOnlyRefusal(runner, commandName, request)) ??
     (await nestedProjectRefusal(runner, commandName, request)) ??
     derivativesRefusal(runner, commandName, request)
@@ -1864,7 +1872,7 @@ async function historyRefusal(runner, commandName, request) {
     return null // nothing to conclude, and a new branch from here changes no file
   }
 
-  const info = await analysisInfo(runner, repo)
+  const info = await readInfo(runner, repo)
   if (LEAVES_BRANCH.has(commandName) && anythingOpen && await analysisInvolved(git, info, open)) {
     return cannotTell('A merge, cherry-pick or revert is unfinished in this folder. Finish or cancel it first.')
   }
@@ -1942,7 +1950,7 @@ async function rawBranchToUse(runner, repo) {
   if (server.exitCode !== 1 || noted.exitCode !== 1 || head.failed || !isAnalysisBranchName(name) || !(await isLocalBranch(git, name))) {
     return { reason: 'Worldline cannot tell which branch holds the raw data. Switch to the raw data first.' }
   }
-  const info = await analysisInfo(runner, repo)
+  const info = await readInfo(runner, repo)
   const held = info.analyses.some((analysis) => sameName(analysis, name))
   const refs = [head.stdout.trim(), `refs/heads/${name}`, `refs/remotes/origin/${name}`]
   for (const ref of refs) {

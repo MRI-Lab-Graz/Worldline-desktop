@@ -35,6 +35,20 @@ ssh <server> 'command -v worldline-ensure-subjects'
 
 This must print `/usr/local/bin/worldline-ensure-subjects`. If it prints nothing, the script is not found by non-interactive logins. `git`, `git-annex` and `datalad` must be on that path too.
 
+### Let existing projects accept saves
+
+A project made on the server (for example with `datalad create`) refuses pushes to the branch that is open in it, so **Send my saves** fails with "The server is not set up to accept them yet". The script above only sets this for the subject folders it creates itself. To set it for every project under your root, including ones you add later, and nowhere else on the server (keep the `/` at the end of the root; needs git 2.13 or newer):
+
+```
+sudo git config --system 'includeIf.gitdir:/data/lab-repository/.path' /etc/gitconfig-studies
+sudo git config -f /etc/gitconfig-studies receive.denyCurrentBranch updateInstead
+sudo chmod 644 /etc/gitconfig-studies
+```
+
+Verify, as the owner of a project: `git -C /data/lab-repository/<project> config --get receive.denyCurrentBranch` prints `updateInstead`. A project with its own different value keeps it. See section 3 about which `git` the `sudo git config --system` line writes to.
+
+A push then changes the files in the server's project folder. It is still refused while files there are changed and not saved on the server; the app says so and gives the person a note to send you.
+
 ## 3. Protect against deletion and history rewriting
 
 Unless the server is set up against it, a push can delete a branch or rewrite history, and people who can write to the folder of all projects can remove each other's projects. These settings prevent that:

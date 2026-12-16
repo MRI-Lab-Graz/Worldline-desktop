@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { loadAppFunctions } from './helpers-app-fns.js'
+import { appFunctionSource, loadAppFunctions } from './helpers-app-fns.js'
 
 const read = (p) => readFileSync(new URL(`../src/gui/renderer/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -97,11 +97,9 @@ test('the last-saved pill uses the neutral chip colour, not the pink reminder', 
 })
 
 // A refused send can come with a note to copy for the server admin: a button beside the last-action chip.
-import { loadAppFunctions as loadFns } from './helpers-app-fns.js'
 const chipPage = () => {
-  const classes = new Set()
   const elements = {
-    lastActionState: { classList: { remove: () => classes.clear(), add: (c) => classes.add(c) }, textContent: '' },
+    lastActionState: { classList: { remove() {}, add() {} }, textContent: '' },
     lastActionCopy: { hidden: true, textContent: 'Copy note for the server admin', dataset: {} }
   }
   return elements
@@ -109,7 +107,7 @@ const chipPage = () => {
 
 test('setLastActionState shows the copy button only when there is a note to copy, and resets its label', () => {
   const elements = chipPage()
-  const { setLastActionState } = loadFns(['setLastActionState'], { elements })
+  const { setLastActionState } = loadAppFunctions(['setLastActionState'], { elements })
   setLastActionState('Not sent', 'warning', 'the note')
   assert.equal(elements.lastActionCopy.hidden, false)
   assert.equal(elements.lastActionCopy.dataset.copyText, 'the note')
@@ -126,11 +124,15 @@ test('copyLastActionNote copies the note through a temporary textarea and says s
   const added = []
   const area = { value: '', select() {}, remove() { added.length = 0 } }
   const document = { createElement: () => area, body: { append: (node) => added.push(node) }, execCommand: (c) => c === 'copy' && area.value === 'the note' }
-  const { copyLastActionNote } = loadFns(['copyLastActionNote'], { elements, document })
+  const { copyLastActionNote } = loadAppFunctions(['copyLastActionNote'], { elements, document })
   copyLastActionNote()
   assert.equal(elements.lastActionCopy.textContent, 'Copied')
   assert.equal(added.length, 0, 'the textarea is removed again')
   document.execCommand = () => false
   copyLastActionNote()
   assert.equal(elements.lastActionCopy.textContent, 'Could not copy')
+})
+
+test('a failed command says the reason beside Last action whenever there is a note to copy', () => {
+  assert.match(appFunctionSource('runWorkflowCommand'), /const says = Boolean\(result\.userError\?\.copyText\) \|\|/)
 })

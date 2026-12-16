@@ -114,7 +114,7 @@ export async function closedRefusal(runner, commandName, request) {
     for (const path of placed) {
       const above = closed.map((inner) => posix.join(inner, path)).find(holdsSubjects)
       if (above) {
-        found.add(above ?? path)
+        found.add(above)
       }
     }
     // Saving named files saves only them: their changes count, not others (reopening saves only project.json). Only
@@ -224,7 +224,7 @@ async function changedPaths(runner, dir, depth = 0) {
 async function committedIn(runner, dir, recorded) {
   const git = (...args) => runner.run('git', ['-C', dir, ...args], { timeoutMs: TIMEOUT_MS })
   let names
-  if (!recorded || /^0+$/.test(recorded)) {
+  if (!recorded || ZERO.test(recorded)) {
     names = await git('ls-files', '-z')
   } else {
     // Windows: the project records the branch underneath git-annex's adjusted one.

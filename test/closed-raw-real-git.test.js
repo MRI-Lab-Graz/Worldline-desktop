@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { closedRefusal, isLockedPath, rawDataClosed } from '../src/datalad/closed-raw.js'
 import { analysisInfo, analysisRefusal } from '../src/datalad/analysis.js'
 import { ProcessRunner } from '../src/datalad/process-runner.js'
+import { createAnalysisActions } from '../src/gui/analysis-actions.js'
 
 const runner = new ProcessRunner()
 
@@ -432,16 +433,18 @@ test('closedRefusal: finishing a merge with a conflict on rawdata is refused', a
   isClosed(await ask(q.dir, 'finishMerge'), 'rawdata.')
 })
 
-test('analysisInfo says closed for closed raw data, and false otherwise or when it cannot read', async () => {
+test('the banner info says closed for closed raw data, and false otherwise or when it cannot read; analysisInfo itself does not look', async () => {
+  const actions = createAnalysisActions({ adapter: { runner }, lib: { analysisInfo } })
   for (const [json, closed] of [[status('closed'), true], [status('open'), false], [undefined, false]]) {
     const { dir } = await makeRepo(json)
     try {
-      const info = await analysisInfo(runner, dir)
+      const info = await actions.info(dir)
       assert.equal(info.closed, closed)
       assert.equal(info.kind, 'raw')
+      assert.equal('closed' in (await analysisInfo(runner, dir)), false) // the guards do not pay for it
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
   }
-  assert.equal((await analysisInfo(runner, join(tmpdir(), 'dlad-no-such-folder'))).closed, false)
+  assert.equal((await actions.info(join(tmpdir(), 'dlad-no-such-folder'))).closed, false)
 })

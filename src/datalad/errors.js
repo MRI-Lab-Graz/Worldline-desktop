@@ -326,6 +326,24 @@ export function mapCommandError(commandName, runResult) {
     }
   }
 
+  // updateInstead will not write over changes made on the server (the hook line is the group-shared form of the same).
+  if (commandName === 'push' && hasPattern(`${stderr}\n${stdout}`, /(un)?staged changes\)|could not update working tree to new head|push-to-checkout hook declined/)) {
+    return {
+      code: 'REMOTE_HAS_UNSAVED_CHANGES',
+      title: 'The server copy has unsaved changes',
+      message:
+        'Your saves are safe on this computer. The server did not accept them, because its copy of the project has changes that are not saved there. Copy the note for whoever runs the server and send it to them. When they are done, press Get updates, then Send my saves.',
+      copyText:
+        'Worldline Desktop could not send a project to this server, because the server copy has changes that are not saved. ' +
+        'Please look in the project folder on the server (and in each sub-... folder that has its own .git) with:\n' +
+        'git status\n' +
+        'Then save the changes you want to keep, in the project folder, with:\n' +
+        'datalad save -r\n' +
+        'and move unwanted files out of the project.',
+      technicalDetails: details || stdout.trim()
+    }
+  }
+
   if (hasPattern(stderr, /no configured push target|no sibling|no remote|could not determine remote/)) {
     return {
       code: 'REMOTE_MISSING',

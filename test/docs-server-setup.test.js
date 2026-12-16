@@ -66,3 +66,10 @@ test('SECURITY.md does not claim more than the code checks', () => {
   assert.match(md, /after the project's trust check; the subjects' remotes are re-checked again right before the push/)
   assert.match(md, /consent check on a list the page holds/)
 })
+
+test('server-setup.md tells the administrator how to let existing projects accept saves, for one folder only', () => {
+  const md = rd('docs/server-setup.md')
+  assert.ok(md.includes("git config --system 'includeIf.gitdir:/data/lab-repository/.path' /etc/gitconfig-studies"))
+  assert.ok(md.includes('git config -f /etc/gitconfig-studies receive.denyCurrentBranch updateInstead'))
+  assert.match(md, /not saved on the server/)
+})

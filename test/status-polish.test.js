@@ -95,3 +95,42 @@ test('the last-saved pill uses the neutral chip colour, not the pink reminder', 
   assert.equal(reminder, idle)
   assert.doesNotMatch(reminder, /#5f1423|239,\s*213,\s*218|121,\s*27,\s*46/) // the old pink
 })
+
+// A refused send can come with a note to copy for the server admin: a button beside the last-action chip.
+import { loadAppFunctions as loadFns } from './helpers-app-fns.js'
+const chipPage = () => {
+  const classes = new Set()
+  const elements = {
+    lastActionState: { classList: { remove: () => classes.clear(), add: (c) => classes.add(c) }, textContent: '' },
+    lastActionCopy: { hidden: true, textContent: 'Copy note for the server admin', dataset: {} }
+  }
+  return elements
+}
+
+test('setLastActionState shows the copy button only when there is a note to copy, and resets its label', () => {
+  const elements = chipPage()
+  const { setLastActionState } = loadFns(['setLastActionState'], { elements })
+  setLastActionState('Not sent', 'warning', 'the note')
+  assert.equal(elements.lastActionCopy.hidden, false)
+  assert.equal(elements.lastActionCopy.dataset.copyText, 'the note')
+  elements.lastActionCopy.textContent = 'Copied'
+  setLastActionState('Saved and sent.', 'success')
+  assert.equal(elements.lastActionCopy.hidden, true)
+  assert.equal(elements.lastActionCopy.dataset.copyText, '')
+  assert.equal(elements.lastActionCopy.textContent, 'Copy note for the server admin')
+})
+
+test('copyLastActionNote copies the note through a temporary textarea and says so', () => {
+  const elements = chipPage()
+  elements.lastActionCopy.dataset.copyText = 'the note'
+  const added = []
+  const area = { value: '', select() {}, remove() { added.length = 0 } }
+  const document = { createElement: () => area, body: { append: (node) => added.push(node) }, execCommand: (c) => c === 'copy' && area.value === 'the note' }
+  const { copyLastActionNote } = loadFns(['copyLastActionNote'], { elements, document })
+  copyLastActionNote()
+  assert.equal(elements.lastActionCopy.textContent, 'Copied')
+  assert.equal(added.length, 0, 'the textarea is removed again')
+  document.execCommand = () => false
+  copyLastActionNote()
+  assert.equal(elements.lastActionCopy.textContent, 'Could not copy')
+})

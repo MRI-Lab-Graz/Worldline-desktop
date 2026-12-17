@@ -6,20 +6,6 @@ import { parseSshAddress, isOpenableName } from '../gui/ssh-browse.js'
 const SUBJECT = /^sub-[A-Za-z0-9][A-Za-z0-9+._-]{0,62}$/
 const MAX_SUBJECTS = 500
 const isSubject = (name) => typeof name === 'string' && SUBJECT.test(name)
-const segmentsOf = (path) => path.split('/').filter((s) => s !== '')
-
-export function underFavorite(origin, favorites) {
-  if (!checkedOrigin(origin)) return false
-  const host = String(origin?.host ?? '').toLowerCase()
-  const have = segmentsOf(String(origin?.path ?? ''))
-  for (const favorite of Array.isArray(favorites) ? favorites : []) {
-    const fav = parseSshAddress(favorite)
-    if (!fav || fav.host.toLowerCase() !== host) continue
-    const want = segmentsOf(fav.path)
-    if (want.length <= have.length && want.every((s, i) => s === have[i])) return true
-  }
-  return false
-}
 
 export function wantedOrigin(projectOrigin, subject) {
   if (!isSubject(subject)) return null

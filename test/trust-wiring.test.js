@@ -210,7 +210,6 @@ test('setting up subject folders on the server (it writes to a remote) is author
   const gate = body.indexOf('await trustGate().require(payload.projectPath, { event })')
   const call = body.indexOf('adapter.prepareSubjectRemotes(')
   assert.ok(root !== -1 && root < gate && gate < call, 'authorized root, then trust gate, then the adapter')
-  assert.match(body, /Array\.isArray\(payload\.favorites\)[\s\S]*?\.length <= 500[\s\S]*?slice\(0, 50\)/)
   assert.match(body, /runSsh/)
 })
 

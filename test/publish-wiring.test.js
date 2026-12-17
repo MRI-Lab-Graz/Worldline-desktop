@@ -20,12 +20,12 @@ test('Send sets up the server folders of nested subjects before it pushes, and a
   const push = handler.indexOf("runWorkflowCommand('push'")
   assert.ok(call !== -1 && call < push, 'subject folders first, then the push')
   const fn = app.slice(app.indexOf('async function prepareServerFolders'), app.indexOf('async function finishSend'))
-  const prepare = fn.indexOf('api.prepareSubjectRemotes(projectPath, remoteName, favorites.map((f) => f.address))')
+  const prepare = fn.indexOf('api.prepareSubjectRemotes(projectPath, remoteName)')
   assert.ok(prepare !== -1)
   assert.match(fn.slice(Math.max(0, prepare - 80), prepare), /try \{/)
   assert.match(fn.slice(prepare), /catch/)
   const preload = readFileSync(new URL('../src/gui/preload.js', import.meta.url), 'utf8')
-  assert.match(preload, /prepareSubjectRemotes: \(projectPath, remoteName, favorites\) =>\s*ipcRenderer\.invoke\('adapter:prepareSubjectRemotes', \{ projectPath, remoteName, favorites \}\)/)
+  assert.match(preload, /prepareSubjectRemotes: \(projectPath, remoteName\) =>\s*ipcRenderer\.invoke\('adapter:prepareSubjectRemotes', \{ projectPath, remoteName \}\)/)
 })
 
 test('the server-folder message is set after the push (its own status line would hide it) and the button is busy meanwhile', () => {

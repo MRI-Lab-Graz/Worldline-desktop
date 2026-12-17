@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 
 const ORIGIN = 'ssh://labhost/lab/proj'
-const FAVS = ['ssh://labhost/lab']
 
 // Answers by prefix; every call is recorded. Remote changes (set-url/add) always succeed.
 class Runner {
@@ -38,8 +37,8 @@ async function project(installed, registered = installed) {
   return root
 }
 const sshOk = (stdout) => async () => ({ code: 0, stdout, stderr: '', timedOut: false })
-const prep = (root, runner, runSsh, favorites = FAVS, sendCheck = async () => null) =>
-  new DataLadAdapter({ runner, sendCheck }).prepareSubjectRemotes(root, { remoteName: 'origin', favorites, runSsh })
+const prep = (root, runner, runSsh, sendCheck = async () => null) =>
+  new DataLadAdapter({ runner, sendCheck }).prepareSubjectRemotes(root, { remoteName: 'origin', runSsh })
 
 test('(a) a local project origin is skipped and ssh is never called', async () => {
   const root = await project(['sub-01'])
@@ -157,7 +156,7 @@ test('the refusal reason is capped to 120 characters and stripped of control cha
 
 test('an unsafe remote name is refused before anything runs', async () => {
   const root = await project(['sub-01'])
-  await assert.rejects(new DataLadAdapter({ runner: new Runner({}) }).prepareSubjectRemotes(root, { remoteName: '-x', favorites: FAVS, runSsh: sshOk('') }), /Invalid remote name/)
+  await assert.rejects(new DataLadAdapter({ runner: new Runner({}) }).prepareSubjectRemotes(root, { remoteName: '-x', runSsh: sshOk('') }), /Invalid remote name/)
 })
 
 // --- fix round 1 ---
@@ -234,7 +233,7 @@ test('a project that Send would refuse gets no server folders and no ssh', async
   const root = await project(['sub-01'])
   const runner = new Runner({ [root]: ORIGIN })
   const refusing = async () => ({ refusal: { code: 'X', title: 'No', message: 'no' } })
-  const out = await prep(root, runner, async () => assert.fail('ssh called'), FAVS, refusing)
+  const out = await prep(root, runner, async () => assert.fail('ssh called'), refusing)
   assert.equal(out.skipped, 'not-valid')
   assert.deepEqual(runner.changes(), [])
 })

@@ -81,7 +81,7 @@ test('a renamed and a new subject reach the server when sending', { skip }, asyn
     child.stderr.on('data', (d) => { stderr += d })
     child.on('close', (code) => resolve({ code, stdout, stderr, timedOut: false }))
   })
-  const prepared = await adapter.prepareSubjectRemotes(project, { remoteName: 'origin', favorites: [`ssh://testhost${serverRoot}`], runSsh })
+  const prepared = await adapter.prepareSubjectRemotes(project, { remoteName: 'origin', runSsh })
   assert.deepEqual([...prepared.created].sort(), ['sub-001', 'sub-002'], JSON.stringify(prepared))
   assert.deepEqual([...prepared.pointed].sort(), ['sub-001', 'sub-002'])
   for (const s of ['sub-001', 'sub-002']) {
@@ -110,7 +110,7 @@ test('a renamed and a new subject reach the server when sending', { skip }, asyn
 
   // Second Send: nothing to prepare, push still fine.
   const before = sshCalls
-  await adapter.prepareSubjectRemotes(project, { remoteName: 'origin', favorites: [`ssh://testhost${serverRoot}`], runSsh })
+  await adapter.prepareSubjectRemotes(project, { remoteName: 'origin', runSsh })
   assert.equal(sshCalls, before, 'second send must not call ssh')
   const again = await adapter.runCommand('push', { projectPath: project, remoteName: 'origin' })
   assert.equal(again.ok, true, JSON.stringify(again.userError ?? again.stderr))

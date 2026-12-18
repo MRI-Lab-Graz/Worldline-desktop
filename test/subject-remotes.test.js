@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseSshAddress } from '../src/gui/ssh-browse.js'
-import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput } from '../src/datalad/subject-remotes.js'
+import { wantedOrigin, ensureSshArgs, parseEnsureOutput } from '../src/datalad/subject-remotes.js'
 
 const P = { host: 'labhost', path: '/data/lab-repository/proj' }
 const HOSTILE = ['sub-1;touch x', 'sub-$(id)', '../x', 'sub-a b', '-oProxyCommand=x', 'sub-１', '', 'sub-' + 'a'.repeat(64), "sub-a'b", 'sub-a\nb', 'sub-a\\b', 'sub-', 'sub-.x', 'sub-`id`']
@@ -11,20 +11,6 @@ test('parseSshAddress accepts only ssh://host/abs/path', () => {
   assert.deepEqual(parseSshAddress('ssh://me@h.example/a/b/'), { host: 'me@h.example', path: '/a/b' })
   for (const bad of ['datalad:a/b', 'https://x/a', '/local/path', 'C:\\x', 'ssh://-oProxyCommand=x/a', "ssh://h/a'b", 'ssh://h/a/../b', 'ssh://h/a;b', '', null, undefined])
     assert.equal(parseSshAddress(bad), null, String(bad))
-})
-
-test('underFavorite', () => {
-  const favs = ['ssh://labhost/data/lab-repository/', 'garbage', 'ssh://-x/a']
-  assert.equal(underFavorite(P, favs), true)
-  assert.equal(underFavorite({ host: 'LABHOST', path: '/data/lab-repository' }, favs), true)
-  assert.equal(underFavorite({ host: 'other', path: P.path }, favs), false)
-  assert.equal(underFavorite({ host: 'labhost', path: '/data/lab-repository2/x' }, favs), false)
-  assert.equal(underFavorite({ host: 'labhost', path: '/data' }, favs), false)
-  assert.equal(underFavorite(P, ['ssh://labhost/data/lab-repository']), true)
-  assert.equal(underFavorite(P, ['ssh://labhost/']), true)
-  assert.equal(underFavorite(P, ['ssh://other/']), false)
-  assert.equal(underFavorite(P, []), false)
-  assert.equal(underFavorite(P, ['ssh://labhost/data/lab-repository/proj/sub']), false)
 })
 
 test('wantedOrigin', () => {
@@ -60,10 +46,9 @@ test('parseEnsureOutput', () => {
     assert.deepEqual(parseEnsureOutput(g), { created: [], exists: [], refused: [] })
 })
 
-test('underFavorite never trusts an origin that is not already clean', () => {
-  const favs = ['ssh://labhost/fav']
+test('wantedOrigin never builds from an origin that is not already clean', () => {
   for (const path of ['/fav/../etc', '/fav//x', '/fav/./x', '/fav/x/', 'fav/x', "/fav/a'b"])
-    assert.equal(underFavorite({ host: 'labhost', path }, favs), false, path)
-  assert.equal(underFavorite({ host: '-oProxyCommand=x', path: '/fav/x' }, ['ssh://-oProxyCommand=x/fav']), false)
-  assert.equal(underFavorite({ host: 'labhost', path: '/fav/x' }, favs), true)
+    assert.equal(wantedOrigin({ host: 'labhost', path }, 'sub-01'), null, path)
+  assert.equal(wantedOrigin({ host: '-oProxyCommand=x', path: '/fav/x' }, 'sub-01'), null)
+  assert.equal(wantedOrigin({ host: 'labhost', path: '/fav/x' }, 'sub-01'), 'ssh://labhost/fav/x/sub-01')
 })

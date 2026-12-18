@@ -9,7 +9,7 @@ import { inClosedProject } from './closed-raw.js'
 import { analysisRefusal, isAdjustedCommitOn, checkSend, inAnalysis, watchRun, mergesRawData, readjust, inDerivatives } from './analysis.js'
 import { parseSshAddress } from '../gui/ssh-browse.js'
 import { localPath } from '../gui/folder-trust.js'
-import { underFavorite, wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
+import { wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safeReason } from './subject-remotes.js'
 import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
 import { BIDS_MARKER, PRISM_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
@@ -1318,18 +1318,19 @@ export class DataLadAdapter {
 
   // Before Send: make sure each installed subject has its own folder on the server and its origin points there.
   // Never throws for server trouble: that comes back as `failed` so the send itself can still go ahead.
-  async prepareSubjectRemotes(projectPath, { remoteName, favorites = [], runSsh, trustFolder, madeFolder } = {}) {
+  async prepareSubjectRemotes(projectPath, { remoteName, runSsh, trustFolder, madeFolder } = {}) {
     assertSafeRemoteName(remoteName)
     const result = { created: [], exists: [], refused: [], pointed: [], kept: [] }
     // An analysis sends no raw subject, so no server folder is made and no subject is repointed from here.
     if (await inAnalysis(this.runner, projectPath)) return { ...result, skipped: 'analysis' }
+    // Nothing is written to the server for a project that Send itself would refuse.
+    if ((await this.#checkSend(this.runner, 'push', { projectPath, remoteName }))?.refusal) return { ...result, skipped: 'not-valid' }
     const origin = await this.#remoteUrl(projectPath, remoteName)
     const backup = origin && localPath(origin, projectPath)
     // resolve: on Windows git gives the path with forward slashes; show and record it the usual way.
     if (backup) return this.#prepareBackupSubjects(projectPath, remoteName, resolve(backup), result, { trustFolder, madeFolder })
     const parsed = origin && parseSshAddress(origin)
     if (!parsed) return { ...result, skipped: 'no-ssh-origin' }
-    if (!underFavorite(parsed, favorites)) return { ...result, skipped: 'not-a-favorite' }
     const todo = []
     const kept = []
     let any = false

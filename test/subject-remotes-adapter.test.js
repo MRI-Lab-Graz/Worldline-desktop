@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { DataLadAdapter } from '../src/datalad/adapter.js'
 
 const ORIGIN = 'ssh://labhost/lab/proj'
-const FAVS = ['ssh://labhost/lab']
 
 // Answers by prefix; every call is recorded. Remote changes (set-url/add) always succeed.
 class Runner {
@@ -38,8 +37,8 @@ async function project(installed, registered = installed) {
   return root
 }
 const sshOk = (stdout) => async () => ({ code: 0, stdout, stderr: '', timedOut: false })
-const prep = (root, runner, runSsh, favorites = FAVS) =>
-  new DataLadAdapter({ runner }).prepareSubjectRemotes(root, { remoteName: 'origin', favorites, runSsh })
+const prep = (root, runner, runSsh, sendCheck = async () => null) =>
+  new DataLadAdapter({ runner, sendCheck }).prepareSubjectRemotes(root, { remoteName: 'origin', runSsh })
 
 test('(a) a local project origin is skipped and ssh is never called', async () => {
   const root = await project(['sub-01'])
@@ -49,11 +48,17 @@ test('(a) a local project origin is skipped and ssh is never called', async () =
   assert.deepEqual(runner.changes(), [])
 })
 
-test('(b) an ssh origin outside the favorites is skipped', async () => {
+test('(b) an ssh origin that is not a saved favorite still gets its new subject folders', async () => {
   const root = await project(['sub-01'])
   const runner = new Runner({ [root]: 'ssh://other/lab/proj' })
-  const out = await prep(root, runner, async () => assert.fail('ssh called'))
-  assert.equal(out.skipped, 'not-a-favorite')
+  const sent = []
+  const out = await prep(root, runner, async (args) => {
+    sent.push(args)
+    return { code: 0, stdout: 'created sub-01\n', stderr: '', timedOut: false }
+  })
+  assert.equal(sent.length, 1)
+  assert.deepEqual(out.created, ['sub-01'])
+  assert.deepEqual(runner.changes(), [`${join(root, 'sub-01')} remote add origin ssh://other/lab/proj/sub-01`])
 })
 
 test('no installed top-level subjects: skipped, no ssh', async () => {
@@ -151,7 +156,7 @@ test('the refusal reason is capped to 120 characters and stripped of control cha
 
 test('an unsafe remote name is refused before anything runs', async () => {
   const root = await project(['sub-01'])
-  await assert.rejects(new DataLadAdapter({ runner: new Runner({}) }).prepareSubjectRemotes(root, { remoteName: '-x', favorites: FAVS, runSsh: sshOk('') }), /Invalid remote name/)
+  await assert.rejects(new DataLadAdapter({ runner: new Runner({}) }).prepareSubjectRemotes(root, { remoteName: '-x', runSsh: sshOk('') }), /Invalid remote name/)
 })
 
 // --- fix round 1 ---
@@ -222,4 +227,13 @@ test('"git: command not found" inside the script is not mistaken for a missing s
   const out = await prep(root, runner, async () => ({ code: 1, stdout: '', stderr: 'git: command not found', timedOut: false }))
   assert.match(out.failed, /could not be reached or did not answer/)
   assert.doesNotMatch(out.failed, /not set up for this yet/)
+})
+
+test('a project that Send would refuse gets no server folders and no ssh', async () => {
+  const root = await project(['sub-01'])
+  const runner = new Runner({ [root]: ORIGIN })
+  const refusing = async () => ({ refusal: { code: 'X', title: 'No', message: 'no' } })
+  const out = await prep(root, runner, async () => assert.fail('ssh called'), refusing)
+  assert.equal(out.skipped, 'not-valid')
+  assert.deepEqual(runner.changes(), [])
 })

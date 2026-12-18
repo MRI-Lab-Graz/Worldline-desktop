@@ -1575,7 +1575,7 @@ async function prepareServerFolders(projectPath, remoteName, button) {
   let prepNote = null
   setButtonBusy(button, true, 'Checking the server folders…')
   try {
-    const prep = await api.prepareSubjectRemotes(projectPath, remoteName, favorites.map((f) => f.address))
+    const prep = await api.prepareSubjectRemotes(projectPath, remoteName)
     const made = prep?.created?.length ?? 0
     const madeText = `Created ${made} subject ${made === 1 ? 'folder' : 'folders'} on the server.`
     const added = prep?.folders?.length ?? 0 // a backup folder rather than a server

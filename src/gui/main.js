@@ -831,12 +831,8 @@ handle('adapter:prepareFolderRemote', async (event, payload = {}) => {
 handle('adapter:prepareSubjectRemotes', async (event, payload = {}) => {
   requireAuthorizedRoot(payload.projectPath)
   await trustGate().require(payload.projectPath, { event })
-  const favorites = (Array.isArray(payload.favorites) ? payload.favorites : [])
-    .filter((f) => typeof f === 'string' && f.length <= 500)
-    .slice(0, 50)
   return adapter.prepareSubjectRemotes(payload.projectPath, {
     remoteName: payload.remoteName,
-    favorites,
     runSsh,
     // A backup folder is written into (one repository per participant folder): the same question as before a send.
     trustFolder: (folder) => trustGate().require(folder, { kind: 'remote', event }),

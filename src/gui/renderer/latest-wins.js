@@ -1,12 +1,28 @@
-// Runs overlapping async tasks so every caller, including ones whose task was
-// superseded, resolves to the newest task's result. Callers that await a
-// refresh then never act on a stale snapshot while newer state is still loading.
-export function createLatestWins() {
-  let latest
-  return (task) => {
-    const mine = task().then((value) => (latest === mine ? value : latest))
-    latest = mine
-    return mine
+// One run per key at a time. Calls made meanwhile share one follow-up that starts afterwards, with the newest task, so
+// runs never pile up and nobody gets an answer older than their request.
+// ponytail: a task that never ends (git on a lost network drive) holds up its key; give the run a time limit if that happens.
+export function createRefreshQueue() {
+  const running = new Map()
+  const start = (key, task) => {
+    const entry = {}
+    running.set(key, entry)
+    const result = (async () => task())()
+    entry.done = result.catch(() => {}).then(() => {
+      if (!entry.next) running.delete(key)
+    })
+    return result.then(
+      (value) => entry.next ?? value,
+      (error) => {
+        if (entry.next) return entry.next
+        throw error
+      }
+    )
+  }
+  return (key, task) => {
+    const entry = running.get(key)
+    if (!entry) return start(key, task)
+    entry.task = task
+    return (entry.next ??= entry.done.then(() => start(key, entry.task)))
   }
 }
 

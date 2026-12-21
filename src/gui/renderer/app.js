@@ -43,7 +43,7 @@ import { isHiddenInView } from './view-filter.js'
 import { DIFF_DEFAULT_LINES, DIFF_MAX_LINES, renderDiffHtml } from './diff-view.js'
 import { linesOf, defaultRunMessage, computeRunGating } from './run-dialog.js'
 import { identityMissingResult, shouldBlockForIdentity } from './identity-guard.js'
-import { createLatestWins, reusePendingFetch } from './latest-wins.js'
+import { createRefreshQueue, reusePendingFetch } from './latest-wins.js'
 import {
   cancelledResult,
   createRunId,
@@ -1494,7 +1494,7 @@ async function saveProject({ send }) {
       elements.messageDetails.value = ''
       // "Save completed." must not hide a save that left files behind (a gated save ignores the selection).
       if (!prismSavesEverything && selectedPaths.length > 0) {
-        const afterSave = await api.getWorkingTreeStatus(projectPath).catch(() => null)
+        const afterSave = await refreshWorkingTreeStatus(projectPath, { includeCommandOutputOnFailure: false })
         const left = unsavedLeftovers(selectedPaths, afterSave?.files)
         if (left.length > 0) {
           const names = left.slice(0, 5).map((path) => `<code>${escapeHtml(path)}</code>`).join(', ')
@@ -3961,21 +3961,31 @@ async function loadFileDirectory(projectPath, relativeDir, requestToken) {
   return true
 }
 
-async function refreshFileBrowser(projectPath) {
+const latestFileBrowserRefresh = createRefreshQueue()
+
+function refreshFileBrowser(projectPath) {
   if (!projectPath) {
+    return
+  }
+
+  if (state.fileBrowserProject !== projectPath) {
+    nextRequestToken('files') // a list of the other project that is still on its way is dropped
+    state.fileBrowserProject = projectPath
+    state.fileListing = null
+    state.fileOpenDirs = new Set()
+  }
+  updateDataPanelVisibility()
+  return latestFileBrowserRefresh(projectPath, () => loadFileBrowser(projectPath))
+}
+
+async function loadFileBrowser(projectPath) {
+  if (state.fileBrowserProject !== projectPath) {
     return
   }
 
   const requestToken = nextRequestToken('files')
 
   try {
-    if (state.fileBrowserProject !== projectPath) {
-      state.fileBrowserProject = projectPath
-      state.fileListing = null
-      state.fileOpenDirs = new Set()
-    }
-    updateDataPanelVisibility()
-
     // Parents come before children (a folder can only be opened once visible).
     for (const relativeDir of ['', ...state.fileOpenDirs]) {
       if (!(await loadFileDirectory(projectPath, relativeDir, requestToken))) {
@@ -4143,16 +4153,24 @@ async function loadBranchList(projectPath) {
   }
 }
 
-const latestWorkingTreeRefresh = createLatestWins()
+const latestWorkingTreeRefresh = createRefreshQueue()
 
 function refreshWorkingTreeStatus(projectPath, options) {
-  return latestWorkingTreeRefresh(() => loadWorkingTreeStatus(projectPath, options))
+  // Taken now, not when the look starts: whatever is still on its way is out of date from this moment.
+  const requestToken = nextRequestToken('workingTree')
+  return latestWorkingTreeRefresh(projectPath ?? '', () => loadWorkingTreeStatus(projectPath, requestToken, options))
 }
 
 async function loadWorkingTreeStatus(
   projectPath,
+  requestToken,
   { preserveSelection = true, includeCommandOutputOnFailure = true } = {}
 ) {
+  // Another project was asked for while this one waited its turn.
+  if (!isLatestRequestToken('workingTree', requestToken)) {
+    return null
+  }
+
   if (!projectPath) {
     state.workingTreeSnapshot = null
     renderMergeBanner()
@@ -4164,7 +4182,6 @@ async function loadWorkingTreeStatus(
     return null
   }
 
-  const requestToken = nextRequestToken('workingTree')
   elements.changedFilesOutput.innerHTML = loadingPanelHtml('Scanning for changed files…')
 
   try {

@@ -64,7 +64,7 @@ When you close the raw data in PRISM Studio, Worldline protects it: no command c
 
 ## Sending renamed or new subjects
 
-When you renamed a subject folder or added a new one, the lab server does not have a place for it yet. **Send my saves** takes care of this for you, when the project's remote lies on a server you saved as a **Connection Favorite**:
+When you renamed a subject folder or added a new one, the lab server does not have a place for it yet. **Send my saves** takes care of this for you, when the project's remote is on a lab server you reach with SSH:
 
 1. The app checks the project is trusted, as for every send.
 2. It asks the server to create the missing subject folders (one login, with your SSH key, no password typed into the app).

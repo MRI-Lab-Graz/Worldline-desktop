@@ -60,11 +60,11 @@ test('no message of the prep step claims the saves were sent (the push result is
 
 test('SECURITY.md does not claim more than the code checks', () => {
   const md = rd('SECURITY.md')
-  assert.match(md, /`worldline-ensure-subjects` \(see Controls\), only to a server you saved as a Connection Favorite/)
+  assert.match(md, /`worldline-ensure-subjects` \(see Controls\), only to the project's own server \(the one it is sent to\)/)
   assert.match(md, /folder browser[^.]*any `?ssh:\/\/`? address you type/i)
   assert.doesNotMatch(md, /runs only after the trust re-check above/)
-  assert.match(md, /after the project's trust check; the subjects' remotes are re-checked again right before the push/)
-  assert.match(md, /consent check on a list the page holds/)
+  assert.match(md, /after the project's trust check and the same send check that guards the send itself[^;]*; the subjects' remotes are re-checked again right before the push/)
+  assert.match(md, /server script stays the authority/)
 })
 
 test('server-setup.md tells the administrator how to let existing projects accept saves, for one folder only', () => {
@@ -72,4 +72,10 @@ test('server-setup.md tells the administrator how to let existing projects accep
   assert.ok(md.includes("git config --system 'includeIf.gitdir:/data/lab-repository/.path' /etc/gitconfig-studies"))
   assert.ok(md.includes('git config -f /etc/gitconfig-studies receive.denyCurrentBranch updateInstead'))
   assert.match(md, /not saved on the server/)
+})
+
+test('no doc still asks for a saved favorite before new subject folders are made', () => {
+  for (const f of ['docs/server-setup.md', 'docs/product/researcher-workflow.md']) {
+    assert.doesNotMatch(rd(f), /Connection Favorite/i, `${f} still names the removed favorite rule`)
+  }
 })

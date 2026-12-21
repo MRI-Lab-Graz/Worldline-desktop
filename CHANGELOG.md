@@ -2,6 +2,11 @@
 
 Summarized from git history. Tags: v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5, v0.6.0-beta.1, v0.6.0-beta.2, v0.6.0-beta.3 (pre-release), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.6.6, v0.6.7, v0.6.8, v0.6.9, v0.7.0, v0.8.0, v0.9.0.
 
+## Unreleased
+
+- **The window blurs while you wait.** Opening a project, switching, Save, Send, Get updates and Merge blur the window when they take longer than half a second, with **Stop** where the step can be stopped. Downloads carry on without it.
+- Slightly less repeated work after a Save: the list of changed files is no longer looked up twice.
+
 ## 0.9.0
 
 Easier first steps, and an easier way back to an earlier version.

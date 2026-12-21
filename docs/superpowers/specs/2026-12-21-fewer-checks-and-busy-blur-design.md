@@ -92,3 +92,16 @@ Reuses the existing window (`global-busy-overlay`).
 
 Names, where the helper lives, and the exact words on the blurred window (plain, no
 jargon).
+
+## Result (measured in the app, 21 December, Mac, 100 subject folders)
+
+| One Save                          | main  | this branch |
+| --------------------------------- | ----- | ----------- |
+| "What has changed?"               | 10    | 9           |
+| Until Save is free, data fails    | 7.1 s | 7.1 s       |
+| Until Save is free, data passes (check faked, 1 s) | 6.0 s | 6.0 s |
+
+The goal of about 7 was not reached, and Save is not faster. The queue only merges three or
+more overlapping requests, and the snapshot change (3 above) never runs here: with nested
+subject folders a changed entry is a folder, so no snapshot is taken. For the same reason the
+BIDS check runs a second time for the badge after every Save. That is not changed here.

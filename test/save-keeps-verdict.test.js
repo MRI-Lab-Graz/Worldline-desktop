@@ -195,3 +195,36 @@ test('the app keeps the verdict in the main process only', () => {
   assert.match(main, /verdict: internal\.verdict/)
   assert.doesNotMatch(main, /payload\.request\??\.verdict|payload\.verdict/)
 })
+
+// Runs gate.keep() and tells the caller about every look at the changed files it takes.
+async function keepWatched(setup, onStatus) {
+  const gate = await gateSave(setup.common)
+  save(setup.projectPath)
+  const { run } = setup.common.runner
+  setup.common.runner.run = async (command, args, options) => {
+    const result = await run(command, args, options)
+    if (args.includes('status')) await onStatus()
+    return result
+  }
+  await gate.keep()
+  setup.common.runner.run = run
+}
+
+test('keeping the answer looks at the changed files once', async () => {
+  const setup = await setUp()
+  let looks = 0
+  await keepWatched(setup, async () => looks++)
+  assert.equal(looks, 1)
+})
+
+test('a file that appears while the answer is kept is checked again', async () => {
+  const setup = await setUp()
+  let appeared = false
+  await keepWatched(setup, async () => {
+    if (appeared) return
+    appeared = true
+    await writeFile(join(setup.projectPath, 'late.txt'), 'x')
+  })
+  await checkProject(setup.common)
+  assert.equal(setup.seen.validations, 2)
+})

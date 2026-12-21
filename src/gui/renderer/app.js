@@ -43,7 +43,8 @@ import { isHiddenInView } from './view-filter.js'
 import { DIFF_DEFAULT_LINES, DIFF_MAX_LINES, renderDiffHtml } from './diff-view.js'
 import { linesOf, defaultRunMessage, computeRunGating } from './run-dialog.js'
 import { identityMissingResult, shouldBlockForIdentity } from './identity-guard.js'
-import { createLatestWins, reusePendingFetch } from './latest-wins.js'
+import { createRefreshQueue, reusePendingFetch } from './latest-wins.js'
+import { afterDelay } from './busy-delay.js'
 import {
   cancelledResult,
   createRunId,
@@ -358,6 +359,7 @@ const elements = {
   identitySummary: document.getElementById('identity-summary'),
   identityOpenButton: document.getElementById('identity-open'),
   detectProjectButton: document.getElementById('detect-project'),
+  appShell: document.querySelector('.app-shell'),
   globalBusyOverlay: document.getElementById('global-busy-overlay'),
   globalBusyText: document.getElementById('global-busy-text'),
   globalBusyStop: document.getElementById('global-busy-stop'),
@@ -1261,9 +1263,13 @@ async function runCreateFromRemote(targetPath) {
 // racing the sequence's own git operations for .git/index.lock.
 function showGlobalBusyOverlay(text) {
   state.sequenceStopRequested = false
+  if (elements.globalBusyOverlay.hidden) state.blurOpener = document.activeElement
+  state.blurOwner = null
   elements.globalBusyOverlay.hidden = false
+  elements.appShell.inert = true // the keyboard must not reach what the blur covers
   elements.globalBusyText.textContent = text
   elements.globalBusyBarFill.style.width = '0%'
+  syncBusyStop()
 }
 
 function updateGlobalBusyOverlay(text, current, total) {
@@ -1274,9 +1280,75 @@ function updateGlobalBusyOverlay(text, current, total) {
 }
 
 function hideGlobalBusyOverlay() {
+  const shown = !elements.globalBusyOverlay.hidden
   state.sequenceStopRequested = false
+  state.blurOwner = null
   elements.globalBusyOverlay.hidden = true
+  elements.appShell.inert = false
   elements.globalBusyBarFill.style.width = '0%'
+  if (shown && document.activeElement === document.body) state.blurOpener?.focus?.()
+}
+
+// What the window says while one of these takes longer than half a second. Downloads and Run & record are not here:
+// the person can keep working, or watches their own output.
+const BLUR_TEXT = {
+  switchBranch: 'Switching…',
+  save: 'Saving…',
+  push: 'Sending…',
+  update: 'Getting updates…',
+  merge: 'Merging…',
+  finishMerge: 'Finishing the merge…',
+  abortMerge: 'Cancelling the merge…',
+  nestSubdatasets: 'Setting up new folders…'
+}
+
+// Local steps that rewrite the folder: stopped halfway they leave it half changed, so the blur offers no Stop.
+const NO_BLUR_STOP = new Set(['switchBranch', 'merge', 'finishMerge', 'abortMerge'])
+// A blur without a Stop must still end, whatever hangs (git on a lost network drive): the window comes back.
+const BLUR_GIVE_UP_MS = 30_000
+
+// Blurs the window only if the step is still running after half a second. Returns done(), which takes back only this
+// blur: one that is already there, or that a longer sequence took over, is left alone.
+function blurWhileSlow(text) {
+  return afterDelay(() => {
+    if (!elements.globalBusyOverlay.hidden) return undefined
+    showGlobalBusyOverlay(text)
+    const mine = (state.blurOwner = {})
+    syncBusyStop()
+    const giveUp = setTimeout(() => {
+      if (state.blurOwner === mine && !state.blurRunId) hideGlobalBusyOverlay()
+    }, BLUR_GIVE_UP_MS)
+    return () => {
+      clearTimeout(giveUp)
+      if (state.blurOwner === mine) hideGlobalBusyOverlay()
+    }
+  })
+}
+
+// Stop is offered only when there is something to stop: a sequence, or a run of the step the person waits for.
+function syncBusyStop() {
+  elements.globalBusyStop.hidden = Boolean(state.blurOwner) && !state.blurRunId
+}
+
+function setBlurRun(runId) {
+  state.blurRunId = runId
+  syncBusyStop()
+}
+
+function clearBlurRun(runId) {
+  if (state.blurRunId !== runId) return
+  state.blurRunId = null
+  syncBusyStop()
+}
+
+// For a run outside runWorkflowCommand: while it lasts, Stop on the blur is its Stop.
+async function whileBlurStops(runId, call) {
+  setBlurRun(runId)
+  try {
+    return await call()
+  } finally {
+    clearBlurRun(runId)
+  }
 }
 
 // The one shared nesting pipeline, used by Open Project, Create Project
@@ -1433,6 +1505,7 @@ async function saveProject({ send }) {
   setButtonBusy(elements.saveProjectButton, true, 'Looking for changes…')
   let overlay = false
   let prepNote = null
+  const doneBlur = blurWhileSlow('Saving…') // the look for changes and the server folders can be slow too
   try {
     const latestStatus = await refreshWorkingTreeStatus(projectPath)
     if (!latestStatus) {
@@ -1494,7 +1567,7 @@ async function saveProject({ send }) {
       elements.messageDetails.value = ''
       // "Save completed." must not hide a save that left files behind (a gated save ignores the selection).
       if (!prismSavesEverything && selectedPaths.length > 0) {
-        const afterSave = await api.getWorkingTreeStatus(projectPath).catch(() => null)
+        const afterSave = await state.statusLook // started after the commit: no second look needed
         const left = unsavedLeftovers(selectedPaths, afterSave?.files)
         if (left.length > 0) {
           const names = left.slice(0, 5).map((path) => `<code>${escapeHtml(path)}</code>`).join(', ')
@@ -1511,6 +1584,7 @@ async function saveProject({ send }) {
     // Stopped before anything ran: never leave "Saving…" standing.
     if (elements.lastActionState.textContent === 'Saving…') setLastActionState('Save did not run.', 'error')
     if (overlay) hideGlobalBusyOverlay()
+    doneBlur()
     setButtonBusy(elements.saveProjectButton, false)
     updateSaveButtonState()
   }
@@ -1565,9 +1639,14 @@ elements.publishProjectButton.addEventListener('click', async () => {
   }
 
   const remoteName = remoteNameForProject(state.projectHealthSnapshot, projectPath) ?? undefined
-  const prepNote = remoteName ? await prepareServerFolders(projectPath, remoteName, elements.publishProjectButton) : null
-  const result = await runWorkflowCommand('push', { projectPath, remoteName }, elements.publishProjectButton)
-  await finishSend(projectPath, remoteName, result, prepNote)
+  const doneBlur = blurWhileSlow('Sending…')
+  try {
+    const prepNote = remoteName ? await prepareServerFolders(projectPath, remoteName, elements.publishProjectButton) : null
+    const result = await runWorkflowCommand('push', { projectPath, remoteName }, elements.publishProjectButton)
+    await finishSend(projectPath, remoteName, result, prepNote)
+  } finally {
+    doneBlur()
+  }
 })
 
 // Nested subjects get their own folder on the server first. Trouble here never blocks the send itself.
@@ -1636,7 +1715,7 @@ async function finishSend(projectPath, remoteName, result, prepNote, notSentPref
       trackRun(runId, actionLabel('pushTags'))
       let tags
       try {
-        tags = await api.runCommand('pushTags', { projectPath, remoteName, tagNames }, runId)
+        tags = await whileBlurStops(runId, () => api.runCommand('pushTags', { projectPath, remoteName, tagNames }, runId))
       } finally {
         untrackRun(runId)
       }
@@ -2057,9 +2136,12 @@ async function showingOpening(mode, what, chosen, task) {
   state.pendingView = { mode, chosen, banner: `Opening ${what}…`, saveLabel: '', rawGoes: null }
   drawView()
   updateSaveButtonState()
+  const doneBlur = blurWhileSlow(`Opening ${what}…`)
+  state.endViewBlur = doneBlur // the opening inside calls it once Save is usable: the file list may take long
   try {
     return await task()
   } finally {
+    doneBlur()
     state.pendingView = before
     drawView()
     updateSaveButtonState()
@@ -2215,7 +2297,7 @@ async function openAnalysisBranch(branch, button) {
   await showingOpening('analysis', `the analysis: ${label}`, branch, async () => {
     try {
       setAnalysisStatus(`Opening ${label}…`)
-      const result = await trackedRun(`Open analysis ${label}`, (runId) => api.openAnalysis(projectPath, branch, runId))
+      const result = await trackedRun(`Open analysis ${label}`, (runId) => whileBlurStops(runId, () => api.openAnalysis(projectPath, branch, runId)))
       if (result.cancelled) {
         setAnalysisStatus('Nothing was created. Choose Open to try again.')
         return
@@ -2256,12 +2338,14 @@ elements.startAnalysisButton.addEventListener('click', async () => {
     return
   }
   setButtonBusy(elements.startAnalysisButton, true)
+  const doneBlur = blurWhileSlow('Starting the analysis…')
   let result
   try {
     result = await api.startAnalysis(projectPath, name)
   } catch (error) {
     result = { ok: false, reason: friendlyIpcError(error) }
   } finally {
+    doneBlur()
     setButtonBusy(elements.startAnalysisButton, false)
   }
   if (!result.ok) {
@@ -3385,7 +3469,7 @@ api.onFilesChanged(({ projectPath }) => {
   }
 
   if (state.pendingCommands.size > 0) {
-    state.watchRefreshPending = true
+    deferWatchedChange()
     return
   }
 
@@ -3395,11 +3479,19 @@ api.onFilesChanged(({ projectPath }) => {
   void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
 })
 
+// A change seen while a command runs is looked at when it ends.
+function deferWatchedChange() {
+  state.watchRefreshPending = true
+  state.statusCurrentFor = null // whatever was looked at before this is out of date
+}
+
 // Makes `projectPath` the open project. false: it was not opened, or a later open took over.
 async function detectProjectType(projectPath) {
   const token = nextRequestToken('open')
   const latest = () => isLatestRequestToken('open', token)
-  setSwitching(projectPath !== state.rootProjectPath)
+  const switching = projectPath !== state.rootProjectPath
+  setSwitching(switching)
+  const doneBlur = switching ? blurWhileSlow('Opening your project…') : () => {}
   try {
     const result = await api.detectProject(projectPath)
     if (!latest()) return false
@@ -3434,6 +3526,8 @@ async function detectProjectType(projectPath) {
       await refreshWorkingTreeStatus(projectPath)
     }
     if (latest()) setSwitching(false) // the file list may take long: not worth waiting for
+    doneBlur()
+    state.endViewBlur?.()
     await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
     return true
   } catch (error) {
@@ -3445,6 +3539,7 @@ async function detectProjectType(projectPath) {
     setLastActionState('Could not check this project folder.', 'error')
     return false
   } finally {
+    doneBlur()
     if (latest()) setSwitching(false)
   }
 }
@@ -3541,17 +3636,21 @@ api.onCommandProgress(({ runId, done, folders }) => {
 })
 
 // The busy overlay covers the whole window, so the strip's Cancel buttons are
-// unreachable under it: Stop cancels every active run and marks the whole
+// unreachable under it: Stop cancels the step being waited for (a download beside
+// it carries on), or without one every active run, and marks the whole
 // multi-step sequence as stopped, so no further step starts.
-elements.globalBusyStop.addEventListener('click', () => {
+function stopBusyStep() {
   state.sequenceStopRequested = true
   elements.globalBusyText.textContent = 'Stopping…'
-  for (const run of state.activeRuns.values()) {
+  const own = state.activeRuns.get(state.blurRunId)
+  for (const run of own ? [own] : state.activeRuns.values()) {
     run.stopping = true
     void api.cancelCommand(run.runId)
   }
   renderRunningCommands()
-})
+}
+
+elements.globalBusyStop.addEventListener('click', stopBusyStep)
 
 elements.runningCommands.addEventListener('click', (event) => {
   const button = event.target.closest('[data-cancel-run]')
@@ -3605,9 +3704,19 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     state.saveStep = { runId, saving: pathCount > BUSY_LABEL_FILE_COUNT_THRESHOLD ? `Saving ${pathCount} files…` : 'Saving…' }
   }
   setButtonBusy(button, true, busyLabelOverride)
+  let doneBlur = () => {}
+  if (BLUR_TEXT[commandName]) {
+    if (!NO_BLUR_STOP.has(commandName)) setBlurRun(runId)
+    doneBlur = blurWhileSlow(BLUR_TEXT[commandName])
+  }
+
+  const openAtStart = state.rootProjectPath
+  if (commandName === 'save') state.statusLook = null
 
   try {
     const result = await api.runCommand(commandName, request, runId)
+    // Another project may have been opened meanwhile: refreshing the one that was left would draw over the new one.
+    const left = state.rootProjectPath !== openAtStart
 
     const nextProjectPath = request.projectPath ?? request.targetPath
     if (commandName === 'save' && nextProjectPath) void refreshValidity(nextProjectPath) // a blocked Save too: the badge shows why
@@ -3621,12 +3730,13 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
       // doing their own final refresh after the whole sequence pass this to skip
       // the per-step ones entirely, rather than relying solely on ProcessRunner's
       // retry-on-lock-contention as the only safety net.
-      if (!skipBackgroundRefresh) {
+      if (!skipBackgroundRefresh && !left) {
         void refreshLastCommitMeta(nextProjectPath)
         if (commandName === 'createBranch' || commandName === 'switchBranch') {
           void refreshBranchList(nextProjectPath)
         }
-        void refreshWorkingTreeStatus(nextProjectPath)
+        state.statusLook = refreshWorkingTreeStatus(nextProjectPath)
+        state.statusCurrentFor = nextProjectPath
         void refreshProjectHealth(nextProjectPath, { fresh: true })
       }
 
@@ -3641,8 +3751,9 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
       addLockRecoveryAction(commandName, request, button, nextProjectPath)
     }
 
-    if (!result.ok && nextProjectPath && !skipBackgroundRefresh) {
+    if (!result.ok && nextProjectPath && !skipBackgroundRefresh && !left) {
       void refreshWorkingTreeStatus(nextProjectPath)
+      state.statusCurrentFor = nextProjectPath
       // A send that failed half-way may still have sent something: the "not sent yet" count must be current.
       if (result.cancelled || commandName === 'push') {
         void refreshProjectHealth(nextProjectPath, { fresh: true })
@@ -3675,6 +3786,8 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     setLastActionState(`${actionLabel(commandName)} failed.`, 'error')
     return null
   } finally {
+    doneBlur() // first: what follows may move the keyboard
+    clearBlurRun(runId)
     untrackRun(runId)
     state.pendingCommands.delete(commandName)
     setButtonBusy(button, false)
@@ -3686,7 +3799,8 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     if (state.pendingCommands.size === 0 && state.watchRefreshPending) {
       state.watchRefreshPending = false
       void recheckView()
-      void refreshWorkingTreeStatus(state.rootProjectPath)
+      // Not a second time when the command already looked, after the last change that was seen.
+      if (state.statusCurrentFor !== state.rootProjectPath) void refreshWorkingTreeStatus(state.rootProjectPath)
       void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
     }
   }
@@ -3961,21 +4075,31 @@ async function loadFileDirectory(projectPath, relativeDir, requestToken) {
   return true
 }
 
-async function refreshFileBrowser(projectPath) {
+const latestFileBrowserRefresh = createRefreshQueue()
+
+function refreshFileBrowser(projectPath) {
   if (!projectPath) {
+    return
+  }
+
+  if (state.fileBrowserProject !== projectPath) {
+    nextRequestToken('files') // a list of the other project that is still on its way is dropped
+    state.fileBrowserProject = projectPath
+    state.fileListing = null
+    state.fileOpenDirs = new Set()
+  }
+  updateDataPanelVisibility()
+  return latestFileBrowserRefresh(projectPath, () => loadFileBrowser(projectPath))
+}
+
+async function loadFileBrowser(projectPath) {
+  if (state.fileBrowserProject !== projectPath) {
     return
   }
 
   const requestToken = nextRequestToken('files')
 
   try {
-    if (state.fileBrowserProject !== projectPath) {
-      state.fileBrowserProject = projectPath
-      state.fileListing = null
-      state.fileOpenDirs = new Set()
-    }
-    updateDataPanelVisibility()
-
     // Parents come before children (a folder can only be opened once visible).
     for (const relativeDir of ['', ...state.fileOpenDirs]) {
       if (!(await loadFileDirectory(projectPath, relativeDir, requestToken))) {
@@ -4143,16 +4267,24 @@ async function loadBranchList(projectPath) {
   }
 }
 
-const latestWorkingTreeRefresh = createLatestWins()
+const latestWorkingTreeRefresh = createRefreshQueue()
 
 function refreshWorkingTreeStatus(projectPath, options) {
-  return latestWorkingTreeRefresh(() => loadWorkingTreeStatus(projectPath, options))
+  // Taken now, not when the look starts: whatever is still on its way is out of date from this moment.
+  const requestToken = nextRequestToken('workingTree')
+  return latestWorkingTreeRefresh(projectPath ?? '', () => loadWorkingTreeStatus(projectPath, requestToken, options))
 }
 
 async function loadWorkingTreeStatus(
   projectPath,
+  requestToken,
   { preserveSelection = true, includeCommandOutputOnFailure = true } = {}
 ) {
+  // Another project was asked for while this one waited its turn.
+  if (!isLatestRequestToken('workingTree', requestToken)) {
+    return null
+  }
+
   if (!projectPath) {
     state.workingTreeSnapshot = null
     renderMergeBanner()
@@ -4164,7 +4296,6 @@ async function loadWorkingTreeStatus(
     return null
   }
 
-  const requestToken = nextRequestToken('workingTree')
   elements.changedFilesOutput.innerHTML = loadingPanelHtml('Scanning for changed files…')
 
   try {

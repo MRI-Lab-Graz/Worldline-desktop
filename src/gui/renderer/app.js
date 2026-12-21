@@ -3459,7 +3459,7 @@ api.onFilesChanged(({ projectPath }) => {
   }
 
   if (state.pendingCommands.size > 0) {
-    state.watchRefreshPending = true
+    deferWatchedChange()
     return
   }
 
@@ -3468,6 +3468,12 @@ api.onFilesChanged(({ projectPath }) => {
   void refreshWorkingTreeStatus(state.rootProjectPath)
   void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
 })
+
+// A change seen while a command runs is looked at when it ends.
+function deferWatchedChange() {
+  state.watchRefreshPending = true
+  state.statusCurrentFor = null // whatever was looked at before this is out of date
+}
 
 // Makes `projectPath` the open project. false: it was not opened, or a later open took over.
 async function detectProjectType(projectPath) {
@@ -3714,6 +3720,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
           void refreshBranchList(nextProjectPath)
         }
         void refreshWorkingTreeStatus(nextProjectPath)
+        state.statusCurrentFor = nextProjectPath
         void refreshProjectHealth(nextProjectPath, { fresh: true })
       }
 
@@ -3730,6 +3737,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
 
     if (!result.ok && nextProjectPath && !skipBackgroundRefresh) {
       void refreshWorkingTreeStatus(nextProjectPath)
+      state.statusCurrentFor = nextProjectPath
       // A send that failed half-way may still have sent something: the "not sent yet" count must be current.
       if (result.cancelled || commandName === 'push') {
         void refreshProjectHealth(nextProjectPath, { fresh: true })
@@ -3775,7 +3783,8 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
     if (state.pendingCommands.size === 0 && state.watchRefreshPending) {
       state.watchRefreshPending = false
       void recheckView()
-      void refreshWorkingTreeStatus(state.rootProjectPath)
+      // Not a second time when the command already looked, after the last change that was seen.
+      if (state.statusCurrentFor !== state.rootProjectPath) void refreshWorkingTreeStatus(state.rootProjectPath)
       void refreshFileBrowser(state.fileBrowserProject ?? state.rootProjectPath)
     }
   }

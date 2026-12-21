@@ -364,11 +364,13 @@ async function snapshot({ runner, projectPath, validatorBin }) {
   return { head: head.stdout.trim(), status: status.stdout, files, times }
 }
 
+const hashOf = (snap, args) => createHash('sha256').update([snap.head, snap.status, ...args, ...snap.times].join('\n')).digest('hex')
+
 // What the folder looks like right now, and how the validator is called. null: cannot be told.
 // ponytail: files git ignores are not looked at. The badge is display only and Save checks again itself.
 async function fingerprint({ runner, projectPath, validatorBin, args }) {
   const now = await snapshot({ runner, projectPath, validatorBin })
-  return now && createHash('sha256').update([now.head, now.status, ...args, ...now.times].join('\n')).digest('hex')
+  return now && hashOf(now, args)
 }
 
 // Stores "valid" for the folder as it is after the save, only if that is exactly what was checked: nothing left
@@ -388,8 +390,8 @@ async function keepForBadge({ runner, projectPath, validatorBin, args, cache, ch
   }
   const times = await timesOf([validatorBin, ...checked.files.map((file) => join(projectPath, file))])
   if (times.join() !== checked.times.join()) return
-  const state = await fingerprint({ runner, projectPath, validatorBin, args })
-  if (state) cache.set(projectPath, { now: state, result: { kind, verdict: 'valid' }, at: Date.now() })
+  // Kept for the state compared above, not a later look: whatever changes from here on is checked again.
+  cache.set(projectPath, { now: hashOf(saved, args), result: { kind, verdict: 'valid' }, at: Date.now() })
   return true // the folder is exactly what the validator judged
 }
 

@@ -1,7 +1,7 @@
 // The list of changed files and the file list, driven as the page drives them: one look at a time per project.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appFunctionSource, loadAppFunctions } from './helpers-app-fns.js'
+import { loadAppFunctions } from './helpers-app-fns.js'
 import { createRefreshQueue } from '../src/gui/renderer/latest-wins.js'
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
@@ -92,10 +92,4 @@ test('the file list is loaded once more, not once per request', async () => {
   await page.listing.release('/a')
   assert.deepEqual(page.listing.asked, ['/a', '/a'])
   assert.equal(page.drawn(), 2)
-})
-
-test('Save looks for files left behind with the shared refresh', () => {
-  const save = appFunctionSource('saveProject')
-  assert.doesNotMatch(save, /api\.getWorkingTreeStatus/)
-  assert.match(save, /unsavedLeftovers\(selectedPaths,/)
 })

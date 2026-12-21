@@ -105,3 +105,11 @@ The goal of about 7 was not reached, and Save is not faster. The queue only merg
 more overlapping requests, and the snapshot change (3 above) never runs here: with nested
 subject folders a changed entry is a folder, so no snapshot is taken. For the same reason the
 BIDS check runs a second time for the badge after every Save. That is not changed here.
+
+## Changed after review
+
+- Switching branches and merging blur without a Stop: stopped halfway, they leave the folder half changed.
+- A blur without a Stop gives the window back after 30 seconds, so a hung drive cannot lock the app.
+- After a command, nothing is refreshed for a project that was left meanwhile (also a flaw on main).
+- A Save waits for one look after the commit, not two.
+- No changelog entry yet: the repository allows none without a version number.

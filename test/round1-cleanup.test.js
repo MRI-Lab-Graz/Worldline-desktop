@@ -167,7 +167,7 @@ test('a save that reports success but leaves selected files unsaved says so', ()
   const saveHandler = app.slice(app.indexOf("const saveResult = await runWorkflowCommand('save'"), app.indexOf("elements.verifyDataButton.addEventListener('click'"))
   assert.match(app, /import \{ computeSaveGating, unsavedLeftovers \} from '\.\/save-gating\.js'|unsavedLeftovers/)
   assert.match(saveHandler, /unsavedLeftovers\(selectedPaths, afterSave\?\.files\)/)
-  assert.match(saveHandler, /refreshWorkingTreeStatus\(projectPath, \{ includeCommandOutputOnFailure: false \}\)/)
+  assert.match(saveHandler, /await state\.statusLook/)
   assert.match(saveHandler, /still unsaved/)
   assert.match(saveHandler, /prismSavesEverything/) // a gated save ignores the selection, so it is not checked against it
 })

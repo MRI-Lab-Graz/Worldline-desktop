@@ -1302,6 +1302,11 @@ const BLUR_TEXT = {
   nestSubdatasets: 'Setting up new folders…'
 }
 
+// Local steps that rewrite the folder: stopped halfway they leave it half changed, so the blur offers no Stop.
+const NO_BLUR_STOP = new Set(['switchBranch', 'merge', 'finishMerge', 'abortMerge'])
+// A blur without a Stop must still end, whatever hangs (git on a lost network drive): the window comes back.
+const BLUR_GIVE_UP_MS = 30_000
+
 // Blurs the window only if the step is still running after half a second. Returns done(), which takes back only this
 // blur: one that is already there, or that a longer sequence took over, is left alone.
 function blurWhileSlow(text) {
@@ -1310,7 +1315,11 @@ function blurWhileSlow(text) {
     showGlobalBusyOverlay(text)
     const mine = (state.blurOwner = {})
     syncBusyStop()
+    const giveUp = setTimeout(() => {
+      if (state.blurOwner === mine && !state.blurRunId) hideGlobalBusyOverlay()
+    }, BLUR_GIVE_UP_MS)
     return () => {
+      clearTimeout(giveUp)
       if (state.blurOwner === mine) hideGlobalBusyOverlay()
     }
   })
@@ -1558,7 +1567,7 @@ async function saveProject({ send }) {
       elements.messageDetails.value = ''
       // "Save completed." must not hide a save that left files behind (a gated save ignores the selection).
       if (!prismSavesEverything && selectedPaths.length > 0) {
-        const afterSave = await refreshWorkingTreeStatus(projectPath, { includeCommandOutputOnFailure: false })
+        const afterSave = await state.statusLook // started after the commit: no second look needed
         const left = unsavedLeftovers(selectedPaths, afterSave?.files)
         if (left.length > 0) {
           const names = left.slice(0, 5).map((path) => `<code>${escapeHtml(path)}</code>`).join(', ')
@@ -2128,6 +2137,7 @@ async function showingOpening(mode, what, chosen, task) {
   drawView()
   updateSaveButtonState()
   const doneBlur = blurWhileSlow(`Opening ${what}…`)
+  state.endViewBlur = doneBlur // the opening inside calls it once Save is usable: the file list may take long
   try {
     return await task()
   } finally {
@@ -3517,6 +3527,7 @@ async function detectProjectType(projectPath) {
     }
     if (latest()) setSwitching(false) // the file list may take long: not worth waiting for
     doneBlur()
+    state.endViewBlur?.()
     await refreshFileBrowser(elements.commandProjectPath.value.trim() || projectPath)
     return true
   } catch (error) {
@@ -3695,12 +3706,17 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
   setButtonBusy(button, true, busyLabelOverride)
   let doneBlur = () => {}
   if (BLUR_TEXT[commandName]) {
-    setBlurRun(runId)
+    if (!NO_BLUR_STOP.has(commandName)) setBlurRun(runId)
     doneBlur = blurWhileSlow(BLUR_TEXT[commandName])
   }
 
+  const openAtStart = state.rootProjectPath
+  if (commandName === 'save') state.statusLook = null
+
   try {
     const result = await api.runCommand(commandName, request, runId)
+    // Another project may have been opened meanwhile: refreshing the one that was left would draw over the new one.
+    const left = state.rootProjectPath !== openAtStart
 
     const nextProjectPath = request.projectPath ?? request.targetPath
     if (commandName === 'save' && nextProjectPath) void refreshValidity(nextProjectPath) // a blocked Save too: the badge shows why
@@ -3714,12 +3730,12 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
       // doing their own final refresh after the whole sequence pass this to skip
       // the per-step ones entirely, rather than relying solely on ProcessRunner's
       // retry-on-lock-contention as the only safety net.
-      if (!skipBackgroundRefresh) {
+      if (!skipBackgroundRefresh && !left) {
         void refreshLastCommitMeta(nextProjectPath)
         if (commandName === 'createBranch' || commandName === 'switchBranch') {
           void refreshBranchList(nextProjectPath)
         }
-        void refreshWorkingTreeStatus(nextProjectPath)
+        state.statusLook = refreshWorkingTreeStatus(nextProjectPath)
         state.statusCurrentFor = nextProjectPath
         void refreshProjectHealth(nextProjectPath, { fresh: true })
       }
@@ -3735,7 +3751,7 @@ async function runWorkflowCommand(commandName, request, button = null, busyLabel
       addLockRecoveryAction(commandName, request, button, nextProjectPath)
     }
 
-    if (!result.ok && nextProjectPath && !skipBackgroundRefresh) {
+    if (!result.ok && nextProjectPath && !skipBackgroundRefresh && !left) {
       void refreshWorkingTreeStatus(nextProjectPath)
       state.statusCurrentFor = nextProjectPath
       // A send that failed half-way may still have sent something: the "not sent yet" count must be current.

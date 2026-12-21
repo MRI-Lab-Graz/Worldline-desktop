@@ -24,7 +24,7 @@ function page(t) {
   const cancelled = []
   const fns = loadAppFunctions(
     ['blurWhileSlow', 'showGlobalBusyOverlay', 'hideGlobalBusyOverlay', 'syncBusyStop', 'setBlurRun', 'clearBlurRun', 'stopBusyStep'],
-    { state, elements, document, afterDelay, api: { cancelCommand: (id) => cancelled.push(id) }, renderRunningCommands() {} }
+    { state, elements, document, afterDelay, BLUR_GIVE_UP_MS: 30_000, api: { cancelCommand: (id) => cancelled.push(id) }, renderRunningCommands() {} }
   )
   return { state, elements, document, opener, cancelled, tick: (ms) => t.mock.timers.tick(ms), ...fns }
 }
@@ -129,4 +129,46 @@ test('Save, Send, opening and switching blur while they wait', () => {
     assert.match(source, /blurWhileSlow\(/)
     assert.match(source, /doneBlur\(\)/)
   }
+})
+
+test('a blur without a Stop gives the window back after half a minute', (t) => {
+  assert.match(app, /const BLUR_GIVE_UP_MS = 30_000\n/)
+  const p = page(t)
+  p.blurWhileSlow('Opening your project…')
+  p.tick(500)
+  p.tick(29_999)
+  assert.equal(p.elements.globalBusyOverlay.hidden, false)
+  p.tick(1)
+  assert.equal(p.elements.globalBusyOverlay.hidden, true)
+  assert.equal(p.elements.appShell.inert, false)
+})
+
+test('a blur that can be stopped stays as long as the step runs', (t) => {
+  const p = page(t)
+  p.setBlurRun('push-1')
+  p.blurWhileSlow('Sending…')
+  p.tick(500)
+  p.tick(3_600_000)
+  assert.equal(p.elements.globalBusyOverlay.hidden, false)
+})
+
+test('switching and merging offer no Stop: stopped halfway they leave the folder half changed', () => {
+  const list = app.match(/const NO_BLUR_STOP = new Set\(\[([^\]]*)\]\)/)?.[1] ?? ''
+  assert.deepEqual([...list.matchAll(/'(\w+)'/g)].map((match) => match[1]).sort(), ['abortMerge', 'finishMerge', 'merge', 'switchBranch'])
+  assert.match(appFunctionSource('runWorkflowCommand'), /if \(!NO_BLUR_STOP\.has\(commandName\)\) setBlurRun\(runId\)/)
+})
+
+test('switching the view ends its blur once the folder can be saved, not when the file list has loaded', async () => {
+  const state = { pendingView: null }
+  const seen = []
+  const { showingOpening } = loadAppFunctions(['showingOpening'], {
+    state, drawView() {}, updateSaveButtonState() {}, clearWaitNotice() {},
+    blurWhileSlow: () => () => seen.push('blur ended')
+  })
+  await showingOpening('raw', 'the raw data', null, async () => {
+    state.endViewBlur()
+    seen.push('file list loading')
+  })
+  assert.deepEqual(seen.slice(0, 2), ['blur ended', 'file list loading'])
+  assert.match(appFunctionSource('detectProjectType'), /setSwitching\(false\)[^\n]*\n\s*doneBlur\(\)\n\s*state\.endViewBlur\?\.\(\)/)
 })

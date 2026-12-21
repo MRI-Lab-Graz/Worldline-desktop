@@ -58,7 +58,7 @@ function opening({ pendingView = null, notice = 'Wait: your project is still ope
   const calls = []
   const fns = loadAppFunctions(['setSwitching', 'clearWaitNotice', 'showingOpening'], {
     state, elements, document: { body: { toggleAttribute() {} } },
-    drawView() {}, updateSaveButtonState() {},
+    drawView() {}, updateSaveButtonState() {}, blurWhileSlow: () => () => {},
     setLastActionState: (text) => { elements.lastActionState.textContent = text; calls.push(text) }
   })
   return { state, elements, calls, ...fns }

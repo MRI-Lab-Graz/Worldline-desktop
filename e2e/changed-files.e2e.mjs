@@ -49,7 +49,14 @@ const box = (path) => `#changed-files-output input[data-changed-path="${path}"]`
 const state = (path) => app.page.$eval(box(path), (node) => ({ checked: node.checked, disabled: node.disabled }))
 const open = async (folder) => {
   await app.openProject(folder)
-  await app.page.waitForSelector(box(`sub-001/${NAME}`), { state: 'attached', timeout: 30_000 })
+  try {
+    await app.page.waitForSelector(box(`sub-001/${NAME}`), { state: 'attached', timeout: 30_000 })
+  } catch (error) {
+    // Rare Windows flake: show what the page held, so the next red run says why the list stayed empty.
+    const html = await app.page.$eval('#changed-files-output', (node) => node.outerHTML).catch((e) => `(no #changed-files-output: ${e.message})`)
+    console.error(`changed-files list when the wait timed out:\n${html.slice(0, 4000)}`)
+    throw error
+  }
 }
 
 test('files inside a ticked folder show as ticked; untick the folder to choose single files', async () => {

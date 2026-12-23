@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeSaveGating } from '../src/gui/renderer/save-gating.js'
+import { readFileSync } from 'node:fs'
+import { computeSaveGating, deletedNestedFolders } from '../src/gui/renderer/save-gating.js'
 
 test('stays enabled without a message, but warns one will be requested', () => {
   const gating = computeSaveGating({ hasMessage: false, hasSelection: false, hasConflicts: false, hasChanges: false })
@@ -179,4 +180,19 @@ test('changes make Save usable again, and conflicts and merges keep their own me
 test('the save that adds project.json saves everything, so it needs no ticked file', () => {
   const gating = computeSaveGating({ hasMessage: true, hasSelection: false, hasConflicts: false, hasChanges: true, prismMode: 'conversion' })
   assert.equal(gating.disabled, false)
+})
+
+test('a participant folder that was deleted is named before saving: its history went with it', () => {
+  const files = [
+    { path: 'sub-01', status: 'deleted', isSubmodule: true },
+    { path: 'sub-02', status: 'modified', isSubmodule: true },
+    { path: 'notes.txt', status: 'deleted' }
+  ]
+  assert.deepEqual(deletedNestedFolders(files), ['sub-01'])
+  assert.deepEqual(deletedNestedFolders(undefined), [])
+})
+
+test('Save asks before it records a deleted participant folder', () => {
+  const app = readFileSync(new URL('../src/gui/renderer/app.js', import.meta.url), 'utf8')
+  assert.match(app, /deletedNestedFolders\([\s\S]{0,700}?window\.confirm\([\s\S]{0,700}?cannot be brought back/)
 })

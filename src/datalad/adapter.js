@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { mapAtOnce } from './at-once.js'
 import { formatEnvironmentDiagnostics } from './diagnostics.js'
 import { ANALYSIS_REFUSAL_TITLE, mapCommandError, MERGE_PREFLIGHT_ERRORS } from './errors.js'
@@ -13,7 +13,7 @@ import { wantedOrigin, ensureSshArgs, parseEnsureOutput, explainSshFailure, safe
 import { redactUrlCredentials } from './redact.js'
 import { repairNestedVersions } from './adjusted-versions.js'
 import { BIDS_MARKER, PRISM_MARKER, folderStudy, isStudyDescription, readMarker, studyOf } from './prism-gate.js'
-import { foldersToSend } from './send-plan.js'
+import { foldersBehind, foldersToSend } from './send-plan.js'
 import { noteInCommandLog } from './command-log.js'
 import { createPushCounter } from './result-counter.js'
 import { ProcessRunner } from './process-runner.js'
@@ -29,7 +29,8 @@ const NEST_WORKERS = 4
 
 // What "Get updates" merges into the branch, chosen as `datalad update --merge` chooses it: the server's copy of
 // the branch, plus the "synced/" branches git-annex merges with it. Returns {incoming, adjusted, problem?}.
-async function updateSources(git) {
+// `prefer`: in a nested folder, the server the project itself takes from.
+async function updateSources(git, prefer) {
   const head = await git('symbolic-ref', '-q', 'HEAD')
   const current = head.failed ? null : head.stdout.trim().replace(/^refs\/heads\//, '')
   const adjusted = ADJUSTED_BRANCH_PATTERN.test(current ?? '')
@@ -47,9 +48,9 @@ async function updateSources(git) {
   if (!branch) {
     return none('Could not determine update target: this folder is on no branch.')
   }
-  let remote = remotes[0]
+  let remote = remotes.includes(prefer) ? prefer : remotes[0]
   let target = `refs/remotes/${remote}/${branch}`
-  if (remotes.length > 1) {
+  if (remotes.length > 1 && remote !== prefer) {
     remote = (await git('config', '--get', `branch.${branch}.remote`)).stdout?.trim()
     if (!remotes.includes(remote)) {
       return none('Multiple siblings, please specify from which to update.')
@@ -72,8 +73,10 @@ async function updateSources(git) {
       return none(`Could not determine update target: the server has no branch "${branch}".`)
     }
   }
-  return { incoming, adjusted }
+  return { incoming, adjusted, branch, remote }
 }
+
+const VARIANT = /\.variant-[0-9a-f]{4}(?=\.[^/]*$|$)/
 
 // One plain folder name directly in the project. Never a name git or DataLad use themselves: ".git." and "git~1" reach
 // .git on Windows.
@@ -873,6 +876,11 @@ export class DataLadAdapter {
       return refused
     }
 
+    if (commandName === 'restoreFileFromCommit' && request.paths.length === 1) {
+      const restored = await this.#restoreNested(request, runOptions)
+      if (restored) return restored
+    }
+
     if (commandName === 'nestSubdataset') {
       return this.#nestSubdataset(request, runOptions)
     }
@@ -980,6 +988,7 @@ export class DataLadAdapter {
       stderr: redactUrlCredentials(raw.stderr)
     }
     const warnings = this.#extractCommandWarnings(commandName, result)
+    warnings.push(...(raw.nestedWarnings ?? []))
     if (raw.bothKept) {
       const names = `${raw.bothKept.slice(0, 4).join(', ')}${raw.bothKept.length > 4 ? ', …' : ''}`
       warnings.push({
@@ -999,7 +1008,7 @@ export class DataLadAdapter {
       }
       if (ofRawData) {
         warnings.push({ message: 'Choose Get new raw data again to finish bringing in the subject folders.' })
-      } else if (commandName === 'merge' || commandName === 'finishMerge') {
+      } else if (commandName === 'merge' || commandName === 'finishMerge' || commandName === 'update') {
         warnings.push(...(await this.syncSubdatasets(request.projectPath)))
       }
       if ((commandName === 'finishMerge' || commandName === 'abortMerge') && !(await readjust(this.runner, request.projectPath))) {
@@ -1045,6 +1054,13 @@ export class DataLadAdapter {
       noteInCommandLog(selected
         ? `Sending ${needed.length} of ${nested.length} folders: ${needed.length === 1 ? 'only that one has' : 'only those have'} something new.`
         : `Sending all ${nested.length} folders: ${needed.length} of them have something new.`)
+    }
+
+    // Before anything goes: the project must never arrive pointing at a folder's save that the server then refuses.
+    const behind = remoteName ? await foldersBehind({ runner: this.runner, folders: nested.map((path) => resolve(projectPath, path)), remoteName, runOptions: options }) : []
+    if (behind.length > 0) {
+      const names = behind.map((folder) => relative(projectPath, folder).replaceAll('\\', '/')).join(', ')
+      return { ...commandSpec, exitCode: 1, stdout: '', stderr: `${names}: ! [rejected] (fetch first)`, failed: true, durationMs: 0 }
     }
 
     const total = (selected ?? nested.filter((folder) => existsSync(join(folder, '.git')))).length + 1
@@ -1198,8 +1214,29 @@ export class DataLadAdapter {
     )
   }
 
+  // A nested folder's version is a save inside that folder: git restore does nothing with it, so restore its files
+  // there. null: not a nested folder, restore as usual.
+  async #restoreNested({ projectPath, commitHash, paths: [path] }, runOptions) {
+    if (!COMMIT_HASH_PATTERN.test(commitHash) || !isSafeRelativeSubdatasetPath(path)) return null
+    const listed = await this.runner.run('git', ['-C', projectPath, '--literal-pathspecs', 'ls-tree', commitHash, '--', path], runOptions)
+    const version = /^160000 commit ([0-9a-f]+)\t/.exec(listed.stdout ?? '')?.[1]
+    if (!version) return null
+    const folder = join(projectPath, path)
+    const git = (...args) => this.runner.run('git', ['-C', folder, ...args], { cwd: folder, ...runOptions })
+    // Without its own .git, git would answer for the project around it.
+    const here = (await lstat(folder).catch(() => null))?.isDirectory() && await fileExists(join(folder, '.git')) &&
+      !(await git('cat-file', '-e', `${version}^{commit}`)).failed
+    const result = here ? await git('restore', `--source=${version}`, '--worktree', '--', '.') : { command: 'git', args: [], exitCode: 1, stdout: '', stderr: '', failed: true }
+    return buildCommandResult('restoreFileFromCommit', result, !result.failed ? null : here ? mapCommandError('restoreFileFromCommit', result) : {
+      code: 'NESTED_HISTORY_MISSING',
+      title: 'Not restored',
+      message: `${path} keeps its history inside its own folder, and that version is not on this computer, so nothing was restored. A server or backup you sent it to may still have it.`,
+      technicalDetails: ''
+    })
+  }
+
   // "Get updates": DataLad only fetches. What to merge is then looked up, checked, and merged by commit id, so that
-  // nothing unchecked can slip in between. Nested folders are not merged.
+  // nothing unchecked can slip in between. Nested folders first (not in closed raw data), then the project.
   async #update({ projectPath }, runOptions) {
     const run = (command, args) => this.runner.run(command, args, { cwd: projectPath, ...runOptions })
     const git = (...args) => run('git', ['-C', projectPath, ...args])
@@ -1212,13 +1249,18 @@ export class DataLadAdapter {
     if (fetched.failed) {
       return fetched
     }
-    const { incoming, adjusted, problem } = await updateSources(look)
+    const { incoming, adjusted, remote, problem } = await updateSources(look)
     const refused = await this.#refused('update', { projectPath, incoming })
     if (refused) {
       return { refused }
     }
     if (problem) {
       return { ...fetched, exitCode: 1, failed: true, stderr: `${fetched.stderr}\n${problem}`.trim() }
+    }
+    const theirs = incoming.map(({ ref }) => ref)
+    const inner = nested ? { kept: [], warnings: [], combined: [] } : await this.#updateNested(projectPath, remote, theirs, runOptions)
+    if (inner.failed) {
+      return inner.failed
     }
     let result = fetched
     const before = adjusted ? (await look('rev-parse', 'HEAD')).stdout?.trim() : null
@@ -1236,10 +1278,121 @@ export class DataLadAdapter {
     // On an adjusted branch git-annex settles a conflict itself, replacing the file by two "variant" files.
     if (before && !result.failed) {
       const added = await look('diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', before, 'HEAD')
-      const variants = (added.stdout ?? '').split('\0').filter((path) => /\.variant-[0-9a-f]{4}(?=\.[^/]*$|$)/.test(path))
-      if (variants.length > 0) result = { ...result, bothKept: variants }
+      inner.kept.push(...(added.stdout ?? '').split('\0').filter((path) => VARIANT.test(path)))
     }
-    return result
+    if (!result.failed) await this.#record(projectPath, inner.combined)
+    if (inner.kept.length > 0 && !result.failed) result = { ...result, bothKept: inner.kept }
+    return { ...result, nestedWarnings: inner.warnings }
+  }
+
+  // Each nested folder takes what its own server has, the deepest first. git cannot combine two versions of a nested
+  // folder (on an adjusted branch it cannot even look into one), so where both sides had saved, the folder above first
+  // takes the incoming version, then is merged, then records the combined one (`combined`).
+  async #updateNested(parent, remoteName, parentIncoming, runOptions, prefix = '', depth = 0) {
+    const done = { kept: [], warnings: [], combined: [] }
+    if (depth > MAX_SUBDATASET_DEPTH || !(await fileExists(join(parent, '.gitmodules')))) return done
+    for (const name of await this.#readSubdatasetPathsFromGitModules(parent)) {
+      const folder = join(parent, name)
+      // A symbolic link could point at another repository: only a real folder counts as installed.
+      if (!(await lstat(folder).catch(() => null))?.isDirectory() || !(await fileExists(join(folder, '.git')))) continue
+      const look = (...args) => this.runner.run('git', ['-C', folder, ...args])
+      const git = (...args) => this.runner.run('git', ['-C', folder, ...args], { cwd: folder, ...runOptions })
+      const unreached = () => done.warnings.push({ code: 'SUBDATASET_NOT_UPDATED', severity: 'warning', message: `Updates for ${prefix}${name} could not be fetched.` })
+      if (!(await look('remote')).stdout?.trim()) continue
+      const fetched = await this.runner.run('datalad', ['-C', folder, 'update'], { cwd: folder, ...runOptions })
+      if (fetched.cancelled) return { failed: fetched }
+      if (fetched.failed) {
+        unreached()
+        continue
+      }
+      const { incoming, branch } = await updateSources(look, remoteName)
+      // What is nested in this folder comes first: its merge below may move those folders' recorded versions.
+      const inner = await this.#updateNested(folder, remoteName, incoming.map(({ ref }) => ref), runOptions, `${prefix}${name}/`, depth + 1)
+      if (inner.failed) return inner
+      done.kept.push(...inner.kept)
+      done.warnings.push(...inner.warnings)
+      if (incoming.length === 0) continue
+      const before = (await look('rev-parse', 'HEAD')).stdout?.trim()
+      for (const { ref } of incoming) {
+        const kept = await this.#setAsideConflicts(folder, branch, ref)
+        const merged = kept && await git('annex', 'merge', ref)
+        if (!merged || merged.failed) {
+          const why = merged ? `${merged.stderr}\n${merged.stdout}` : 'your changes and the incoming ones could not be combined. Save your changes, then try again.'
+          return { failed: { command: 'git', args: [], exitCode: 1, stdout: '', failed: true, durationMs: 0, stderr: `${prefix}${name}: ${why}` } }
+        }
+        done.kept.push(...kept.map((path) => `${prefix}${name}/${path}`))
+      }
+      await this.#record(folder, inner.combined)
+      const added = await look('diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', before, 'HEAD')
+      done.kept.push(...(added.stdout ?? '').split('\0').filter((path) => VARIANT.test(path)).map((path) => `${prefix}${name}/${path}`))
+      const combined = await this.#stepAside(parent, name, branch, parentIncoming)
+      if (combined) done.combined.push(combined)
+    }
+    return done
+  }
+
+  // Where both changed a file of a nested folder: the incoming version keeps the name, ours is put next to it, named
+  // as git-annex names such copies, and saved; the merge that follows is then clean. Returns those names, or null when
+  // that cannot be done without losing something (unsaved edits, settings files, a folder inside).
+  async #setAsideConflicts(folder, branch, ref) {
+    const git = (...args) => this.runner.run('git', ['-C', folder, '--literal-pathspecs', ...args])
+    const tried = await git('merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', `refs/heads/${branch}`, ref)
+    if (!tried.failed) return []
+    const paths = [...new Set((tried.stdout ?? '').split('\0').slice(1).filter(Boolean))]
+    if (tried.exitCode !== 1 || paths.length === 0) return null
+    const unsaved = await git('status', '--porcelain', '--', ...paths)
+    if (unsaved.failed || unsaved.stdout.trim()) return null
+    const copies = []
+    for (const path of paths) {
+      if (path.startsWith('.') || !isSafeRelativeSubdatasetPath(path) || (await lstat(join(folder, path)).catch(() => null))?.isDirectory()) return null
+    }
+    for (const path of paths) {
+      const mine = await git('rev-parse', '-q', '--verify', `HEAD:${path}`)
+      if (!mine.failed) {
+        const extension = extname(path)
+        const copy = `${path.slice(0, path.length - extension.length)}.variant-${mine.stdout.trim().slice(0, 4)}${extension}`
+        if ((await git('mv', '--', path, copy)).failed) return null
+        copies.push(copy)
+      }
+      if (!(await git('rev-parse', '-q', '--verify', `${ref}:${path}`)).failed && (await git('checkout', ref, '--', path)).failed) return null
+    }
+    if ((await git('commit', '-q', '-m', 'Get updates: keep both versions')).failed) return null
+    const settled = await git('annex', 'sync', '--no-commit', '--no-pull', '--no-push', '--no-content')
+    return settled.failed ? null : copies
+  }
+
+  // A nested folder that now holds both sides' saves: the folder above takes the incoming version for the moment, so
+  // that its own merge is clean. Returns what to record afterwards, or null when a plain merge does.
+  async #stepAside(parent, name, branch, parentIncoming) {
+    const git = (...args) => this.runner.run('git', ['-C', parent, ...args])
+    const read = async (...args) => (await this.runner.run('git', ['-C', join(parent, name), ...args])).stdout?.trim()
+    const tip = await read('rev-parse', `refs/heads/${branch}`)
+    const mine = (await git('rev-parse', '-q', '--verify', `HEAD:${name}`)).stdout?.trim()
+    if (!tip || !mine) return null
+    for (const ref of parentIncoming) {
+      const theirs = (await git('rev-parse', '-q', '--verify', `${ref}:${name}`)).stdout?.trim()
+      // Both moved away from each other, and the folder has both.
+      if (!theirs || theirs === mine || theirs === tip) continue
+      const has = async (commit) => !(await this.runner.run('git', ['-C', join(parent, name), 'merge-base', '--is-ancestor', commit, tip])).failed
+      const forward = !(await this.runner.run('git', ['-C', join(parent, name), 'merge-base', '--is-ancestor', mine, theirs])).failed
+      if (forward || !(await has(theirs)) || !(await has(mine))) continue
+      const combined = { name, commit: tip }
+      await this.#record(parent, [{ name, commit: theirs }])
+      return combined
+    }
+    return null
+  }
+
+  // Records versions of nested folders in the folder above. Only on an otherwise empty index: a commit takes all of it.
+  async #record(parent, versions) {
+    if (versions.length === 0) return
+    const git = (...args) => this.runner.run('git', ['-C', parent, ...args])
+    if ((await git('diff', '--cached', '--quiet', '--ignore-submodules=none')).failed) return
+    for (const { name, commit } of versions) {
+      await git('update-index', '--cacheinfo', `160000,${commit},${name}`)
+    }
+    if ((await git('commit', '-q', '-m', `Get updates: combine ${versions.map(({ name }) => name).join(', ').slice(0, 200)}`)).failed) return
+    await git('annex', 'sync', '--no-commit', '--no-pull', '--no-push', '--no-content')
   }
 
   async #mergeInProgress(projectPath, runOptions) {
@@ -2546,7 +2699,8 @@ export class DataLadAdapter {
     return redactUrlCredentials(this.#firstLine(result.stdout))
   }
 
-  async #readMissingContentStatus(projectPath) {
+  // Nested folders count too. One that is not downloaded at all counts as one: what is in it is not known.
+  async #readMissingContentStatus(projectPath, depth = 0) {
     const result = await this.runner.run('git', ['-C', projectPath, 'annex', 'find', '--not', '--in', 'here'])
 
     if (result.failed) {
@@ -2558,7 +2712,19 @@ export class DataLadAdapter {
       .map((line) => line.trim())
       .filter(Boolean)
 
-    return { annexSupported: true, missingContentCount: missingPaths.length }
+    let missing = missingPaths.length
+    if (depth <= MAX_SUBDATASET_DEPTH && await fileExists(join(projectPath, '.gitmodules'))) {
+      const counts = await mapAtOnce(await this.#readSubdatasetPathsFromGitModules(projectPath), async (name) => {
+        const folder = join(projectPath, name)
+        // A symbolic link could point at another repository.
+        const here = await lstat(folder).catch(() => null)
+        if (!here?.isDirectory()) return 0
+        if (!(await fileExists(join(folder, '.git')))) return 1
+        return (await this.#readMissingContentStatus(folder, depth + 1)).missingContentCount ?? 0
+      })
+      missing += counts.reduce((sum, count) => sum + count, 0)
+    }
+    return { annexSupported: true, missingContentCount: missing }
   }
 
   async #hasRegisteredSubdatasets(projectPath) {
@@ -2721,8 +2887,8 @@ export class DataLadAdapter {
         return {
           command: 'datalad',
           // No paths = everything in this dataset. A bare `datalad get` is rejected by DataLad ("Neither dataset nor
-          // target path(s) provided"), so name the dataset. ponytail: this dataset only, not nested ones (-r).
-          args: paths.length > 0 ? ['-C', projectPath, 'get', '--', ...paths] : ['-C', projectPath, 'get', '-d', '.'],
+          // target path(s) provided"), so name the dataset. -r: participant folders and other nested ones too.
+          args: paths.length > 0 ? ['-C', projectPath, 'get', '--', ...paths] : ['-C', projectPath, 'get', '-d', '.', '-r', '.'],
           options: { cwd: projectPath }
         }
       }

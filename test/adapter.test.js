@@ -1064,7 +1064,7 @@ test('getProjectHealth degrades gracefully without an upstream or git-annex', as
 test('runCommand routes get without explicit paths to datalad get on the whole dataset', async () => {
   const runner = new FakeRunner()
   // a bare `datalad get` is rejected by DataLad 1.6 ("Neither dataset nor target path(s) provided")
-  runner.set('datalad', ['-C', '/tmp/project', 'get', '-d', '.'], {
+  runner.set('datalad', ['-C', '/tmp/project', 'get', '-d', '.', '-r', '.'], {
     exitCode: 0,
     stdout: 'get ok\n',
     stderr: '',
@@ -1075,7 +1075,7 @@ test('runCommand routes get without explicit paths to datalad get on the whole d
   const result = await adapter.runCommand('get', { projectPath: '/tmp/project' })
 
   assert.equal(result.ok, true)
-  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'get', '-d', '.'])
+  assert.deepEqual(runner.calls[0].args, ['-C', '/tmp/project', 'get', '-d', '.', '-r', '.'])
 })
 
 test('runCommand fetches updates through datalad update, without letting it merge', async () => {

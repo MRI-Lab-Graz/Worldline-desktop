@@ -14,6 +14,8 @@ process.env.GIT_AUTHOR_EMAIL ??= 'x@x.io'
 process.env.GIT_COMMITTER_NAME ??= 'x'
 process.env.GIT_COMMITTER_EMAIL ??= 'x@x.io'
 const sh = (cwd, command, ...args) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: 'pipe' })
+// Git for Windows checks text files out with CRLF line endings.
+const text = async (file) => (await readFile(file, 'utf8')).replaceAll('\r\n', '\n')
 
 // Windows keeps every dataset on an adjusted branch; `git annex adjust` gives the same here.
 const adjust = (...folders) => folders.forEach((folder) => sh(folder, 'git', 'annex', 'adjust', '--unlock'))
@@ -64,7 +66,7 @@ for (const adjusted of [false, true]) {
     await writeFile(join(mine, 'README.md'), 'mine\n')
     await ok('save', { projectPath: mine, message: 'readme' })
     await ok('update', { projectPath: mine })
-    assert.equal(await readFile(join(mine, 'sub-01', 'theirs.txt'), 'utf8'), 'from the colleague\n')
+    assert.equal(await text(join(mine, 'sub-01', 'theirs.txt')), 'from the colleague\n')
     assert.deepEqual((await status()).files, [])
   })
 
@@ -89,7 +91,7 @@ for (const adjusted of [false, true]) {
     const updated = await ok('update', { projectPath: mine })
     const warning = updated.warnings.find((entry) => entry.code === 'BOTH_VERSIONS_KEPT')
     assert.match(warning?.message ?? '', /sub-01\/notes\.variant-/)
-    const texts = await Promise.all((await readdir(join(mine, 'sub-01'))).filter((name) => name.startsWith('notes')).map((name) => readFile(join(mine, 'sub-01', name), 'utf8')))
+    const texts = await Promise.all((await readdir(join(mine, 'sub-01'))).filter((name) => name.startsWith('notes')).map((name) => text(join(mine, 'sub-01', name))))
     assert.deepEqual(texts.sort(), ['mine\n', 'theirs\n'])
   })
 

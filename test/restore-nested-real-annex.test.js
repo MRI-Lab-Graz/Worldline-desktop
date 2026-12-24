@@ -14,6 +14,8 @@ process.env.GIT_AUTHOR_EMAIL ??= 'x@x.io'
 process.env.GIT_COMMITTER_NAME ??= 'x'
 process.env.GIT_COMMITTER_EMAIL ??= 'x@x.io'
 const sh = (cwd, command, ...args) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+// Git for Windows checks text files out with CRLF line endings.
+const text = async (file) => (await readFile(file, 'utf8')).replaceAll('\r\n', '\n')
 
 async function twoVersions() {
   const adapter = new DataLadAdapter()
@@ -39,7 +41,7 @@ test('restoring a participant folder brings back its files as they were then', {
   const { sub, restore } = await twoVersions()
   const result = await restore()
   assert.equal(result.ok, true, result.stderr)
-  assert.equal(await readFile(join(sub, 'notes.txt'), 'utf8'), 'first\n')
+  assert.equal(await text(join(sub, 'notes.txt')), 'first\n')
   assert.deepEqual((await readdir(sub)).filter((name) => name.endsWith('.txt')), ['notes.txt'])
 })
 

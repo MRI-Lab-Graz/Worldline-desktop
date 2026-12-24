@@ -2719,7 +2719,11 @@ export class DataLadAdapter {
         // A symbolic link could point at another repository.
         const here = await lstat(folder).catch(() => null)
         if (!here?.isDirectory()) return 0
-        if (!(await fileExists(join(folder, '.git')))) return 1
+        if (!(await fileExists(join(folder, '.git')))) {
+          // Only a folder the project really holds: .gitmodules alone may name one that was never saved.
+          const entry = await this.runner.run('git', ['-C', projectPath, '--literal-pathspecs', 'ls-files', '-s', '--', name])
+          return (entry.stdout ?? '').startsWith('160000 ') ? 1 : 0
+        }
         return (await this.#readMissingContentStatus(folder, depth + 1)).missingContentCount ?? 0
       })
       missing += counts.reduce((sum, count) => sum + count, 0)

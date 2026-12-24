@@ -3,6 +3,7 @@
 // anything unclear gives null: send everything, as before.
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { mapAtOnce } from './at-once.js'
 import { ADJUSTED_BRANCH_PATTERN } from './branch-pattern.js'
 
 const AT_ONCE = 8 // Windows spawns are slow
@@ -47,6 +48,23 @@ async function needsSending(runner, folder, remote, runOptions) {
   if (theirs !== record && (await git('merge-base', '--is-ancestor', record, theirs)).failed) return true
   const missing = await git('annex', 'find', '--not', `--in=${remote}`)
   return missing.failed || Boolean(line(missing))
+}
+
+// Nested folders whose server has saves that are not here. Unclear answers are left to the send itself.
+export async function foldersBehind({ runner, folders, remoteName, runOptions = {} }) {
+  const behind = await mapAtOnce(folders, async (folder) => {
+    if (!existsSync(join(folder, '.git'))) return null
+    const git = (...args) => runner.run('git', ['-C', folder, ...args], runOptions)
+    const current = await git('symbolic-ref', '-q', '--short', 'HEAD')
+    const branch = current.failed ? '' : current.stdout.trim()
+    if (!branch) return null
+    const base = ADJUSTED_BRANCH_PATTERN.exec(branch)?.[1] ?? branch
+    const server = await runner.run('git', ['-C', folder, 'ls-remote', remoteName, `refs/heads/${base}`],
+      { ...runOptions, timeoutMs: SERVER_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: '0' } })
+    const tip = server.failed ? '' : (server.stdout ?? '').split('\t')[0].trim()
+    return tip && (await git('merge-base', '--is-ancestor', tip, `refs/heads/${base}`)).failed ? folder : null
+  })
+  return behind.filter(Boolean)
 }
 
 export async function foldersToSend({ runner, projectPath, remoteName, folders, runOptions = {}, note = () => {} }) {

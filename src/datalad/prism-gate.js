@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isAdjustedCommitOn } from './analysis.js'
 import { lstat, readFile, readlink, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
@@ -299,6 +300,25 @@ export async function afterSave(gate) {
   return (await gate.keep?.()) === true ? { send: true, verdict: 'valid' } : { send: true }
 }
 
+// What is not saved in a folder, its nested folders included. On Windows a nested folder sits on an adjusted branch,
+// so git calls it modified although nothing is to be saved: only exactly that case is left out.
+async function unsaved(runner, folder, depth = 0) {
+  const status = await runner.run('git', ['-C', folder, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])
+  if (status.exitCode !== 0 || depth > 8) return status
+  const left = []
+  for (const entry of status.stdout.split('\0').filter(Boolean)) {
+    const path = entry.slice(3)
+    const inner = join(folder, path)
+    if (entry.startsWith(' M ') && (await lstat(inner).catch(() => null))?.isDirectory()) {
+      const below = await unsaved(runner, inner, depth + 1)
+      const recorded = await runner.run('git', ['-C', folder, 'rev-parse', `:${path}`])
+      if (below.exitCode === 0 && below.stdout === '' && recorded.exitCode === 0 && await isAdjustedCommitOn(runner, inner, recorded.stdout.trim())) continue
+    }
+    left.push(entry)
+  }
+  return { ...status, stdout: left.join('\0') }
+}
+
 // Send refuses BIDS/PRISM data that is unsaved or not valid. Always a fresh check: a kept answer is never trusted.
 // Anything that cannot be told (git, validator, report, Stop) refuses.
 // verdict: 'valid' is only ever given by the main process, right after a Save whose own check judged exactly the saved
@@ -319,7 +339,7 @@ export async function gateSend({ runner, projectPath, validatorBin, checkValidat
       return refuse('SEND_MARKER_REMOVED', 'Not sent', `This project used to have a ${BIDS_MARKER} (or ${PRISM_MARKER}) and it was removed, so it cannot be checked. Put the file back, save, and send again.`, { technicalDetails: log.exitCode === 0 ? '' : log.stderr || '' })
     }
     label = study.kind === 'prism' ? 'PRISM' : 'BIDS'
-    const status = await runner.run('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])
+    const status = await unsaved(runner, root)
     if (status.exitCode !== 0 || status.stdout !== '') {
       return refuse('SEND_UNSAVED', 'Not sent', 'Save your changes first. Only saved changes are sent, and the check looks at what is saved.', { technicalDetails: status.stderr || '' })
     }

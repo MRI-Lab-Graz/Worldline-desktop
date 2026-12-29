@@ -2756,7 +2756,10 @@ export class DataLadAdapter {
       }
     }
 
-    return [...new Set(subdatasetPaths)].filter(isSafeRelativeSubdatasetPath)
+    // Every git call in a nested folder starts from this list, so it may only name folders the trust check looks at.
+    const safe = [...new Set(subdatasetPaths)].filter(isSafeRelativeSubdatasetPath)
+    const seen = await Promise.all(safe.map((path) => isSeenByTrustCheck(projectPath, path)))
+    return safe.filter((_path, index) => seen[index])
   }
 
   #extractCommandWarnings(commandName, runResult) {
@@ -3171,6 +3174,20 @@ function prefixFsckFiles(stdout, prefix) {
       return line
     }
   }).join('\n')
+}
+
+// The trust check (folder-trust.js) does not look inside .git and does not follow links. ".git." and "git~1" are .git
+// on Windows.
+async function isSeenByTrustCheck(root, relativePath) {
+  let folder = root
+  for (const segment of relativePath.split(/[\\/]+/)) {
+    const name = segment.replace(/[. ]+$/, '').toLowerCase()
+    if (name === '.git' || /^git~\d+$/.test(name)) return false
+    folder = join(folder, segment)
+    const info = await lstat(folder).catch(() => null)
+    if (info?.isSymbolicLink()) return false
+  }
+  return true
 }
 
 // .gitmodules `path =` values come from repository content, which may belong to a cloned/untrusted

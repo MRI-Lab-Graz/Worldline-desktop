@@ -129,3 +129,7 @@ export function reconcileSelection({ files, selected, explicit, preserve }) {
   const available = collectChangedPaths(files)
   return { selected: new Set([...selected].filter((path) => available.has(path))), explicit: true }
 }
+
+// Participant and other nested folders that are gone from disk. Their history lived inside them.
+export const deletedNestedFolders = (files) =>
+  (files ?? []).filter((file) => file.isSubmodule && file.status === 'deleted').map((file) => file.path)

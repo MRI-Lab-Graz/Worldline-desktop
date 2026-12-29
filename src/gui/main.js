@@ -406,6 +406,13 @@ async function runCommand(event, payload, internal = {}) {
           await trustGate().require(remote.path, { kind: 'remote', event })
         }
       }
+      // These run git inside nested folders too, and local servers of those: one may have been dropped in since.
+      if (['update', 'get', 'restoreFileFromCommit'].includes(payload.commandName)) {
+        await trustGate().require(payload.request.projectPath, { event })
+        for (const remote of await localRemotePaths(toolRunner, payload.request.projectPath)) {
+          await trustGate().require(remote.path, { kind: 'remote', event })
+        }
+      }
       // The integrity check runs git inside every nested folder, with that folder's own settings.
       if (payload.commandName === 'verify') {
         await trustGate().require(payload.request.projectPath, { event })

@@ -32,7 +32,7 @@ import { summarizeFsck, integrityHeadline } from './integrity.js'
 import { displayCommand, isRunCommit, parseRunRecord } from './run-record.js'
 import { citationText, originNote } from './provenance.js'
 import { renderActionButton, renderAnnexBadge, renderChangeMarker, renderFilesLegend } from './file-badges.js'
-import { computeSaveGating, reconcileSelection, unsavedLeftovers } from './save-gating.js'
+import { computeSaveGating, deletedNestedFolders, reconcileSelection, unsavedLeftovers } from './save-gating.js'
 import { changeLabel, historyText } from './plain-words.js'
 import { friendlyIpcError, mergeBannerModel, mergeBlockReason, mergeCandidates, mergeSelection } from './merge-ui.js'
 import {
@@ -1522,6 +1522,16 @@ async function saveProject({ send }) {
       return
     }
 
+    const gone = deletedNestedFolders(latestStatus.files)
+    if (gone.length > 0 && !window.confirm(
+      `You deleted ${gone.slice(0, 5).join(', ')}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''}.\n\n` +
+      'A folder like this keeps its history inside itself. Unless a server or backup already has it, it cannot be brought back.\n\nSave anyway?'
+    )) {
+      elements.commandOutput.textContent = 'Nothing was saved.'
+      setLastActionState('Not saved.', 'idle')
+      return
+    }
+
     const selectedPaths = gatherSavePaths()
     // PRISM and BIDS projects are saved as a whole (the main process ignores the selection).
     const prismSavesEverything = Boolean(state.rootProjectPrism)
@@ -2959,7 +2969,7 @@ async function runDataAction(action, button, relativePath) {
     }
   }
 
-  // ponytail: total known only for "get everything" in the root dataset (health counts the root only).
+  // ponytail: total known only for "get everything" in the root dataset.
   const progressTotal =
     action === 'get' && paths.length === 0 && projectPath === state.rootProjectPath
       ? state.projectHealthSnapshot?.missingContentCount ?? null

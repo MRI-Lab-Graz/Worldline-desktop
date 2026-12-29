@@ -76,7 +76,8 @@ test('a valid save is shown in the busy window, and sent', { skip }, async () =>
   assert.notEqual(serverHead(), head)
   assert.equal(git('status', '--porcelain'), '')
   const overlay = (await app.page.evaluate(() => window.e2eOverlay)).filter(Boolean)
-  assert.equal(overlay[0], 'Checking your data…')
+  // On a slow machine the look for changes comes first, as "Saving…" (the blur after half a second).
+  assert.equal(overlay.find((words) => words !== 'Saving…'), 'Checking your data…', overlay.join(' | '))
   assert.ok(overlay.includes('Sending…'), overlay.join(' | '))
 })
 

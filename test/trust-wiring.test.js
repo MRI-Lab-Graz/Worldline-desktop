@@ -239,3 +239,10 @@ test('Save adds the gate warning to the result of a save that worked', () => {
   assert.match(handler, /saveWarning = gate\.warning/)
   assert.match(handler, /result\?\.ok && saveWarning[\s\S]*?result\.warnings = \[\.\.\.\(result\.warnings \?\? \[\]\), saveWarning\]/)
 })
+
+test('commands that now run git inside nested folders re-check trust: a folder may have been dropped in since', () => {
+  const body = block("handle('adapter:runCommand'")
+  const recheck = body.slice(body.indexOf('recheckTrust = async'), body.indexOf('} else {'))
+  const rule = /if \((\[[^\]]*\])\.includes\(payload\.commandName\)\) \{\s*await trustGate\(\)\.require\(payload\.request\.projectPath, \{ event \}\)\s*for \(const remote of await localRemotePaths/.exec(recheck)
+  assert.deepEqual(rule && JSON.parse(rule[1].replaceAll("'", '"')), ['update', 'get', 'restoreFileFromCommit'])
+})

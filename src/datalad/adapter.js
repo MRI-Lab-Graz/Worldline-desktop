@@ -1224,7 +1224,7 @@ export class DataLadAdapter {
     const folder = join(projectPath, path)
     const git = (...args) => this.runner.run('git', ['-C', folder, ...args], { cwd: folder, ...runOptions })
     // Without its own .git, git would answer for the project around it.
-    const here = (await lstat(folder).catch(() => null))?.isDirectory() && await fileExists(join(folder, '.git')) &&
+    const here = await isSeenByTrustCheck(projectPath, path) && (await lstat(folder).catch(() => null))?.isDirectory() && await fileExists(join(folder, '.git')) &&
       !(await git('cat-file', '-e', `${version}^{commit}`)).failed
     const result = here ? await git('restore', `--source=${version}`, '--worktree', '--', '.') : { command: 'git', args: [], exitCode: 1, stdout: '', stderr: '', failed: true }
     return buildCommandResult('restoreFileFromCommit', result, !result.failed ? null : here ? mapCommandError('restoreFileFromCommit', result) : {
@@ -3176,12 +3176,12 @@ function prefixFsckFiles(stdout, prefix) {
   }).join('\n')
 }
 
-// The trust check (folder-trust.js) does not look inside .git and does not follow links. ".git." and "git~1" are .git
-// on Windows.
+// The trust check (folder-trust.js) does not look inside .git and does not follow links. ".git.", "git~1" and
+// ".git::$INDEX_ALLOCATION" are .git on Windows; older Mac disks ignore invisible characters in a name.
 async function isSeenByTrustCheck(root, relativePath) {
   let folder = root
   for (const segment of relativePath.split(/[\\/]+/)) {
-    const name = segment.replace(/[. ]+$/, '').toLowerCase()
+    const name = segment.replace(/\p{Cf}/gu, '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
     if (name === '.git' || /^git~\d+$/.test(name)) return false
     folder = join(folder, segment)
     const info = await lstat(folder).catch(() => null)

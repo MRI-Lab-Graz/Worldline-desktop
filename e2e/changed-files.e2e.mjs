@@ -95,6 +95,28 @@ test('a BIDS project offers no choice and says that everything is saved', async 
   await app.page.evaluate(() => document.getElementById('save-tips-toggle').click())
 })
 
+test('badges and buttons line up on the right, with room between them, for short and long names', async () => {
+  await writeFile(join(bids, 'a.txt'), 'a\n')
+  await app.page.click('#changed-files-refresh')
+  await app.page.waitForSelector(box('a.txt'), { state: 'attached', timeout: 30_000 })
+  // Narrow enough that a long name pushes its buttons to a second line.
+  await app.page.evaluate(() => { document.getElementById('changed-files-output').style.width = '460px' })
+  const rows = await app.page.evaluate((names) => names.map((name) => {
+    const row = document.querySelector(`#changed-files-output [data-diff-path="${name}"]`).closest('li')
+    const parts = [...row.querySelector('.show-diff-button').parentElement.children].map((node) => node.getBoundingClientRect())
+    const label = row.querySelector('label').getBoundingClientRect()
+    return {
+      wrapped: parts[0].top >= label.bottom,
+      right: Math.round(row.getBoundingClientRect().right - parts.at(-1).right),
+      gaps: parts.slice(1).map((part, i) => Math.round(part.left - parts[i].right))
+    }
+  }), ['a.txt', NAME])
+  await app.page.evaluate(() => { document.getElementById('changed-files-output').style.width = '' })
+  assert.deepEqual(rows.map((row) => row.wrapped), [false, true], JSON.stringify(rows))
+  assert.equal(rows[0].right, rows[1].right, JSON.stringify(rows))
+  for (const gap of rows.flatMap((row) => row.gaps)) assert.ok(gap >= 6, JSON.stringify(rows))
+})
+
 test('an ordinary project opened afterwards has its checkboxes back', async () => {
   await open(plain)
   await app.page.waitForSelector(box(NAME), { state: 'visible', timeout: 30_000 })

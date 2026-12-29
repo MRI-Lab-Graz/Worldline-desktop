@@ -67,6 +67,23 @@ test('validity: valid, invalid, checking and not checked, each with plain words'
   assert.equal(describeValidity({ label: 'PRISM', check: { verdict: 'unchecked', reason: 'failed' } }).tone, 'unknown')
 })
 
+test('validity: names the validator that checked, and keeps the version written in the study apart from it', () => {
+  const by = 'prism-validator 1.27.2'
+  const valid = describeValidity({ label: 'PRISM', studyVersion: '1.26.2', check: { verdict: 'valid', validatorVersion: by } })
+  assert.equal(valid.text, 'PRISM ✓ valid')
+  assert.equal(valid.title, 'Checked with prism-validator 1.27.2: no problems found. This study was made with PRISM 1.26.2.')
+  const invalid = describeValidity({ label: 'PRISM', check: { verdict: 'invalid', errorCount: 2, validatorVersion: by } })
+  assert.equal(invalid.title, 'Checked with prism-validator 1.27.2. Click to see what to fix.')
+  assert.equal(describeValidity({ label: 'PRISM', studyVersion: '1.26.2', check: null }).title, 'This study was made with PRISM 1.26.2.')
+})
+
+test('the study version is not part of the badge text, and the check says which validator it used', () => {
+  assert.doesNotMatch(app, /`PRISM \$\{version\}`/)
+  assert.match(app, /describeValidity\(\{ label, check, studyVersion/)
+  const main = readFileSync(new URL('../src/gui/main.js', import.meta.url), 'utf8')
+  assert.match(/handle\('prism:check'[\s\S]*?\n\}\)/.exec(main)[0], /\{ \.\.\.result, validatorVersion \}/)
+})
+
 test('validity: no result yet, or a nonsense one, never reads as valid', () => {
   for (const check of [null, undefined, {}, { verdict: 'VALID' }, { verdict: 'valid-ish' }, 'valid']) {
     const out = describeValidity({ label: 'PRISM', check })

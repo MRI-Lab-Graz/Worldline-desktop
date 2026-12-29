@@ -2617,7 +2617,7 @@ elements.timeMachineCompareButton.addEventListener('click', async () => {
           (change) =>
             '<li class="changed-file-item">' +
             `<span class="changed-file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>` +
-            `<span>${renderGitStatusBadge(change.status)}` +
+            `<span class="changed-file-actions">${renderGitStatusBadge(change.status)}` +
             `<button type="button" class="button button-ghost button-inline show-diff-button" data-diff-path="${escapeHtml(change.path)}" aria-label="Changes in ${escapeHtml(change.path)}" aria-expanded="false">Show changes</button></span>` +
             `<div class="file-diff" data-diff-container="${escapeHtml(change.path)}" hidden></div>` +
             '</li>'
@@ -4541,10 +4541,11 @@ function renderTimeMachineDetail() {
           (filePath) =>
             '<li class="changed-file-item">' +
             `<span class="changed-file-path" title="${escapeHtml(filePath)}">${escapeHtml(filePath)}</span>` +
+            '<span class="changed-file-actions">' +
             (details.parentHash
               ? `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="before" data-restore-path="${escapeHtml(filePath)}">Undo this change</button>`
               : '') +
-            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="after" data-restore-path="${escapeHtml(filePath)}">Use this version</button>` +
+            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="after" data-restore-path="${escapeHtml(filePath)}">Use this version</button></span>` +
             '</li>'
         )
         .join('')}</ul>` +
@@ -4755,7 +4756,7 @@ function renderChangedFileItem(entry, isNested = false) {
     `<input type="checkbox" class="changed-file-toggle" data-changed-path="${escapeHtml(entry.path)}"${checked} />` +
     `<span class="changed-file-path" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}</span>` +
     '</label>' +
-    `<span>${renderGitStatusBadge(entry.conflicted ? 'conflict' : entry.status)}${submoduleBadge}${diffButton}${discardButton}</span>` +
+    `<span class="changed-file-actions">${renderGitStatusBadge(entry.conflicted ? 'conflict' : entry.status)}${submoduleBadge}${diffButton}${discardButton}</span>` +
     diffContainer +
     nestedList +
     '</li>'
@@ -5377,7 +5378,7 @@ async function refreshPrismInspect(projectPath) {
     state.rootProjectPrism = null
   }
   renderKindBadges()
-  renderValidity() // the PRISM version is part of the badge
+  renderValidity() // the study's PRISM version is in the badge's hover text
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
@@ -5418,9 +5419,8 @@ const PRISM_BADGE_TITLE = 'PRISM project (a BIDS dataset with a PRISM project.js
 function renderValidity() {
   const check = state.rootProjectCheck
   renderPublishChecklist()
-  const version = state.rootProjectPrism?.version
-  for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, version ? `PRISM ${version}` : 'PRISM']]) {
-    const out = describeValidity({ label, check })
+  for (const [badge, label, studyVersion] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, 'PRISM', state.rootProjectPrism?.version]]) {
+    const out = describeValidity({ label, check, studyVersion })
     badge.textContent = out.text
     badge.title = badge === elements.currentProjectPrismBadge ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title
     badge.classList.toggle('badge-ok', out.tone === 'ok')

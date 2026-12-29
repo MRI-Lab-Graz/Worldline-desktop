@@ -54,12 +54,19 @@ export function describeTypeBadge(classification) {
 
 // One badge per name (PRISM / BIDS). A PRISM project is checked as a whole; the one visible badge shows that result.
 // Anything that is not an exact, known verdict reads as "not checked", never as valid.
-export function describeValidity({ label, check }) {
+// studyVersion (the PRISM version written in the study) is said apart: next to "valid" it reads as the validator's own.
+export function describeValidity({ studyVersion, ...rest }) {
+  const out = verdictText(rest)
+  return studyVersion ? { ...out, title: `${out.title} This study was made with PRISM ${studyVersion}.`.trim() } : out
+}
+
+function verdictText({ label, check }) {
   const verdict = check && typeof check === 'object' ? check.verdict : undefined
-  if (verdict === 'valid') return { text: `${label} ✓ valid`, tone: 'ok', title: 'Checked with the validator: no problems found.' }
+  const by = check?.validatorVersion ?? 'the validator'
+  if (verdict === 'valid') return { text: `${label} ✓ valid`, tone: 'ok', title: `Checked with ${by}: no problems found.` }
   if (verdict === 'invalid') {
     const n = Number.isSafeInteger(check.errorCount) ? check.errorCount : 0
-    return { text: n > 0 ? `${label} ✗ ${n} ${plural(n, 'problem', 'problems')}` : `${label} ✗ not valid`, tone: 'bad', title: 'Click to see what to fix.' }
+    return { text: n > 0 ? `${label} ✗ ${n} ${plural(n, 'problem', 'problems')}` : `${label} ✗ not valid`, tone: 'bad', title: `Checked with ${by}. Click to see what to fix.` }
   }
   if (verdict === 'checking') return { text: `${label} · checking…`, tone: 'wait', title: 'Checking your data. You can keep working.' }
   if (verdict === 'unchecked') {

@@ -613,17 +613,22 @@ let checks = null
 const checkCache = () => (checks ??= createCheckCache(join(app.getPath('userData'), 'data-checks.json')))
 handle('prism:check', async (event, projectPath, runId, fresh) => {
   requireAuthorizedRoot(projectPath)
+  let validatorVersion = null // of the validator this answer is from; a kept answer is only used for the same one
   return runWithHandle(event, runId, (runOptions) =>
     validatorUse.track(() =>
       checkProject({
         runner: toolRunner,
         projectPath,
         validatorBin: envBin(managedEnvDir(), 'prism-validator'),
-        checkValidator: async () => (await envStatus({ runner: toolRunner, envDir: managedEnvDir() })).ready,
+        checkValidator: async () => {
+          const status = await envStatus({ runner: toolRunner, envDir: managedEnvDir() })
+          validatorVersion = status.validatorVersion
+          return status.ready
+        },
         signal: runOptions.signal,
         cache: checkCache(),
         fresh: fresh === true
-      })
+      }).then((result) => ({ ...result, validatorVersion }))
     )
   )
 })

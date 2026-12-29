@@ -16,6 +16,7 @@ const git = (...args) => execFileSync('git', ['-C', projectPath, ...args], { enc
 const commitCount = () => Number(git('rev-list', '--count', 'HEAD'))
 
 const FAKE = `#!/bin/sh
+if [ "$1" = --version ]; then echo 'prism-validator 9.9.9'; exit 0; fi
 if [ -e "$1/INVALID" ]; then
   echo '{"valid":false,"issues":[{"code":"PRISM301","severity":"ERROR","file_path":"sub-01","message":"missing sidecar"}],"summary":{"errors":1}}'
   exit 1
@@ -57,7 +58,9 @@ const save = async (message) => {
 
 test('shows the PRISM badge for a project with project.json', { skip }, async () => {
   await app.page.waitForSelector('#current-project-prism-badge:not([hidden])', { timeout: 15_000 })
-  await app.page.waitForFunction(() => document.getElementById('current-project-prism-badge').textContent.startsWith('PRISM 1.2.0'), undefined, { timeout: 15_000 })
+  await app.page.waitForFunction(() => document.getElementById('current-project-prism-badge').textContent === 'PRISM ✓ valid', undefined, { timeout: 15_000 })
+  const title = await app.page.evaluate(() => document.getElementById('current-project-prism-badge').title)
+  assert.match(title, /^Checked with prism-validator 9\.9\.9: no problems found\. This study was made with PRISM 1\.2\.0\./)
 })
 
 test('a valid project saves, and everything is committed even when the UI deselected a file', { skip }, async () => {

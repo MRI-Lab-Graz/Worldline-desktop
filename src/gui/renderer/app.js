@@ -5377,7 +5377,7 @@ async function refreshPrismInspect(projectPath) {
     state.rootProjectPrism = null
   }
   renderKindBadges()
-  renderValidity() // the PRISM version is part of the badge
+  renderValidity() // the study's PRISM version is in the badge's hover text
   proposeAnalysisName()
   drawView() // PRISM is known only now
   updateSaveButtonState()
@@ -5418,9 +5418,8 @@ const PRISM_BADGE_TITLE = 'PRISM project (a BIDS dataset with a PRISM project.js
 function renderValidity() {
   const check = state.rootProjectCheck
   renderPublishChecklist()
-  const version = state.rootProjectPrism?.version
-  for (const [badge, label] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, version ? `PRISM ${version}` : 'PRISM']]) {
-    const out = describeValidity({ label, check })
+  for (const [badge, label, studyVersion] of [[elements.currentProjectBidsBadge, 'BIDS'], [elements.currentProjectPrismBadge, 'PRISM', state.rootProjectPrism?.version]]) {
+    const out = describeValidity({ label, check, studyVersion })
     badge.textContent = out.text
     badge.title = badge === elements.currentProjectPrismBadge ? [out.title, PRISM_BADGE_TITLE].filter(Boolean).join(' ') : out.title
     badge.classList.toggle('badge-ok', out.tone === 'ok')

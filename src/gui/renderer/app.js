@@ -2617,7 +2617,7 @@ elements.timeMachineCompareButton.addEventListener('click', async () => {
           (change) =>
             '<li class="changed-file-item">' +
             `<span class="changed-file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>` +
-            `<span>${renderGitStatusBadge(change.status)}` +
+            `<span class="changed-file-actions">${renderGitStatusBadge(change.status)}` +
             `<button type="button" class="button button-ghost button-inline show-diff-button" data-diff-path="${escapeHtml(change.path)}" aria-label="Changes in ${escapeHtml(change.path)}" aria-expanded="false">Show changes</button></span>` +
             `<div class="file-diff" data-diff-container="${escapeHtml(change.path)}" hidden></div>` +
             '</li>'
@@ -4541,10 +4541,11 @@ function renderTimeMachineDetail() {
           (filePath) =>
             '<li class="changed-file-item">' +
             `<span class="changed-file-path" title="${escapeHtml(filePath)}">${escapeHtml(filePath)}</span>` +
+            '<span class="changed-file-actions">' +
             (details.parentHash
               ? `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="before" data-restore-path="${escapeHtml(filePath)}">Undo this change</button>`
               : '') +
-            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="after" data-restore-path="${escapeHtml(filePath)}">Use this version</button>` +
+            `<button type="button" class="button button-ghost button-inline tm-restore-file-button" data-restore-from="after" data-restore-path="${escapeHtml(filePath)}">Use this version</button></span>` +
             '</li>'
         )
         .join('')}</ul>` +
@@ -4755,7 +4756,7 @@ function renderChangedFileItem(entry, isNested = false) {
     `<input type="checkbox" class="changed-file-toggle" data-changed-path="${escapeHtml(entry.path)}"${checked} />` +
     `<span class="changed-file-path" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}</span>` +
     '</label>' +
-    `<span>${renderGitStatusBadge(entry.conflicted ? 'conflict' : entry.status)}${submoduleBadge}${diffButton}${discardButton}</span>` +
+    `<span class="changed-file-actions">${renderGitStatusBadge(entry.conflicted ? 'conflict' : entry.status)}${submoduleBadge}${diffButton}${discardButton}</span>` +
     diffContainer +
     nestedList +
     '</li>'

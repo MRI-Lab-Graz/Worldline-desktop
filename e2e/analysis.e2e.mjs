@@ -85,7 +85,10 @@ test('starting an analysis creates and opens its own folder, where nothing can b
     assert.equal(await app.page.evaluate((i) => document.getElementById(i).disabled, id), true, id)
   }
   assert.match(await text('analysis-folder-note'), /stays on it/)
-  assert.deepEqual((await rows()).map((r) => [r.name, r.disabled, r.action]), [['analysis/first', true, null], ['idea', true, null], ['main', true, null]])
+  const shown = (await rows()).map((r) => [r.name, r.disabled, r.action])
+  // Seen once on Windows CI: an empty list. The message says what git told the app.
+  const seen = shown.length ? '' : JSON.stringify(await app.page.evaluate((p) => window.worldlineDesktop.analysisInfo(p), folder))
+  assert.deepEqual(shown, [['analysis/first', true, null], ['idea', true, null], ['main', true, null]], seen || undefined)
   assert.equal(await app.page.evaluate(() => document.getElementById('get-raw-data').hidden), false)
 })
 

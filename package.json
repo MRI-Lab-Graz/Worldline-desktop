@@ -107,10 +107,10 @@
     "electron-winstaller@5.4.0": true
   },
   "overrides": {
-    "tar": "^8.0.5",
+    "tar": "^8.2.3",
     "@xmldom/xmldom": "^0.8.15",
     "fast-uri": "^3.1.6",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "node-gyp": "$node-gyp",
     "plist": "^5.0.1"
   }
